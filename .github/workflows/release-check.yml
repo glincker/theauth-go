@@ -1,0 +1,74 @@
+name: release-check
+
+# Rehearses release.yml without publishing, so a tool bump cannot silently break
+# signing. Keep the action pins identical to release.yml.
+on:
+  pull_request:
+    paths:
+      - ".goreleaser.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/release-check.yml"
+      - "scripts/release-smoke.sh"
+  # goreleaser floats on "~> v2", so catch upstream changes between releases.
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: off
+
+jobs:
+  smoke:
+    name: release smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (full history for goreleaser)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Install syft (SBOM generator)
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.54.1
+
+      - name: Put syft on PATH
+        env:
+          SYFT_CMD: ${{ steps.syft.outputs.cmd }}
+        run: |
+          dirname "$SYFT_CMD" >> "$GITHUB_PATH"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          install-only: true
+
+      - name: Check tool pins match release.yml
+        run: |
+          pins() {
+            grep -E '^ *(- )?(uses: (actions/checkout|actions/setup-go|anchore/sbom-action|sigstore/cosign-installer|goreleaser/goreleaser-action)|syft-version:)' "$1" | sed 's/^[ -]*//'
+          }
+          diff <(pins .github/workflows/release.yml) <(pins .github/workflows/release-check.yml)
+
+      - name: Snapshot release and offline signing smoke test
+        run: ./scripts/release-smoke.sh

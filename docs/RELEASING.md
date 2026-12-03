@@ -157,8 +157,9 @@ The release workflow runs goreleaser, which:
 2. Creates a source archive `theauth-go-vX.Y.Z.tar.gz`.
 3. Generates a CycloneDX SBOM via `syft`: `theauth-go-vX.Y.Z.tar.gz.sbom.json`.
 4. Signs all artifacts with `cosign` keyless signing (Sigstore OIDC via
-   GitHub Actions identity). Produces `.sig` and `.cert` files for each
-   artifact.
+   GitHub Actions identity). Produces one `.sigstore.json` bundle for each
+   artifact. The `release-check` workflow exercises this step with a throwaway
+   key on pull requests that touch the release config.
 5. Creates a GitHub Release with all artifacts attached.
 6. Generates a SLSA provenance attestation via
    `actions/attest-build-provenance` for the source archive and SBOM.
@@ -173,16 +174,14 @@ gh release download vX.Y.Z --repo glincker/theauth-go --dir /tmp/release-check
 cosign verify-blob \
   --certificate-identity "https://github.com/glincker/theauth-go/.github/workflows/release.yml@refs/tags/vX.Y.Z" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  --signature /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.sbom.json.sig \
-  --certificate /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.sbom.json.cert \
+  --bundle /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.sbom.json.sigstore.json \
   /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.sbom.json
 
 # Verify the source archive signature
 cosign verify-blob \
   --certificate-identity "https://github.com/glincker/theauth-go/.github/workflows/release.yml@refs/tags/vX.Y.Z" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  --signature /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.sig \
-  --certificate /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.cert \
+  --bundle /tmp/release-check/theauth-go-vX.Y.Z.tar.gz.sigstore.json \
   /tmp/release-check/theauth-go-vX.Y.Z.tar.gz
 ```
 

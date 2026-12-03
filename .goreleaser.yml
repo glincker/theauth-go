@@ -41,26 +41,20 @@ sboms:
       - "{{ .ArtifactName }}.sbom.json"
     id: source-sbom
 
-# Keyless Sigstore/cosign signing via GitHub Actions OIDC.
-# Produces a .sig (signature) and .cert (Rekor transparency-log entry)
-# file alongside every artifact.
+# Keyless Sigstore/cosign signing via GitHub Actions OIDC. Each artifact gets one
+# Sigstore bundle (signature, certificate and log entry). cosign v3 rejects the
+# older --output-signature and --output-certificate flags without --bundle.
+# scripts/release-smoke.sh runs these args on pull requests.
 signs:
   - cmd: cosign
     artifacts: all
     output: true
-    # Without these two names goreleaser expands ${signature} and ${certificate}
-    # to nothing and uploads no .cert, so the verify steps in the release notes
-    # cannot work. Names match the commands in release.header below.
-    signature: "${artifact}.sig"
-    certificate: "${artifact}.cert"
+    signature: "${artifact}.sigstore.json"
     args:
       - sign-blob
-      - "--output-signature=${signature}"
-      - "--output-certificate=${certificate}"
+      - "--bundle=${signature}"
       - "--yes"
       - "${artifact}"
-    env:
-      - COSIGN_EXPERIMENTAL=1
 
 changelog:
   # Parse changelog from CHANGELOG.md (Keep-a-Changelog format).
@@ -128,12 +122,11 @@ release:
     **Verify this release**
 
     ```bash
-    # Download the SBOM and its Sigstore signature from the release assets, then:
+    # Download the SBOM and its Sigstore bundle from the release assets, then (cosign v3):
     cosign verify-blob \
       --certificate-identity "https://github.com/glincker/theauth-go/.github/workflows/release.yml@refs/tags/{{ .Tag }}" \
       --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-      --signature theauth-go-{{ .Tag }}.tar.gz.sbom.json.sig \
-      --certificate theauth-go-{{ .Tag }}.tar.gz.sbom.json.cert \
+      --bundle theauth-go-{{ .Tag }}.tar.gz.sbom.json.sigstore.json \
       theauth-go-{{ .Tag }}.tar.gz.sbom.json
     ```
 

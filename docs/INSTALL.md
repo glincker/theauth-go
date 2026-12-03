@@ -14,7 +14,25 @@ The module path ends in `/v2`. The first resolvable v2 tag is `v2.6.0`, and the 
 
 Signed assets exist for some releases only. v2.8.0 and v2.9.0 carry the full set (signatures, certificates, CycloneDX SBOM, build provenance). v2.6.0 to v2.7.1 have assets without the full certificate set. The release workflow failed for v2.10.0 to v2.13.0, so those releases have no assets; the Go toolchain still verifies module checksums against the checksum database for public modules.
 
-Signed assets are signed keyless with cosign through GitHub Actions OIDC. Download `checksums.txt`, `checksums.txt.sig` and `checksums.txt.cert` from the release, then verify (replace `v2.8.0` with your tag):
+Signed assets are signed keyless with cosign through GitHub Actions OIDC. The files to download depend on the release.
+
+### v2.14.0 and later
+
+Each asset has one Sigstore bundle named `<asset>.sigstore.json`. Download `checksums.txt`, `checksums.txt.sigstore.json` and the assets you want, then verify with cosign v3 (replace `v2.14.0` with your tag):
+
+```bash
+cosign verify-blob \
+  --certificate-identity "https://github.com/glincker/theauth-go/.github/workflows/release.yml@refs/tags/v2.14.0" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --bundle checksums.txt.sigstore.json checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
+
+`theauth-go-v*.tar.gz` and its `.sbom.json` verify the same way with their own bundle. Check provenance with `gh attestation verify theauth-go-v2.14.0.tar.gz --repo glincker/theauth-go`.
+
+### v2.8.0 and v2.9.0
+
+These releases ship separate `.sig` and `.cert` files. Download `checksums.txt`, `checksums.txt.sig` and `checksums.txt.cert`, then verify (cosign v3 prints a deprecation warning for these flags):
 
 ```bash
 cosign verify-blob \
