@@ -25,32 +25,6 @@ have not been moved into a dated section yet.
   hook-bypass fix, and a batch of storage-layer correctness fixes across
   Postgres and MySQL.
 
-## In the next release
-
-- **Persistent sessions ("keep me signed in").** Opt in with
-  `Config.PersistentSessions`. A sign-in that asks for it gets a long-lived
-  remember cookie that mints a new session when the old one ends. Tokens rotate
-  on every refresh and a reused token ends the whole device sign-in.
-
-## Planned
-
-Not available yet. These are next in line, in no particular order.
-
-- **Connected apps.** Let a user list the OAuth apps they granted access to and
-  revoke a grant.
-- **Sign-in notices.** Tell a user about a new sign-in, with a link that ends
-  that session.
-- **Self-serve email change.** Change your own email address after verifying
-  the new one.
-- **AuthZEN 1.0 evaluation endpoint.** Answer authorization questions over the
-  OpenID AuthZEN API.
-- **SSO domain verification.** Prove an organization owns an email domain
-  before routing its users to SSO.
-- **Passkey Signal API.** Give browsers the data to keep saved passkeys in step
-  with the server.
-- **Captcha hook.** A pluggable challenge check on sign-up and sign-in.
-- **User data export.** Export everything stored about a user in one call.
-
 ## In flight
 
 - [ ] Selective package re-exports (#79, still open) so consumers can import
