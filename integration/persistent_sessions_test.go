@@ -1,0 +1,416 @@
+package integration
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/integration/internal/testutil"
+	"github.com/glincker/theauth-go/v2/storage/memory"
+	"github.com/go-chi/chi/v5"
+)
+
+// psStore wraps the memory store to inject failures and pauses. Embedding keeps every optional
+// capability visible to theauth.New.
+type psStore struct {
+	*memory.Store
+	mu             sync.Mutex
+	failFamilyByID error
+	failUserByID   error
+	pauseCreate    chan struct{}
+	createReached  chan struct{}
+}
+
+func (s *psStore) SessionFamilyByID(ctx context.Context, id theauth.ULID) (*theauth.SessionFamilyRecord, error) {
+	s.mu.Lock()
+	err := s.failFamilyByID
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.SessionFamilyByID(ctx, id)
+}
+
+func (s *psStore) UserByID(ctx context.Context, id theauth.ULID) (*theauth.User, error) {
+	s.mu.Lock()
+	err := s.failUserByID
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.UserByID(ctx, id)
+}
+
+func (s *psStore) CreateSession(ctx context.Context, sess theauth.Session) (theauth.Session, error) {
+	s.mu.Lock()
+	pause, reached := s.pauseCreate, s.createReached
+	s.mu.Unlock()
+	if pause != nil {
+		close(reached)
+		<-pause
+	}
+	return s.Store.CreateSession(ctx, sess)
+}
+
+type psFixture struct {
+	a     *theauth.TheAuth
+	store *psStore
+	srv   *httptest.Server
+	user  theauth.User
+	clock *psClock
+}
+
+const psPassword = "persistent-password-1"
+
+func newPSFixture(t *testing.T, mutate func(*theauth.Config)) psFixture {
+	t.Helper()
+	store := &psStore{Store: memory.New()}
+	clock := &psClock{now: time.Now()}
+	cfg := theauth.Config{
+		Storage: store, BaseURL: "http://localhost", SessionTTL: time.Hour,
+		RateLimitPerIP: 1000, RateLimitPerEmail: 1000,
+		PersistentSessions: &theauth.PersistentSessionsConfig{Secret: psSecret, RefreshRateLimitPerIP: 1000},
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	a, err := theauth.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	testutil.SetSessionClockForTest(a, clock.Now)
+	r := chi.NewRouter()
+	a.Mount(r)
+	srv := httptest.NewServer(r)
+	t.Cleanup(func() { srv.Close(); a.Close() })
+	u, err := store.CreateUser(context.Background(), theauth.User{ID: newULIDForTest(), Email: "ps@example.test", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := crypto.HashPassword(psPassword)
+	if err := store.SetUserPassword(context.Background(), u.ID, hash); err != nil {
+		t.Fatal(err)
+	}
+	return psFixture{a: a, store: store, srv: srv, user: u, clock: clock}
+}
+
+func (f psFixture) req(t *testing.T, method, path, body string, hdr map[string]string, cookies ...*http.Cookie) *http.Response {
+	t.Helper()
+	r, err := http.NewRequest(method, f.srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	for _, c := range cookies {
+		if c != nil {
+			r.AddCookie(c)
+		}
+	}
+	resp, err := psNoRedirect.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func cookieNamed(resp *http.Response, name string) *http.Cookie {
+	for _, c := range resp.Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+var sameOrigin = map[string]string{"Origin": "http://localhost"}
+
+// signinRemember signs in with remember on and returns the session and remember cookies.
+func (f psFixture) signinRemember(t *testing.T) (*http.Cookie, *http.Cookie) {
+	t.Helper()
+	resp := f.req(t, http.MethodPost, "/auth/email-password/signin", `{"email":"ps@example.test","password":"`+psPassword+`","remember":true}`, sameOrigin)
+	s, r := cookieNamed(resp, "theauth_session"), cookieNamed(resp, "theauth_remember")
+	if resp.StatusCode != http.StatusOK || s == nil || r == nil {
+		t.Fatalf("signin: %d session=%v remember=%v", resp.StatusCode, s, r)
+	}
+	if !r.HttpOnly || r.SameSite != http.SameSiteLaxMode || r.Path != "/" {
+		t.Fatalf("remember cookie attributes: %+v", r)
+	}
+	return s, r
+}
+
+func TestPersistentDisabledKeepsRoutesAndCookies(t *testing.T) {
+	f := newPSFixture(t, func(c *theauth.Config) { c.PersistentSessions = nil })
+	resp := f.req(t, http.MethodPost, "/auth/email-password/signin", `{"email":"ps@example.test","password":"`+psPassword+`","remember":true}`, sameOrigin)
+	if resp.StatusCode != http.StatusOK || cookieNamed(resp, "theauth_remember") != nil || cookieNamed(resp, "theauth_remember_intent") != nil {
+		t.Fatalf("disabled: status %d, remember cookies present", resp.StatusCode)
+	}
+	for _, p := range []struct{ m, path string }{{http.MethodPost, "/auth/session/refresh"}, {http.MethodGet, "/auth/session-families"}} {
+		if r := f.req(t, p.m, p.path, "", sameOrigin); r.StatusCode != http.StatusNotFound && r.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("disabled: %s %s = %d, want no route", p.m, p.path, r.StatusCode)
+		}
+	}
+	if _, err := f.a.RefreshSession(context.Background(), theauth.RefreshInput{RememberToken: "x"}); !errors.Is(err, theauth.ErrPersistentSessionsDisabled) {
+		t.Fatalf("RefreshSession disabled = %v", err)
+	}
+	r := f.req(t, http.MethodGet, "/auth/me", "", nil, &http.Cookie{Name: "theauth_remember", Value: "x"})
+	if r.StatusCode != http.StatusUnauthorized || r.Header.Get("WWW-Authenticate") == "" {
+		t.Fatalf("disabled /me = %d", r.StatusCode)
+	}
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r.Body)
+	if strings.Contains(buf.String(), "session_expired") {
+		t.Fatal("disabled install returned the session_expired code")
+	}
+}
+
+func TestPersistentNewRejectsBadConfig(t *testing.T) {
+	cases := map[string]func(*theauth.PersistentSessionsConfig){
+		"short secret":   func(c *theauth.PersistentSessionsConfig) { c.Secret = []byte("short") },
+		"short previous": func(c *theauth.PersistentSessionsConfig) { c.PreviousSecrets = [][]byte{[]byte("x")} },
+		"long grace":     func(c *theauth.PersistentSessionsConfig) { c.Grace = time.Hour },
+		"cookie clash":   func(c *theauth.PersistentSessionsConfig) { c.CookieName = "theauth_session" },
+		"negative idle":  func(c *theauth.PersistentSessionsConfig) { c.IdleTimeout = -time.Second },
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			ps := &theauth.PersistentSessionsConfig{Secret: psSecret}
+			mut(ps)
+			if _, err := theauth.New(theauth.Config{Storage: memory.New(), BaseURL: "http://localhost", PersistentSessions: ps}); err == nil {
+				t.Fatal("New accepted an invalid PersistentSessions config")
+			}
+		})
+	}
+}
+
+func TestPersistentRefreshCSRFAndTransport(t *testing.T) {
+	f := newPSFixture(t, nil)
+	_, rem := f.signinRemember(t)
+	for name, hdr := range map[string]map[string]string{
+		"no origin headers": nil,
+		"foreign origin":    {"Origin": "https://evil.example"},
+		"same-site fetch":   {"Sec-Fetch-Site": "same-site"},
+	} {
+		if r := f.req(t, http.MethodPost, "/auth/session/refresh", "", hdr, rem); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: refresh = %d, want 403", name, r.StatusCode)
+		}
+	}
+	if r := f.req(t, http.MethodGet, "/auth/session/refresh", "", sameOrigin, rem); r.StatusCode == http.StatusOK {
+		t.Fatal("refresh answered a GET")
+	}
+	// The general CSRF switch does not turn the refresh check off.
+	g := newPSFixture(t, func(c *theauth.Config) { c.DisableCSRFProtection = true })
+	_, rem2 := g.signinRemember(t)
+	if r := g.req(t, http.MethodPost, "/auth/session/refresh", "", nil, rem2); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("refresh without origin and CSRF disabled = %d, want 403", r.StatusCode)
+	}
+	// With cookies configured Secure, plain http is refused even from a trusted origin.
+	s := newPSFixture(t, func(c *theauth.Config) { c.SecureCookie = true })
+	if r := s.req(t, http.MethodPost, "/auth/session/refresh", "", sameOrigin, &http.Cookie{Name: "theauth_remember", Value: "x"}); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("secure cookies over http = %d, want 403", r.StatusCode)
+	}
+}
+
+func TestPersistentSessionExpiredCode(t *testing.T) {
+	f := newPSFixture(t, nil)
+	sess, rem := f.signinRemember(t)
+	f.clock.advance(2 * time.Hour)
+	r := f.req(t, http.MethodGet, "/auth/me", "", nil, sess, rem)
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r.Body)
+	if r.StatusCode != http.StatusUnauthorized || !strings.Contains(buf.String(), `"session_expired"`) {
+		t.Fatalf("expired session with remember cookie = %d %s", r.StatusCode, buf.String())
+	}
+	r = f.req(t, http.MethodGet, "/auth/me", "", nil, sess)
+	buf.Reset()
+	_, _ = buf.ReadFrom(r.Body)
+	if strings.Contains(buf.String(), "session_expired") {
+		t.Fatal("session_expired sent to a client without a remember cookie")
+	}
+	ref := f.req(t, http.MethodPost, "/auth/session/refresh", "", sameOrigin, sess, rem)
+	ns := cookieNamed(ref, "theauth_session")
+	if ref.StatusCode != http.StatusOK || ns == nil {
+		t.Fatalf("refresh = %d", ref.StatusCode)
+	}
+	if r := f.req(t, http.MethodGet, "/auth/me", "", nil, ns); r.StatusCode != http.StatusOK {
+		t.Fatalf("/me with refreshed session = %d", r.StatusCode)
+	}
+}
+
+func TestRememberRoutesWrapPasskey(t *testing.T) {
+	f := newPSFixture(t, func(c *theauth.Config) {
+		c.WebAuthn = &theauth.WebAuthnConfig{RPID: "localhost", RPDisplayName: "ps", RPOrigins: []string{"http://localhost"}}
+	})
+	r := f.req(t, http.MethodPost, "/auth/webauthn/login/begin", `{"remember":true}`, sameOrigin)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("passkey begin = %d", r.StatusCode)
+	}
+	if c := cookieNamed(r, "theauth_remember_intent"); c == nil || c.Value == "" || !c.HttpOnly {
+		t.Fatal("passkey begin with remember set no intent cookie")
+	}
+}
+
+func TestPersistentLogoutWinsOverInflightRefresh(t *testing.T) {
+	f := newPSFixture(t, nil)
+	_, rem := f.signinRemember(t)
+	f.clock.advance(2 * time.Hour)
+	f.store.mu.Lock()
+	f.store.pauseCreate, f.store.createReached = make(chan struct{}), make(chan struct{})
+	pause, reached := f.store.pauseCreate, f.store.createReached
+	f.store.mu.Unlock()
+	type out struct {
+		res theauth.RefreshResult
+		err error
+	}
+	done := make(chan out, 1)
+	go func() {
+		res, err := f.a.RefreshSession(context.Background(), theauth.RefreshInput{RememberToken: rem.Value})
+		done <- out{res, err}
+	}()
+	<-reached
+	f.store.mu.Lock()
+	f.store.pauseCreate = nil
+	f.store.mu.Unlock()
+	// Logout with only the remember cookie: the session is dead, the device must still end.
+	lo := f.req(t, http.MethodDelete, "/auth/sessions/current", "", sameOrigin, rem)
+	if lo.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout = %d", lo.StatusCode)
+	}
+	close(pause)
+	got := <-done
+	if !errors.Is(got.err, theauth.ErrRememberInvalid) {
+		t.Fatalf("refresh racing logout = %v, want ErrRememberInvalid", got.err)
+	}
+	fams, _ := f.store.ListUserSessionFamilies(context.Background(), f.user.ID)
+	if len(fams) != 0 {
+		t.Fatalf("family survived logout: %+v", fams)
+	}
+	f.clock.advance(time.Second)
+	if _, err := f.a.RefreshSession(context.Background(), theauth.RefreshInput{RememberToken: rem.Value}); err == nil {
+		t.Fatal("remember token still refreshes after logout")
+	}
+}
+
+func TestPersistentTransientErrorsDoNotRevoke(t *testing.T) {
+	f := newPSFixture(t, nil)
+	_, rem := f.signinRemember(t)
+	f.clock.advance(2 * time.Hour)
+	ctx := context.Background()
+	f.store.mu.Lock()
+	f.store.failFamilyByID = errors.New("db down")
+	f.store.mu.Unlock()
+	r := f.req(t, http.MethodPost, "/auth/session/refresh", "", sameOrigin, rem)
+	if r.StatusCode != http.StatusServiceUnavailable || r.Header.Get("Retry-After") == "" {
+		t.Fatalf("refresh with store down = %d", r.StatusCode)
+	}
+	if c := cookieNamed(r, "theauth_remember"); c != nil {
+		t.Fatal("transient failure cleared the remember cookie")
+	}
+	f.store.mu.Lock()
+	f.store.failFamilyByID, f.store.failUserByID = nil, errors.New("db down")
+	f.store.mu.Unlock()
+	if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value}); !errors.Is(err, theauth.ErrRefreshUnavailable) {
+		t.Fatalf("refresh with user lookup down = %v", err)
+	}
+	f.store.mu.Lock()
+	f.store.failUserByID = nil
+	f.store.mu.Unlock()
+	if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value}); err != nil {
+		t.Fatalf("refresh after outage = %v, want success", err)
+	}
+}
+
+func TestPersistentExclusionsAndRebind(t *testing.T) {
+	ctx := context.Background()
+	t.Run("EligibleHookRefuses", func(t *testing.T) {
+		f := newPSFixture(t, func(c *theauth.Config) {
+			c.PersistentSessions.Eligible = func(context.Context, theauth.RememberEligibility) bool { return false }
+		})
+		resp := f.req(t, http.MethodPost, "/auth/email-password/signin", `{"email":"ps@example.test","password":"`+psPassword+`","remember":true}`, sameOrigin)
+		if resp.StatusCode != http.StatusOK || cookieNamed(resp, "theauth_remember") != nil {
+			t.Fatal("ineligible sign-in was remembered")
+		}
+	})
+	t.Run("RotateSessionKeepsDevice", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		sc, rem := f.signinRemember(t)
+		old, _, err := testutil.ValidateSessionForTest(f.a, ctx, sc.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ns, err := f.a.RotateSession(ctx, *old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fams, _ := f.a.ListSessionFamilies(ctx, f.user.ID, ns.ID)
+		if len(fams) != 1 || fams[0].SessionID != ns.ID || !fams[0].Current {
+			t.Fatalf("family not moved to the rotated session: %+v", fams)
+		}
+		f.clock.advance(2 * time.Hour)
+		if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value}); err != nil {
+			t.Fatalf("refresh after RotateSession = %v", err)
+		}
+	})
+	t.Run("OnReuseAndPageGate", func(t *testing.T) {
+		var reused []theauth.SessionFamily
+		var mu sync.Mutex
+		f := newPSFixture(t, func(c *theauth.Config) {
+			c.PersistentSessions.OnReuse = func(_ context.Context, fam theauth.SessionFamily) {
+				mu.Lock()
+				reused = append(reused, fam)
+				mu.Unlock()
+			}
+		})
+		_, rem := f.signinRemember(t)
+		f.clock.advance(2 * time.Hour)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost/app", nil)
+		req.AddCookie(rem)
+		w := httptest.NewRecorder()
+		sess, user, err := f.a.RefreshFromRequest(w, req)
+		if err != nil || sess == nil || user == nil || user.ID != f.user.ID {
+			t.Fatalf("RefreshFromRequest = %v, %v", sess, err)
+		}
+		if cookieNamed(w.Result(), "theauth_session") == nil || cookieNamed(w.Result(), "theauth_remember") == nil {
+			t.Fatal("page gate did not write both cookies")
+		}
+		res, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: cookieNamed(w.Result(), "theauth_remember").Value})
+		if err != nil || !res.Rotated {
+			t.Fatalf("second refresh = %v", err)
+		}
+		f.clock.advance(time.Minute)
+		if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value}); !errors.Is(err, theauth.ErrRememberReused) {
+			t.Fatalf("old token = %v, want reuse", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(reused) != 1 || reused[0].SessionID == (theauth.ULID{}) {
+			t.Fatalf("OnReuse calls = %+v", reused)
+		}
+	})
+	t.Run("ProgrammaticRememberAndLimits", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		c := theauth.WithRemember(ctx, true)
+		if _, err := f.a.IssueSessionByUserID(c, f.user.ID, "ua", "203.0.113.1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := theauth.RememberFromContext(c); !ok {
+			t.Fatal("programmatic remember issued no token")
+		}
+		if err := f.a.SetPersistentSessionLimits(0, time.Hour); err == nil {
+			t.Fatal("SetPersistentSessionLimits accepted a zero idle timeout")
+		}
+	})
+}
