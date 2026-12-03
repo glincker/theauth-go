@@ -21,6 +21,8 @@ import (
 // for it gets a long-lived remember cookie next to the normal session cookie. When the session
 // dies, POST {PathPrefix}/session/refresh trades the remember cookie for a new session and a
 // rotated remember cookie. Nil (the default) leaves every existing behaviour unchanged.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 type PersistentSessionsConfig struct {
 	// Secret derives rotated tokens so parallel refreshes get identical cookies. At least 32 bytes,
 	// shared by every instance. Required.

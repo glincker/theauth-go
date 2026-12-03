@@ -10,4 +10,6 @@
 // The package imports only the standard library, and none of encoding/json, reflect, fmt
 // or os directly: a small JSON reader is built in, so the verify path suits TinyGo. See
 // docs/iot-device-client.md.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package device

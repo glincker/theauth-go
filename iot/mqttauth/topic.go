@@ -7,6 +7,8 @@
 //
 // Topic semantics follow MQTT 5.0 section 4.7 (topic names and filters), 4.7.2 (topics beginning
 // with $) and 4.8.2 (shared subscriptions). MQTT 3.1.1 section 4.7 is identical for the parts used here.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package mqttauth
 
 import (

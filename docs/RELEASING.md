@@ -96,8 +96,12 @@ Order matters because sub-modules can only pin the root after the proxy serves i
 - [ ] Tag the root module (`vX.Y.Z`) and push it; wait for the release workflow.
 - [ ] `go list -m github.com/glincker/theauth-go/v2@vX.Y.Z` resolves through proxy.golang.org.
 - [ ] Pin sub-modules to the root tag, merge that PR, then tag sub-modules on the merged commit.
-- [ ] Verify cosign and SLSA attestations (steps 5 and 6 below).
+- [ ] Verify cosign signatures and the provenance attestation (steps 5 and 6 below).
 - [ ] Publish the release notes and announce.
+
+## Signing status
+
+Releases v2.10.0 to v2.13.0 have no signed assets, SBOM or provenance attestation, because the release workflow failed at the goreleaser step. The signing configuration has since been repaired and is rehearsed offline by the `release-check` workflow. No tag has been released with it yet, so check the assets of the next release (steps 5 and 6) before announcing it.
 
 ## Prerequisites
 
@@ -161,7 +165,7 @@ The release workflow runs goreleaser, which:
    artifact. The `release-check` workflow exercises this step with a throwaway
    key on pull requests that touch the release config.
 5. Creates a GitHub Release with all artifacts attached.
-6. Generates a SLSA provenance attestation via
+6. Generates a build provenance attestation (SLSA provenance format) via
    `actions/attest-build-provenance` for the source archive and SBOM.
 
 ### 5. Verify the release (smoke-test)
@@ -187,11 +191,11 @@ cosign verify-blob \
 
 Both commands should print `Verified OK`.
 
-### 6. Verify SLSA provenance
+### 6. Verify build provenance
 
-The SLSA attestation is stored in the GitHub Actions artifacts store and
-linked from the release via the `actions/attest-build-provenance` step. Use
-`gh attestation verify` to check it:
+The attestation is stored in the repository's GitHub attestations, not as a
+release asset. It is produced by a regular workflow job, which corresponds to
+SLSA Build Level 2, not Level 3. Use `gh attestation verify` to check it:
 
 ```bash
 gh attestation verify /tmp/release-check/theauth-go-vX.Y.Z.tar.gz \

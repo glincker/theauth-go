@@ -66,6 +66,8 @@ type Config struct {
 	SessionLinks *SessionLinksConfig
 	// PersistentSessions enables "keep me signed in" with rotating remember tokens when non-nil.
 	// Needs PersistentSessionStorage. See PersistentSessionsConfig.
+	//
+	// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 	PersistentSessions *PersistentSessionsConfig
 	MagicLinkTTL       time.Duration
 	CookieName         string

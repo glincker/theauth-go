@@ -150,9 +150,11 @@ Stable means SemVer applies. Beta means the API is covered by SemVer but there a
 | MCP resource server (`mcpresource`) and RFC 9728 metadata | Stable | Listed stable package |
 | OpenID Provider features, device grant, DPoP, CIMD, PAR, JAR, CIBA, RAR, ID-JAG | Experimental | Not covered by the policy, or listed experimental |
 | Agent identity and delegation | Experimental | Listed experimental |
+| Persistent sessions | Experimental | New, ships in the next release ([guide](docs/persistent-sessions.md)) |
+| `iot/*`, `tokenvault`, `approvals`, `signals` (SSF and CAEP), `kv`, `otp`, `visitorsignal`, `agentpolicy`, `audit/checkpoint` | Experimental | Not in the policy yet |
 | SAML SSO, SCIM, organizations, RBAC | Beta | API listed stable; no published IdP interop matrix |
 | Memory storage, audit sinks | Stable | Listed stable |
-| Postgres and MySQL storage | Beta | MySQL 8.4 runs the full contract suite in CI; the Postgres full suite is opt-in ([storage](docs/STORAGE.md)) |
+| Postgres and MySQL storage | Beta | The full contract suite runs in CI on Postgres 16 and MySQL 8.4 ([storage](docs/STORAGE.md)) |
 | SQLite storage, `clientauth`, `policy`, Gin, Echo and Fiber adapters | Experimental | First three listed experimental; adapters not in the policy |
 
 ## <img src=".github/readme/icons/shield.svg" width="24" height="24" alt=""> Trust and security
@@ -198,7 +200,7 @@ Know before you adopt: the first commit is dated 2026-06-20, the team is small, 
       <sub>Self-hosted deployment platform. Git push, HTTPS, logs, rollback.</sub>
     </td>
     <td align="center" width="33%">
-      <a href="https://thesvg.org"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/thesvg/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/thesvg/light.svg" height="40" alt=""></picture><br /><b>theSVG</b></a><br />
+      <a href="https://thesvg.org"><img src=".github/readme/thesvg.svg" height="40" alt=""><br /><b>theSVG</b></a><br />
       <sub>Open SVG brand library with logos, icons and flags.</sub>
     </td>
   </tr>

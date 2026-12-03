@@ -4,6 +4,8 @@
 // Build the full set of shared stores with kv.FromCache(store). Create the
 // table once with EnsureSchema (idempotent) or run Schema(dialect) in your own
 // migration tool.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package sqlkv
 
 import (

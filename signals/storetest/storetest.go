@@ -1,4 +1,6 @@
 // Package storetest is the contract suite for signals.Store implementations.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package storetest
 
 import (

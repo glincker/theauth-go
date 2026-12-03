@@ -6,6 +6,8 @@
 // Redis pub/sub is fire and forget: a message sent while a replica is disconnected is lost.
 // Subscribe therefore reports an empty device ID (purge everything) after every reconnect, the
 // same rule the Postgres and MySQL broadcasters follow.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package redispurge
 
 import (

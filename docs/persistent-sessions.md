@@ -1,5 +1,7 @@
 # Persistent sessions
 
+Status: Experimental. The API may change in a minor release ([stability](STABILITY-AND-SECURITY.md)).
+
 Persistent sessions are the "keep me signed in" checkbox. A sign-in that asks for it gets a second, long-lived cookie next to the normal session cookie. When the session dies, the client trades that remember cookie for a new session and a new remember cookie.
 
 Use it when people come back after your session TTL has passed (24 hours by default) and you would rather not stretch that TTL to weeks. Skip it for kiosks, shared terminals and anything where a returning browser should always prove who it is again.

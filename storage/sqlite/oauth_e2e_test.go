@@ -822,9 +822,6 @@ func TestOAuthServerE2E(t *testing.T) {
 		t.Run("CIBATokensServedOnce", func(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 			status, again := poll()
-			if status == http.StatusOK {
-				t.Skip("BUG: second CIBA poll after approval returned tokens again (auth_req_id not single use); fix in flight in internal/as/ciba.go")
-			}
 			if status != http.StatusBadRequest || again.str("error") != "invalid_grant" && again.str("error") != "expired_token" {
 				t.Fatalf("second poll: %d %v, want a 400 invalid_grant or expired_token", status, again)
 			}

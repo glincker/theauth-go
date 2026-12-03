@@ -21,6 +21,8 @@ type SessionFamilyAdvance = models.SessionFamilyAdvance
 // detected by type assertion and is not part of Storage. Only hashes of remember tokens are
 // stored. AdvanceSessionFamily must be one conditional write so that several instances agree on
 // a single rotation; storagetest.RunPersistentSessions checks the contract.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 type PersistentSessionStorage interface {
 	// CreateSessionFamily stores a new family and its first token history row.
 	CreateSessionFamily(ctx context.Context, f SessionFamilyRecord) error

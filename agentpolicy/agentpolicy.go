@@ -1,6 +1,8 @@
 // Package agentpolicy attaches IAM policy documents to agents, so the library decides what an agent
 // may do. Build an Engine and pass it as theauth.AgentConfig.PolicyEngine. An explicit Deny fails
 // the mint, and an agent with no policy is unrestricted.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package agentpolicy
 
 import (

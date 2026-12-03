@@ -12,4 +12,6 @@
 // already know the peer holds the leaf key: pass the chain from a TLS handshake your server verified
 // (tls.ConnectionState.PeerCertificates), never a certificate taken from a request header.
 // A JWT-SVID is a bearer credential with no key to bind.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package spiffe

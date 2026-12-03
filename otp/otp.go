@@ -8,6 +8,8 @@
 //
 // The package proves control of a destination. It does not create sessions:
 // after Verify returns nil, hand the destination to your own sign-in path.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package otp
 
 import (

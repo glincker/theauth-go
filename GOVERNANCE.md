@@ -49,8 +49,9 @@ Larger changes need more up front:
 
 How a release is cut is written down in [docs/RELEASING.md](docs/RELEASING.md):
 a dated CHANGELOG section with upgrade notes first, a signed annotated tag, the
-release workflow (tests, SBOM, cosign signatures, provenance attestation), and
-sub-module tags afterward. This project does not publish a release schedule.
+release workflow (tests, SBOM, cosign signatures, provenance attestation; see
+[signing status](docs/RELEASING.md#signing-status)), and sub-module tags
+afterward. This project does not publish a release schedule.
 Behavior changes and upgrade notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security and conduct

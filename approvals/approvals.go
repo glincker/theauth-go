@@ -1,5 +1,7 @@
 // Package approvals is a small HTTP inbox for agent tool approvals: list pending
 // requests, approve or deny them, with a four-eyes rule and an audit row per decision.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package approvals
 
 import (
