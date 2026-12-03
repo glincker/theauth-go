@@ -43,6 +43,8 @@ func testPool(t testing.TB) *pgxpool.Pool {
 		DROP TABLE IF EXISTS totp_last_steps CASCADE;
 		DROP TABLE IF EXISTS device_codes CASCADE;
 		DROP TABLE IF EXISTS api_tokens CASCADE;
+		DROP TABLE IF EXISTS session_family_tokens CASCADE;
+		DROP TABLE IF EXISTS session_families CASCADE;
 		DROP TABLE IF EXISTS session_links CASCADE;
 		DROP TABLE IF EXISTS pushed_authorization_requests CASCADE;
 		DROP TABLE IF EXISTS backchannel_requests CASCADE;
