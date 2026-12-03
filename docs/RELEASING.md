@@ -99,9 +99,9 @@ Order matters because sub-modules can only pin the root after the proxy serves i
 - [ ] Verify cosign signatures and the provenance attestation (steps 5 and 6 below).
 - [ ] Publish the release notes and announce.
 
-## Known problem: releases are not signed
+## Signing status
 
-The release workflow has failed at the goreleaser step for every tag from v2.10.0 to v2.13.0, so those releases have no signed assets, SBOM or provenance attestation. The signing arguments in `.goreleaser.yml` do not work with cosign 3, which the workflow installs. Until that is fixed, steps 4 to 6 below describe the intended result, not what a new tag produces.
+Releases v2.10.0 to v2.13.0 have no signed assets, SBOM or provenance attestation, because the release workflow failed at the goreleaser step. The signing configuration has since been repaired and is rehearsed offline by the `release-check` workflow. No tag has been released with it yet, so check the assets of the next release (steps 5 and 6) before announcing it.
 
 ## Prerequisites
 
