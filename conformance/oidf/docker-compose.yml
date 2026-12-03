@@ -1,0 +1,49 @@
+# Self-run OpenID Foundation conformance suite. No host ports are published.
+# Driven by scripts/oidf-conformance.sh, which sets OIDF_WORK, OIDF_TAG and PKCE_SHIM.
+services:
+  mongodb:
+    image: mongo:6.0.13
+    mem_limit: 600m
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+  server:
+    image: registry.gitlab.com/openid/conformance-suite:${OIDF_TAG}
+    mem_limit: 2g
+    environment:
+      BASE_URL: https://localhost.emobix.co.uk:8443
+      BASE_MTLS_URL: https://localhost.emobix.co.uk:8444
+      MONGODB_HOST: mongodb
+      SPRING_PROFILES_ACTIVE: dev
+      JAVA_EXTRA_ARGS: -Xmx1200m
+      OIDC_GOOGLE_CLIENTID: unused
+      OIDC_GOOGLE_SECRET: unused
+      OIDC_GITLAB_CLIENTID: unused
+      OIDC_GITLAB_SECRET: unused
+    depends_on: [mongodb]
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx:${OIDF_TAG}
+    mem_limit: 128m
+    networks:
+      default:
+        aliases: [localhost.emobix.co.uk]
+    depends_on: [server]
+  op:
+    image: python:3.13-alpine3.20
+    mem_limit: 512m
+    volumes:
+      - ${OIDF_WORK}/out:/out
+    command: ["/out/provider", "-config-out", "/out/oidf.json", "-pkce-shim=${PKCE_SHIM}"]
+  runner:
+    image: python:3.13-alpine3.20
+    mem_limit: 512m
+    profiles: [run]
+    environment:
+      CONFORMANCE_SERVER: https://localhost.emobix.co.uk:8443/
+      CONFORMANCE_SERVER_MTLS: https://localhost.emobix.co.uk:8444/
+      CONFORMANCE_DEV_MODE: "1"
+      # Run every module even when several in a row fail to finish.
+      CONFORMANCE_MAX_CONSECUTIVE_FAILURES: "100"
+    volumes:
+      - ${OIDF_WORK}/suite:/conformance-suite:ro
+      - ${OIDF_WORK}/out:/out
+    working_dir: /conformance-suite
+    depends_on: [nginx, op]

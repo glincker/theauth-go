@@ -1,0 +1,156 @@
+{
+  "basic": {
+    "oidcc-alternate-happy-flow": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-claims-essential": {
+      "conditions": [
+        "EnsureUserInfoContainsName"
+      ],
+      "result": "WARNING"
+    },
+    "oidcc-claims-locales": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-codereuse": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-codereuse-30seconds": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-display-page": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-display-popup": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-ensure-post-request-succeeds": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-ensure-registered-redirect-uri": {
+      "conditions": [],
+      "result": "REVIEW"
+    },
+    "oidcc-ensure-request-object-with-redirect-uri": {
+      "conditions": [],
+      "result": "REVIEW"
+    },
+    "oidcc-ensure-request-with-acr-values-succeeds": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-ensure-request-with-unknown-parameter-succeeds": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-ensure-request-with-valid-pkce-succeeds": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-ensure-request-without-nonce-succeeds-for-code-flow": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-id-token-hint": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-login-hint": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-max-age-1": {
+      "conditions": [],
+      "result": "REVIEW"
+    },
+    "oidcc-max-age-10000": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-prompt-login": {
+      "conditions": [
+        "CheckSecondIdTokenAuthTimeIsLaterIfPresent"
+      ],
+      "result": "FAILED"
+    },
+    "oidcc-prompt-none-logged-in": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-prompt-none-not-logged-in": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-refresh-token": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-response-type-missing": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-scope-address": {
+      "conditions": [],
+      "result": "SKIPPED"
+    },
+    "oidcc-scope-all": {
+      "conditions": [],
+      "result": "SKIPPED"
+    },
+    "oidcc-scope-email": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-scope-phone": {
+      "conditions": [],
+      "result": "SKIPPED"
+    },
+    "oidcc-scope-profile": {
+      "conditions": [
+        "VerifyScopesReturnedInUserInfoClaims"
+      ],
+      "result": "WARNING"
+    },
+    "oidcc-server": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-server-client-secret-post": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-ui-locales": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported": {
+      "conditions": [],
+      "result": "SKIPPED"
+    },
+    "oidcc-userinfo-get": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-userinfo-post-body": {
+      "conditions": [],
+      "result": "PASSED"
+    },
+    "oidcc-userinfo-post-header": {
+      "conditions": [],
+      "result": "PASSED"
+    }
+  },
+  "config": {
+    "oidcc-discovery-endpoint-verification": {
+      "conditions": [],
+      "result": "PASSED"
+    }
+  }
+}
