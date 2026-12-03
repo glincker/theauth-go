@@ -83,8 +83,7 @@ Scope: the opt-in "keep me signed in" feature (`Config.PersistentSessions`), whi
 
 - A token stolen and replayed within the grace window after a rotation (30 seconds by default) gets the same successor.
 - The lost response rule allows one extra rotation from the previous token after the grace window when the successor was never used. A thief who replays it before the real client returns gets one session; the real client's next refresh then trips reuse detection.
-- Revocations made outside theauth (direct SQL, or internal paths that emit no audit event) are caught only while the session they ended is still stored and marked revoked. A swept dormant session hides it. Revoke through theauth APIs.
-- Session cap eviction is noticed at the device's next refresh.
+- Revocations made outside theauth (direct SQL or direct calls to the storage adapter) are caught only while the session they ended is still stored and marked revoked. A swept dormant session hides it. Revoke through theauth APIs, or call `RevokeSessionFamilyBySession` yourself.
 - A request that sends no `remember` field inherits an unexpired intent cookie in that browser. Clients should send the field explicitly.
 
 ## Out of scope here

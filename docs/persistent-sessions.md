@@ -42,7 +42,7 @@ Generate the secret once (`openssl rand -base64 48`) and keep it in your secret 
 
 `New` fails if the secret is too short, a duration is negative, `Grace` is over 5 minutes, the cookie name collides with the session cookie, or your storage does not implement `PersistentSessionStorage`.
 
-The remember cookie is `HttpOnly`, `Path=/` and always `SameSite=Lax`, whatever `Config.Cookies.SameSite` says. It takes `Domain` and `Secure` from your cookie settings (see [cookies.md](cookies.md)). Because of `Lax`, a frontend on a different site than the auth routes will not send it on `fetch` calls. Do not give `CookieName` a `__Host-` prefix: the companion intent cookie uses `PathPrefix` as its path, and a `__Host-` cookie must use `Path=/`.
+The remember cookie is `HttpOnly`, `Path=/` and always `SameSite=Lax`, whatever `Config.Cookies.SameSite` says. It takes `Domain` and `Secure` from your cookie settings (see [cookies.md](cookies.md)). Because of `Lax`, a frontend on a different site than the auth routes will not send it on `fetch` calls. A `__Host-` prefix on `CookieName` works when cookies are Secure; the companion intent cookie, which uses `PathPrefix` as its path, then takes the `__Secure-` prefix instead.
 
 The idle timeout counts from the device's last rotation, or from the first request made with a refreshed session. Later requests on the same session do not extend it. Keep `SessionTTL` well below `IdleTimeout`.
 
@@ -260,16 +260,20 @@ Calling `SetPersistentSessionLimits(idle, absolute)` changes the defaults at run
 ## What ends a device
 
 - Logout (`DELETE {PathPrefix}/sessions/current`), even with nothing but the remember cookie, and OIDC end session.
-- Revoking a device, a session that belongs to one, other sessions, or every session of a user (`RevokeSessionFamily`, `RevokeOtherSessionFamilies`, `RevokeSession`, `RevokeOwnedSession`, `RevokeOtherSessions`, `RevokeUserSessions` and their routes).
+- Revoking a device, a session that belongs to one (including a session the device rotated away from a moment ago), other sessions, or every session of a user (`RevokeSessionFamily`, `RevokeOtherSessionFamilies`, `RevokeSession`, `RevokeOwnedSession`, `RevokeOtherSessions`, `RevokeUserSessions` and their routes).
 - Password change (every device, the current one included), password reset and a forced password change.
 - Removing TOTP.
 - Disabling or deleting the account.
-- SCIM deactivation from the user's last organization, SCIM user delete, and admin API session revocation, through their audit events. When SCIM removes a user from one organization but others remain, it revokes only the sessions active in that organization, and their devices end at the next refresh.
+- SCIM deactivation from the user's last organization and admin API session revocation, through their audit events. When SCIM removes a user from one organization but others remain, it revokes only the sessions active in that organization, and the devices behind exactly those sessions end at once.
+- An account merge ends every device of the account that was merged away.
 - A shared signals session revocation.
-- Session cap eviction, which the device finds out about at its next refresh.
+- Session cap eviction. A refresh also counts against the cap: in reject mode a refresh over the cap answers `refresh_denied` and keeps the device; in evict mode it evicts the oldest other session.
+- A new sign-in in the same browser. The earlier device's remember cookie is replaced or cleared and its family ends, so a browser never holds two accounts' devices.
 - `Check` returning `RefreshRevoke`.
 - Token reuse.
 - The idle timeout or the absolute lifetime.
+
+A refresh never switches accounts: when the request also carries a live session of another user, it answers `remember_invalid` and clears the remember cookie; a live session of the same user makes the refresh a no-op.
 
 ## What a refreshed session is
 
