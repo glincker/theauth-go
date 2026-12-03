@@ -37,6 +37,81 @@ func RunClientGrantCascade(t *testing.T, store theauth.OAuthServerStorage) {
 	testClientGrantCascade(t, store)
 }
 
+// RunClientIDReuse checks that creating a client drops codes and refresh tokens already stored
+// under its client id, which an insert racing an earlier delete can leave behind.
+func RunClientIDReuse(t *testing.T, store theauth.OAuthServerStorage) {
+	t.Helper()
+	testClientIDReuse(t, store)
+}
+
+func testClientIDReuse(t *testing.T, store theauth.OAuthServerStorage) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	holder := mkUser(t, userStore(t, store), "reuse-"+newID().String()+"@storagetest.example")
+	grants := func(client string) (string, []byte) {
+		t.Helper()
+		code, id := "reuse-code-"+newID().String(), newID()
+		hash := sha256Hash([]byte("reuse-" + id.String()))
+		if err := store.InsertAuthorizationCode(ctx, theauth.AuthorizationCode{
+			Code: code, ClientID: client, UserID: holder, RedirectURI: "https://example.com/callback",
+			Scope: []string{"openid"}, Resource: "https://files.example.com/mcp", CodeChallenge: "x",
+			CodeChallengeMethod: "S256", ExpiresAt: now.Add(time.Minute), CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("InsertAuthorizationCode: %v", err)
+		}
+		if err := store.InsertRefreshToken(ctx, theauth.RefreshToken{
+			ID: id, Hash: hash, FamilyID: newID(), ClientID: client, UserID: &holder,
+			Scope: []string{"openid"}, Resource: "https://files.example.com/mcp", IssuedAt: now, ExpiresAt: now.Add(time.Hour),
+		}); err != nil {
+			t.Fatalf("InsertRefreshToken: %v", err)
+		}
+		return code, hash
+	}
+	register := func(client string) error {
+		_, err := store.InsertOAuthClient(ctx, theauth.OAuthClient{
+			ID: newID(), ClientID: client, ClientName: client, RedirectURIs: []string{"https://example.com/callback"},
+			GrantTypes: []string{theauth.GrantTypeAuthorizationCode}, ResponseTypes: []string{theauth.ResponseTypeCode},
+			Scope: "openid", TokenEndpointAuthMethod: theauth.ClientAuthNone, CreatedAt: now,
+		})
+		return err
+	}
+	client, other := "Reuse-Client-"+newID().String(), "reuse-other-"+newID().String()
+	code, hash := grants(client)
+	// Another client id, and one differing only in case, keep their rows.
+	otherCode, otherHash := grants(other)
+	caseCode, caseHash := grants(strings.ToLower(client))
+	if err := register(client); err != nil {
+		t.Fatalf("InsertOAuthClient: %v", err)
+	}
+	if _, err := store.RefreshTokenByHash(ctx, hash); !errors.Is(err, theauth.ErrStorageNotFound) {
+		t.Fatalf("leftover refresh token became live: %v", err)
+	}
+	if _, err := store.ConsumeAuthorizationCode(ctx, code); err == nil {
+		t.Fatal("leftover authorization code became live")
+	}
+	for _, h := range [][]byte{otherHash, caseHash} {
+		if _, err := store.RefreshTokenByHash(ctx, h); err != nil {
+			t.Fatalf("another client id lost its refresh token: %v", err)
+		}
+	}
+	for _, c := range []string{otherCode, caseCode} {
+		if _, err := store.ConsumeAuthorizationCode(ctx, c); err != nil {
+			t.Fatalf("another client id lost its code: %v", err)
+		}
+	}
+	// A refused duplicate create removes nothing.
+	liveCode, liveHash := grants(client)
+	if err := register(client); err == nil {
+		t.Fatal("duplicate client id was accepted")
+	}
+	if _, err := store.RefreshTokenByHash(ctx, liveHash); err != nil {
+		t.Fatalf("a refused create removed a refresh token: %v", err)
+	}
+	if _, err := store.ConsumeAuthorizationCode(ctx, liveCode); err != nil {
+		t.Fatalf("a refused create removed a code: %v", err)
+	}
+}
+
 func testCIMDFlow(t *testing.T, store CIMDSuiteStorage) {
 	const resource, redirect = "https://files.example.com/mcp", "https://app.example.com/cb"
 	ctx := context.Background()

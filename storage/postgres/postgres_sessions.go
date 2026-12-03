@@ -240,9 +240,11 @@ s.auth_level, s.active_organization_id, s.last_seen_at, s.elevated_until, s.cred
 func (s *Store) SessionAndUserByTokenHash(ctx context.Context, hash []byte) (*theauth.Session, *theauth.User, error) {
 	var u sqlcgen.User
 	sess, err := scanSessionWith(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`,
-u.id, u.email, u.email_verified_at, u.name, u.avatar_url, u.created_at, u.updated_at, u.password_hash
+u.id, u.email, u.email_verified_at, u.name, u.avatar_url, u.created_at, u.updated_at, u.password_hash,
+u.external_id, u.given_name, u.family_name, u.display_name
 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1`, hash),
-		&u.ID, &u.Email, &u.EmailVerifiedAt, &u.Name, &u.AvatarUrl, &u.CreatedAt, &u.UpdatedAt, &u.PasswordHash)
+		&u.ID, &u.Email, &u.EmailVerifiedAt, &u.Name, &u.AvatarUrl, &u.CreatedAt, &u.UpdatedAt, &u.PasswordHash,
+		&u.ExternalID, &u.GivenName, &u.FamilyName, &u.DisplayName)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, storage.ErrNotFound

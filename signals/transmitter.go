@@ -27,6 +27,10 @@ type TransmitterConfig struct {
 	JWKSURI string
 	// Signer signs SETs. Required.
 	Signer Signer
+	// ExtraEvents lists event types carried on top of SupportedEvents, such as
+	// EventIdentifierChanged. A stream receives one only when its events_requested names it.
+	ExtraEvents []string
+
 	// Store holds streams and the queue. Default: a MemoryStore.
 	Store Store
 	// Authenticate resolves the calling receiver from the request (typically
@@ -222,7 +226,7 @@ func (t *Transmitter) streamView(s Stream) map[string]any {
 		"iss":                       t.cfg.Issuer,
 		"aud":                       s.Audience,
 		"delivery":                  d,
-		"events_supported":          SupportedEvents(),
+		"events_supported":          t.supported(),
 		"events_requested":          orEmpty(s.EventsRequested),
 		"events_delivered":          orEmpty(s.EventsDelivered),
 		"min_verification_interval": int(t.cfg.MinVerificationInterval.Seconds()),
@@ -270,13 +274,18 @@ func audList(v any) []string {
 	return nil
 }
 
+func (t *Transmitter) supported() []string {
+	return append(SupportedEvents(), t.cfg.ExtraEvents...)
+}
+
 func (t *Transmitter) deliveredFor(requested []string) []string {
+	// An extra event can carry more personal data, so a stream gets it only by naming it.
 	if len(requested) == 0 {
 		return SupportedEvents()
 	}
 	var out []string
 	for _, e := range requested {
-		if isSupported(e) {
+		if isSupported(e) || contains(t.cfg.ExtraEvents, e) {
 			out = append(out, e)
 		}
 	}

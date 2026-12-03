@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -442,8 +441,9 @@ func TestMigrate(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, m := range migs {
-			if want := fmt.Sprintf("%04d_", i+1); !strings.HasPrefix(m.Version, want) {
-				t.Fatalf("migration %d is %q, want prefix %s", i, m.Version, want)
+			n := 0
+			if _, err := fmt.Sscanf(m.Version, "%04d_", &n); err != nil || n != i+1 {
+				t.Fatalf("migration %d is %q, want the four digit prefix %04d", i, m.Version, i+1)
 			}
 		}
 	})

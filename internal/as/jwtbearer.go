@@ -185,6 +185,12 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	}
 	now := time.Now().UTC()
 
+	// With connected apps on, a token without a client could never be revoked as an app. Refused
+	// before the assertion is spent.
+	if _, on := s.grants(); on && req.ClientID == "" && header.Typ != jwt.TypeIDJAG {
+		return TokenResponse{}, fmt.Errorf("%w: client_id is required", models.ErrOAuthInvalidRequest)
+	}
+
 	issuer, ok := s.findTrustedIssuer(claims.Iss)
 	if !ok {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
@@ -209,13 +215,29 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	if claims.Nbf != 0 && time.Unix(claims.Nbf, 0).Add(-s.Cfg.ClockSkew).After(now) {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
+	// The token and the revocation watermark must spell the client id the same way, even on a store
+	// that looks clients up ignoring case. Resolved before the assertion is spent.
+	if header.Typ != jwt.TypeIDJAG {
+		if req.ClientID, err = s.knownGrantClient(ctx, req.ClientID); err != nil {
+			return TokenResponse{}, err
+		}
+	}
 	jtiKey := claims.Jti
 	if jtiKey == "" {
 		jtiKey = fmt.Sprintf("%s|%s|%d", claims.Iss, claims.Sub, claims.Iat)
 	}
 	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
-	if rerr := s.jtiReplayCheck(ctx, "grant:"+jtiKey, exp); rerr != nil {
-		return TokenResponse{}, models.ErrOAuthInvalidGrant
+	spendAssertion := func() error {
+		if s.jtiReplayCheck(ctx, "grant:"+jtiKey, exp) != nil {
+			return models.ErrOAuthInvalidGrant
+		}
+		return nil
+	}
+	// An ID-JAG is spent only once its client and grant are accepted, so a refusal leaves it usable.
+	if header.Typ != jwt.TypeIDJAG {
+		if err := spendAssertion(); err != nil {
+			return TokenResponse{}, err
+		}
 	}
 	keys, kerr := s.trustedIssuerJWKS(issuer)
 	if kerr != nil {
@@ -256,7 +278,19 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	}
 	grantScope := req.Scope
 	if header.Typ == jwt.TypeIDJAG {
-		if grantScope, err = s.vetIDJAGRedemption(ctx, req, claims.raw); err != nil {
+		// Authenticates the client, so the watermark check below uses its stored id.
+		if req.ClientID, grantScope, err = s.vetIDJAGRedemption(ctx, req, claims.raw); err != nil {
+			return TokenResponse{}, err
+		}
+	}
+	assertionGrant := func() error {
+		return s.checkGrant(ctx, &userID, req.ClientID, tokenIssuedAt(claims.Jti, claims.Iat), models.ErrOAuthInvalidGrant)
+	}
+	if err := assertionGrant(); err != nil {
+		return TokenResponse{}, err
+	}
+	if header.Typ == jwt.TypeIDJAG {
+		if err := spendAssertion(); err != nil {
 			return TokenResponse{}, err
 		}
 	}
@@ -311,6 +345,10 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	access, aerr := s.issueAccessToken(ctx, req.ClientID, accessClaims)
 	if aerr != nil {
 		return TokenResponse{}, fmt.Errorf("sign jwt-bearer token: %w", aerr)
+	}
+	if err := assertionGrant(); err != nil {
+		s.discardAccessToken(ctx, access, jtiOut, bearerExp)
+		return TokenResponse{}, err
 	}
 	s.Audit.EmitAudit(ctx, "jwt_bearer.token_minted", models.TargetRef{Type: "user", ID: userID.String()}, bearerMeta)
 	return TokenResponse{

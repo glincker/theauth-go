@@ -37,4 +37,6 @@ var (
 	UnlinkOAuth          func(a any, ctx context.Context, sessionToken, provider string) error
 	SetAPITokenClock     func(a any, now func() time.Time)
 	SetSessionClock      func(a any, now func() time.Time)
+	FlushSigninNotices   func(a any)
+	FlushEmailChange     func(a any)
 )

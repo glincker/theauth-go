@@ -3,6 +3,7 @@ package as
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -46,7 +47,13 @@ type AuthorizeRequest struct {
 
 	// RequestObject is the raw JAR JWT (RFC 9101). The handler resolves it before StartAuthorize.
 	RequestObject string
+
+	// pushedAt is set only on a request read back from the PAR store.
+	pushedAt time.Time
 }
+
+// Pushed reports whether the request came from a consumed request_uri.
+func (r AuthorizeRequest) Pushed() bool { return !r.pushedAt.IsZero() }
 
 // AuthorizeResult is the redirect URL the handler sends the user agent to.
 type AuthorizeResult struct {
@@ -97,6 +104,10 @@ func (s *Service) startAuthorize(ctx context.Context, req AuthorizeRequest, user
 	client, err := s.ResolveClient(ctx, req.ClientID)
 	if err != nil {
 		return AuthorizeResult{}, models.ErrOAuthInvalidClient
+	}
+	// A consent resume was checked when its ticket was issued.
+	if client.RequirePushedAuthorizationRequests && !req.Pushed() && resume == nil {
+		return AuthorizeResult{}, fmt.Errorf("%w: pushed_authorization_request_required", models.ErrOAuthInvalidRequest)
 	}
 	if !s.redirectURIRegistered(client.RedirectURIs, req.RedirectURI) {
 		return AuthorizeResult{}, models.ErrOAuthInvalidRequest

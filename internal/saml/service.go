@@ -83,6 +83,10 @@ type Config struct {
 	// Nil selects the in-process MemoryTracker; set a KVTracker over a shared
 	// kv.Cache when running more than one replica.
 	Tracker RequestTracker
+
+	// EmailGate, when set, vetoes a validated sign-in by the asserted email and by the email of an
+	// already linked account, before any account is changed.
+	EmailGate func(ctx context.Context, connectionID models.ULID, email string) error
 }
 
 // SAMLConnectionInput is the consumer-facing payload for create / update.
@@ -103,9 +107,16 @@ var (
 	ErrSAMLUnsignedAssertion = errors.New("theauth: saml assertion not signed")
 	ErrSAMLInvalidAssertion  = errors.New("theauth: saml assertion invalid")
 	ErrSAMLMissingEmail      = errors.New("theauth: saml assertion missing email attribute")
+	errEmailReserved         = errors.New("theauth: email address is held for a pending email change undo")
 )
 
 var errSAMLForeignAccount = errors.New("account is not held by this connection's organization")
+
+// SetReserved refuses to provision an account for an address held back for a pending email change
+// undo. Call before the service handles requests.
+func (s *Service) SetReserved(fn func(ctx context.Context, email string) (bool, error)) {
+	s.reserved = fn
+}
 
 // Service holds the dependencies needed for SAML flows.
 type Service struct {
@@ -113,6 +124,7 @@ type Service struct {
 	sessions SessionIssuer
 	auditEm  audit.Emitter
 	cfg      *Config
+	reserved func(ctx context.Context, email string) (bool, error)
 
 	// tracker holds outstanding AuthnRequest ids and seen assertion ids.
 	tracker RequestTracker
@@ -337,6 +349,11 @@ func (s *Service) FinishLogin(ctx context.Context, connectionID models.ULID, sam
 	}
 	if mapped.Email == "" {
 		return "", models.Session{}, false, ErrSAMLMissingEmail
+	}
+	if s.cfg != nil && s.cfg.EmailGate != nil {
+		if err := s.cfg.EmailGate(ctx, connectionID, mapped.Email); err != nil {
+			return "", models.Session{}, false, err
+		}
 	}
 
 	user, isNew, err := s.findOrCreateUser(ctx, conn, assertion, mapped)
@@ -629,6 +646,12 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 		if err != nil {
 			return models.User{}, false, err
 		}
+		// The NameID picks the account, so the gate must hold for its address too, not only the asserted one.
+		if s.cfg != nil && s.cfg.EmailGate != nil {
+			if err := s.cfg.EmailGate(ctx, conn.ID, user.Email); err != nil {
+				return models.User{}, false, err
+			}
+		}
 		_ = s.storage.TouchSAMLIdentityLastLogin(ctx, ident.ID, time.Now())
 		return *user, false, nil
 	} else if !errors.Is(err, models.ErrStorageNotFound) {
@@ -655,7 +678,16 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 		return models.User{}, false, err
 	}
 
-	// Branch 3: create a fresh user.
+	// Branch 3: create a fresh user, unless the address is held for a pending email change undo.
+	if s.reserved != nil {
+		held, err := s.reserved(ctx, mapped.Email)
+		if err != nil {
+			return models.User{}, false, fmt.Errorf("theauth: check reserved email: %w", err)
+		}
+		if held {
+			return models.User{}, false, errors.Join(ErrSAMLInvalidAssertion, errEmailReserved)
+		}
+	}
 	now := time.Now()
 	verified := now
 	displayName := mapped.Name

@@ -39,46 +39,58 @@ func (h *Handler) ipOf(r *http.Request) string {
 // limited wraps an endpoint with the request limits. It parses the form first (body capped at 64
 // KiB) so client_id is readable.
 func (h *Handler) limited(next http.Handler) http.Handler {
+	return h.limitedByIP(h.limitedByClient(next))
+}
+
+// limitedByIP applies the per-IP limit, which reads nothing of the body.
+func (h *Handler) limitedByIP(next http.Handler) http.Handler {
 	cfg := h.svc.Cfg.RateLimits
-	if cfg == nil || (cfg.PerIPPerMinute < 0 && cfg.PerClientPerMinute < 0) {
+	if cfg == nil || cfg.PerIPPerMinute <= 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := h.ipOf(r)
+		d, err := h.svc.Limiter.Allow(r.Context(), "as:ip:"+ip, cfg.PerIPPerMinute, limitWindow)
+		switch {
+		case err != nil:
+			slog.Warn("theauth: AS rate limiter unavailable, failing open", "rule", "ip", "err", err.Error())
+		case !d.Allowed:
+			h.blocked("as_ip")
+			writeRateLimited(w, d.RetryAfter)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// limitedByClient applies the per-client limit, parsing the form to find the client.
+func (h *Handler) limitedByClient(next http.Handler) http.Handler {
+	cfg := h.svc.Cfg.RateLimits
+	if cfg == nil || cfg.PerClientPerMinute <= 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		if cfg.PerIPPerMinute > 0 {
-			ip := h.ipOf(r)
-			d, err := h.svc.Limiter.Allow(ctx, "as:ip:"+ip, cfg.PerIPPerMinute, limitWindow)
+		r.Body = http.MaxBytesReader(w, r.Body, maxLimitedBody)
+		// ParseForm caches its result, so a parse error must be answered here, not by the handler's own ParseForm.
+		if err := r.ParseForm(); err != nil {
+			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "malformed form")
+			return
+		}
+		id, secret := parseClientCredentials(r)
+		if id == "" {
+			id = jwtPeekIss(r.PostFormValue("client_assertion"))
+			secret = r.PostFormValue("client_assertion")
+		}
+		if id != "" && secret != "" {
+			d, err := h.svc.Limiter.Allow(ctx, "as:client:"+id, cfg.PerClientPerMinute, limitWindow)
 			switch {
 			case err != nil:
-				slog.Warn("theauth: AS rate limiter unavailable, failing open", "rule", "ip", "err", err.Error())
+				slog.Warn("theauth: AS rate limiter unavailable, failing open", "rule", "client", "err", err.Error())
 			case !d.Allowed:
-				h.blocked("as_ip")
+				h.blocked("as_client")
 				writeRateLimited(w, d.RetryAfter)
 				return
-			}
-		}
-		if cfg.PerClientPerMinute > 0 {
-			r.Body = http.MaxBytesReader(w, r.Body, maxLimitedBody)
-			// ParseForm caches its result, so a parse error must be answered here, not by the handler's own ParseForm.
-			if err := r.ParseForm(); err != nil {
-				writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "malformed form")
-				return
-			}
-			id, secret := parseClientCredentials(r)
-			if id == "" {
-				id = jwtPeekIss(r.PostFormValue("client_assertion"))
-				secret = r.PostFormValue("client_assertion")
-			}
-			if id != "" && secret != "" {
-				d, err := h.svc.Limiter.Allow(ctx, "as:client:"+id, cfg.PerClientPerMinute, limitWindow)
-				switch {
-				case err != nil:
-					slog.Warn("theauth: AS rate limiter unavailable, failing open", "rule", "client", "err", err.Error())
-				case !d.Allowed:
-					h.blocked("as_client")
-					writeRateLimited(w, d.RetryAfter)
-					return
-				}
 			}
 		}
 		next.ServeHTTP(w, r)

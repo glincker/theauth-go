@@ -19,6 +19,10 @@ If you write your own backend, run the matching suite from `storagetest` against
 | Session management (list, revoke, step-up) | `SessionManagementStorage` | Yes | Yes (0006) | Yes (0018) | Yes (0018) |
 | Session links | `SessionLinkStorage` | Yes | Yes (0006) | Yes (0018) | Yes (0018) |
 | Session auth methods (`amr`, `auth_time`) | `SessionAuthStorage` | Yes | Yes (0034) | Yes (0030) | Yes (0029) |
+| Sign-in notices (known devices, report links) | `KnownDeviceStorage` | Yes | Yes (0045) | Yes (0042) | Yes (0043) |
+| Email change (pending changes, undo links) | `EmailChangeStorage` | Yes | Yes (0046) | Yes (0043) | Yes (0044) |
+| Data export lists (SAML identities, known devices and reports, pending email changes) | `SAMLIdentityListStorage`, `KnownDeviceListStorage`, `EmailChangeListStorage` | Yes | Yes | Yes | Yes |
+| SSO domain claims | `SSODomainStorage` | Yes | Yes (0047) | Yes (0044) | Yes (0045) |
 | Account state, account delete, trusted devices | `AccountStateStorage`, `AccountDeleteStorage`, `TrustedDeviceStorage` | Yes | Yes (0010) | Yes (0022) | Yes (0022) |
 | Login throttle (shared compare and swap) | `LoginThrottleCASStore` | Yes | Yes (0008) | Yes (0018) | Yes (0018) |
 | Bulk user import | `ImportUserStorage` | Yes | Yes | Yes | Yes |
@@ -91,9 +95,10 @@ hashes to `382c15bdef785ddc66b146684db6490b5a1ab48ddc48b42a7d0f16fe49b5153e`. Th
 | Authorization codes, replay revocation | `ConsumeAuthorizationCode`, `RevokeRefreshTokensByAuthCode` | Yes | Yes (0021) | Yes (0011) | Yes (0011) |
 | Refresh tokens, family revocation | `InsertRefreshToken` and friends | Yes | Yes (0022) | Yes (0011) | Yes (0011) |
 | Access token denylist (`AccessTokenRevocation`) | `DenyAccessToken`, `IsAccessTokenDenied` | Yes | Yes (0023) | Yes (0019) | Yes (0019) |
+| Connected apps (`Config.ConnectedApps`) | `ConnectedAppStorage` | Yes | Yes (0044) | Yes (0041) | Yes (0042) |
 | JWKS keys | `InsertJWKSKey` and friends | Yes | Yes (0024) | Yes (0014, 0015) | Yes (0014) |
 | Atomic JWKS rotation | `AtomicRotateJWKS` | No | Yes | Yes | No |
-| Pushed authorization requests (RFC 9126) | `InsertPushedRequest`, `ConsumePushedRequest` | Yes | Yes (0025) | Yes (0016) | No |
+| Pushed authorization requests (RFC 9126) | `InsertPushedRequest`, `ConsumePushedRequest` | Yes | Yes (0025) | Yes (0016) | Yes (0047) |
 | Opaque access tokens | `OpaqueTokenStorage` | Yes | Yes (0026) | Yes (0021) | Yes (0021) |
 | Device authorization grant (RFC 8628) | `DeviceAuthorizationStorage` | Yes | Yes (0027) | Yes (0020) | Yes (0020) |
 | Registration tokens | `RegistrationTokenStorage` | Yes | Yes (0028) | Yes (0020) | Yes (0020) |
@@ -108,7 +113,8 @@ SQLite also has `0029_oauth_cascade_triggers`, which removes a client's codes an
 
 ## Notes
 
-- MySQL has no CIBA storage and no pushed authorization requests. If you set `AuthorizationServerConfig.CIBA` or `PAR` on a backend without the interface, the endpoints are not mounted and `New` does not fail, so check the metadata document (`backchannel_authentication_endpoint`, `pushed_authorization_request_endpoint`) after startup. The MySQL migration list has no files for either.
+- MySQL has no CIBA storage. If you set `AuthorizationServerConfig.CIBA` or `PAR` on a backend without the interface, the endpoints are not mounted and `New` does not fail, so check the metadata document (`backchannel_authentication_endpoint`, `pushed_authorization_request_endpoint`) after startup. The MySQL migration list has no CIBA files.
+- Client ID Metadata Document clients have no stored client row, so Postgres (0045) and MySQL (0046) codes and refresh tokens carry no client foreign key. Postgres removes them with a trigger when a stored client is deleted. MySQL removes them in `DeleteOAuthClient`, `DeleteUserCascade` and `DeleteOrganization`; a client row deleted with your own SQL leaves its grants behind. Creating a client (`InsertOAuthClient`, on memory, SQLite, Postgres and MySQL) first removes codes and refresh tokens already stored under its client id, so leftovers never become live again; import clients before their grants. `storagetest.RunClientIDReuse` checks this for your own adapter. MySQL stores client ids up to 1024 characters.
 - Postgres and MySQL have no `JWTBearerStorage`. The jwt-bearer grant still works: the server falls back to an in-process `jti` cache. That cache is per process and is lost on restart, so with several replicas a replayed assertion can be accepted by a different node inside its lifetime. Use a backend with the interface (SQLite or memory) or keep assertion lifetimes short.
 - Without `BackchannelRedeemer` (MySQL has no CIBA at all), the server serializes redemption with an in-process lock, which does not hold across nodes.
 - The memory audit chain lives in a 10000 row ring buffer and a per process secret. It detects edits to retained rows, not eviction or a restart. Use a SQL store where you need durable tamper evidence.

@@ -235,7 +235,7 @@ func (a *TheAuth) Handler() http.Handler {
 // every route, and sets Cache-Control: no-store on the auth routes and, when enabled, the security headers.
 func (a *TheAuth) securityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.csrfDisabled && !httpsec.OriginAllowed(r, a.baseURL, a.trustedOrigins) {
+		if !a.csrfDisabled && !a.onlyCarryCookie(r) && !httpsec.OriginAllowed(r, a.baseURL, a.trustedOrigins) {
 			a.jsonError(w, r, http.StatusForbidden, "csrf_origin_rejected", "request origin is not trusted")
 			return
 		}

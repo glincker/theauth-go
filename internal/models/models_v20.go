@@ -72,6 +72,10 @@ type OAuthClient struct {
 	// BackchannelLogoutSessionRequired asks for the sid claim in logout tokens.
 	BackchannelLogoutSessionRequired bool `json:"backchannel_logout_session_required,omitempty"`
 
+	// RequirePushedAuthorizationRequests makes PAR the only way this client may start an
+	// authorization (RFC 9126 section 6).
+	RequirePushedAuthorizationRequests bool `json:"require_pushed_authorization_requests,omitempty"`
+
 	Owner                  ClientOwner `json:"-"`
 	AnonymousRegistered    bool        `json:"-"`
 	RegistrationAccessHash []byte      `json:"-"`
@@ -237,6 +241,7 @@ type oidcClientMetadata struct {
 	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris,omitempty"`
 	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty"`
 	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required,omitempty"`
+	RequirePushedRequests            bool     `json:"require_pushed_authorization_requests,omitempty"`
 }
 
 // OIDCMetadataJSON encodes the OIDC client metadata for storage. It never
@@ -247,6 +252,7 @@ func (c OAuthClient) OIDCMetadataJSON() []byte {
 		PostLogoutRedirectURIs:           c.PostLogoutRedirectURIs,
 		BackchannelLogoutURI:             c.BackchannelLogoutURI,
 		BackchannelLogoutSessionRequired: c.BackchannelLogoutSessionRequired,
+		RequirePushedRequests:            c.RequirePushedAuthorizationRequests,
 	})
 	if err != nil {
 		return []byte("{}")
@@ -265,6 +271,7 @@ func (c *OAuthClient) SetOIDCMetadataJSON(raw []byte) {
 	c.PostLogoutRedirectURIs = m.PostLogoutRedirectURIs
 	c.BackchannelLogoutURI = m.BackchannelLogoutURI
 	c.BackchannelLogoutSessionRequired = m.BackchannelLogoutSessionRequired
+	c.RequirePushedAuthorizationRequests = m.RequirePushedRequests
 }
 
 // OpaqueAccessToken is the server-side record behind a reference (opaque)
@@ -466,4 +473,6 @@ type RegisteredClient struct {
 	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris,omitempty"`
 	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty"`
 	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required,omitempty"`
+
+	RequirePushedAuthorizationRequests bool `json:"require_pushed_authorization_requests,omitempty"`
 }

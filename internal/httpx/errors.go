@@ -31,7 +31,8 @@ func ErrToHTTP(w http.ResponseWriter, err error) {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(te.RetryAfter.Seconds()))))
 			}
 			WriteJSONError(w, http.StatusTooManyRequests, te.Code, te.Message)
-		case models.CodeSignupClosed, models.CodeSetupTokenInvalid:
+		case models.CodeSignupClosed, models.CodeSetupTokenInvalid,
+			models.CodeConditionalCreateDisabled, models.CodeConditionalCreateNotAllowed:
 			WriteJSONError(w, http.StatusForbidden, te.Code, te.Message)
 		case models.CodePasswordResetExpired, models.CodePasswordResetInvalid:
 			WriteJSONError(w, http.StatusUnauthorized, te.Code, te.Message)

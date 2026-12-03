@@ -461,7 +461,6 @@ func (q *Queries) TouchSCIMTokenLastUsed(ctx context.Context, arg TouchSCIMToken
 }
 
 // users scoped queries: SELECT u.* returns the v0.7 columns at the tail, scanned in ALTER TABLE order.
-// CreateUser, UserByEmail and UserByID keep the v0.5 column set.
 
 const listUsersByOrganization = `-- name: ListUsersByOrganization :many
 SELECT u.id, u.email, u.email_verified_at, u.name, u.avatar_url, u.created_at, u.updated_at, u.password_hash, u.external_id, u.given_name, u.family_name, u.display_name FROM users u

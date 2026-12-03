@@ -88,7 +88,7 @@ type Config struct {
 
 // DefaultDecisionPrefixes are the action prefixes treated as decision-class events when
 // Config.DecisionActionPrefixes is empty.
-var DefaultDecisionPrefixes = []string{"policy.", "authz.", "approval.", "delegation.", "agent.authorize"}
+var DefaultDecisionPrefixes = []string{"policy.", "authz.", "approval.", "delegation.", "agent.authorize", "authzen."}
 
 // ErrAuditUnavailable is returned by EmitDecision, in fail-closed mode, when a
 // decision-class event could not be queued.

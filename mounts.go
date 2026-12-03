@@ -104,6 +104,7 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 		func(r chi.Router) {
 			a.mountAdminAgents(r)
 			a.mountAdminRegistrationTokens(r)
+			a.mountAdminSSODomains(r)
 		},
 	)
 }

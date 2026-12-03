@@ -44,6 +44,27 @@ func TestDoctorChecks(t *testing.T) {
 		{"remember idle missing", DoctorPersistentIdleMissing, SeverityMedium, func(i *Input) {
 			i.PersistentEnabled, i.PersistentIdle, i.PersistentAbsolute = true, 10*24*time.Hour, 10*24*time.Hour
 		}},
+		{"connected apps without consent", DoctorConnectedNoConsent, SeverityMedium, func(i *Input) {
+			i.ConnectedAppsEnabled, i.ConnectedAppsDenylist = true, true
+		}},
+		{"connected apps without denylist", DoctorConnectedNoDenylist, SeverityLow, func(i *Input) {
+			i.ConnectedAppsEnabled, i.ConnectedAppsConsent = true, true
+		}},
+		{"connected apps without clock skew", DoctorConnectedNoSkew, SeverityLow, func(i *Input) {
+			i.ConnectedAppsEnabled, i.ConnectedAppsConsent, i.ConnectedAppsDenylist, i.ConnectedAppsNoSkew = true, true, true, true
+		}},
+		{"authzen unlimited", DoctorAuthZENNoRateLimit, SeverityMedium, func(i *Input) { i.AuthZENUnlimited = true }},
+		{"authzen without authorize", DoctorAuthZENNoAuthorize, SeverityLow, func(i *Input) { i.AuthZENNoAuthorize = true }},
+		{"captcha fail open", DoctorCaptchaFailOpen, SeverityMedium, func(i *Input) { i.CaptchaFailOpen = true }},
+		{"captcha without hostname", DoctorCaptchaNoHostname, SeverityLow, func(i *Input) { i.CaptchaNoHostname = true }},
+		{"unknown passkey signal on a shared rp id", DoctorWebAuthnUnknownSignalShared, SeverityMedium, func(i *Input) {
+			i.WebAuthnConfigured, i.WebAuthnSignalUnknown, i.BaseURL, i.WebAuthnRPID = true, true, "https://app.example.com", "example.com"
+			i.WebAuthnOrigins = []string{"https://app.example.com"}
+		}},
+		{"email change undeliverable", DoctorEmailChangeNoDelivery, SeverityHigh, func(i *Input) { i.EmailChangeEnabled, i.EmailChangeUndeliverable = true, true }},
+		{"email change without forced reset", DoctorEmailChangeNoForcedReset, SeverityLow, func(i *Input) { i.EmailChangeEnabled, i.EmailChangeNoForcedReset = true, true }},
+		{"sso routing by unverified claims", DoctorSSODomainsUnverifiedRouting, SeverityHigh, func(i *Input) { i.SSODomainsEnabled = true }},
+		{"signin notices undeliverable", DoctorSigninNoticesNoDelivery, SeverityMedium, func(i *Input) { i.SigninNoticesUndeliverable = true }},
 		{"throttle lax", DoctorThrottleLax, SeverityMedium, func(i *Input) { i.UserMaxFailures = 500 }},
 		{"min length", DoctorPasswordMinLength, SeverityMedium, func(i *Input) { i.PasswordMinLength = 8 }},
 		{"no breach checker", DoctorPasswordNoBreach, SeverityInfo, func(i *Input) { i.HasBreachChecker = false }},

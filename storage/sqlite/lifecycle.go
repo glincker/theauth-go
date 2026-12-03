@@ -75,11 +75,14 @@ func (s *Store) DeleteUserCascade(ctx context.Context, userID theauth.ULID) erro
 		if err != nil {
 			return notFoundOr("delete user", err)
 		}
-		// Explicit deletes keep this correct when foreign keys are off. Session families are
-		// optional, so a database without migration 0037 still erases users.
+		// Explicit deletes keep this correct when foreign keys are off. Session families and
+		// sign-in notices and email changes are optional, so a database without them still erases users.
 		for _, q := range []string{
 			`DELETE FROM theauth_session_family_tokens WHERE family_id IN (SELECT id FROM theauth_session_families WHERE user_id = ?)`,
 			`DELETE FROM theauth_session_families WHERE user_id = ?`,
+			`DELETE FROM theauth_known_devices WHERE user_id = ?`,
+			`DELETE FROM theauth_signin_reports WHERE user_id = ?`,
+			`DELETE FROM theauth_email_changes WHERE user_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, s.q(q), uid); err != nil && !isMissingTable(err) {
 				return err

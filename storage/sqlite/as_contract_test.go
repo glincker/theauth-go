@@ -88,6 +88,7 @@ func TestASContracts(t *testing.T) {
 		{"RegistrationTokens", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunRegistrationTokens(t, s) }},
 		{"CIMDClients", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunCIMDClients(t, s) }},
 		{"ClientGrantCascade", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunClientGrantCascade(t, s) }},
+		{"ClientIDReuse", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunClientIDReuse(t, s) }},
 	}
 	for _, tc := range suites {
 		t.Run(tc.name, func(t *testing.T) {

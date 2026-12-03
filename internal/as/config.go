@@ -76,6 +76,10 @@ type Config struct {
 	// IntrospectionCacheTTL is the Cache-Control max-age of introspection responses (default 60 seconds).
 	IntrospectionCacheTTL time.Duration
 
+	// IntrospectionCacheMaxEntries bounds the cached active introspection answers; the least recently
+	// used goes first. Zero means 10000, negative disables the cache.
+	IntrospectionCacheMaxEntries int
+
 	// SubjectActiveCacheTTL bounds reuse of a positive "subject still active" answer (agent status,
 	// disabled flag) on the introspection hit path. Revocation drops entries at once. Zero means the
 	// 1s default, negative disables, and values above 2s are clamped.
@@ -105,6 +109,10 @@ type Config struct {
 
 	// ConsentTicketTTL is how long a consent_ticket stays valid (default 10m).
 	ConsentTicketTTL time.Duration
+
+	// ConnectedApps enables listing and revoking a user's grants when non-nil. Needs
+	// ConnectedAppStorage.
+	ConnectedApps *ConnectedAppsConfig
 
 	// LoginURL is where unauthenticated authorize requests redirect (default "/auth/login").
 	LoginURL string

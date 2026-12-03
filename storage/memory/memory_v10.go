@@ -60,7 +60,6 @@ func (s *Store) ensureV10() *v10State {
 			roles:             map[theauth.ULID]theauth.Role{},
 			rolePerms:         map[theauth.ULID]map[theauth.ULID]struct{}{},
 			userRoles:         map[memberKey]theauth.UserRole{},
-			auditRing:         make([]theauth.AuditEvent, 0, auditRingCap),
 		}
 	}
 	return s.v10

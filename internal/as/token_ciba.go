@@ -3,6 +3,7 @@ package as
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/models"
 )
@@ -34,6 +35,8 @@ func (s *Service) MintCIBATokens(ctx context.Context, row models.BackchannelRequ
 
 	uid := userID
 	resp, err := s.mintAccessAndRefresh(ctx, mintInput{
+		// Approval is the user's authorization, so it is dated now.
+		Evidence: time.Now().UTC(),
 		ClientID: row.ClientID,
 		UserID:   &uid,
 		Scope:    row.Scope,

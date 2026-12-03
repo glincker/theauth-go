@@ -65,10 +65,16 @@ func (s *Store) DeleteUserCascade(_ context.Context, userID theauth.ULID) error 
 		return storage.ErrNotFound
 	}
 	delete(s.users, userID)
+	s.notices.deleteUser(userID)
 	delete(s.passwordHashes, userID)
 	delete(s.acctState, userID)
 	delete(s.totpSecrets, userID)
 	delete(s.totpSteps, userID)
+	for k, v := range s.emailChanges {
+		if v.UserID == userID {
+			delete(s.emailChanges, k)
+		}
+	}
 	for id, v := range s.sessions {
 		if v.UserID == userID {
 			delete(s.sessions, id)

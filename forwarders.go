@@ -233,7 +233,9 @@ func (a *TheAuth) consumeMagicLink(ctx context.Context, token string) (sessionTo
 		a.autoProvisionPersonalOrg(ctx, user, sessionToken)
 		a.fireOnSignup(ctx, user, SignupMethodMagicLink)
 	}
-	if sess := a.sessionFromToken(ctx, sessionToken); sess != nil {
+	sess := a.sessionFromToken(ctx, sessionToken)
+	a.noticeSignin(ctx, user.ID, sess, created)
+	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
 	}
 	return sessionToken, user, nil
@@ -252,6 +254,7 @@ func (a *TheAuth) signupWithPassword(ctx context.Context, emailAddr, pw string) 
 		return user, token, err
 	}
 	a.autoProvisionPersonalOrg(ctx, user, token)
+	a.noticeSignin(ctx, user.ID, nil, true)
 	a.fireOnSignup(ctx, user, SignupMethodPassword)
 	return user, token, nil
 }
@@ -264,7 +267,9 @@ func (a *TheAuth) signinWithPassword(ctx context.Context, emailAddr, pw, userAge
 	if err != nil || step != SigninStepFull || user == nil {
 		return token, user, step, err
 	}
-	if sess := a.sessionFromToken(ctx, token); sess != nil {
+	sess := a.sessionFromToken(ctx, token)
+	a.noticeSignin(ctx, user.ID, sess, false)
+	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
 	}
 	return token, user, step, nil
@@ -295,6 +300,7 @@ func (a *TheAuth) resetPassword(ctx context.Context, token, newPassword string) 
 	if err != nil {
 		return err
 	}
+	a.dropPendingAfterPassword(ctx, userID)
 	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword)
 	if user, uerr := a.storage.UserByID(ctx, userID); uerr == nil {
 		a.fireOnPasswordChange(ctx, user)
@@ -335,6 +341,7 @@ func (a *TheAuth) VerifyTOTP(ctx context.Context, pendingSessionToken, code stri
 	if err != nil {
 		return token, sess, err
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, false)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -346,6 +353,7 @@ func (a *TheAuth) ConsumeRecoveryCode(ctx context.Context, pendingSessionToken, 
 	if err != nil {
 		return token, sess, err
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, false)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -360,7 +368,12 @@ func (a *TheAuth) BeginPasskeyRegistration(ctx context.Context, userID ULID) (*p
 // it is the user's first credential; registration needs an authenticated user, so the first passkey
 // is the closest equivalent of an account-creation moment.
 func (a *TheAuth) FinishPasskeyRegistration(ctx context.Context, userID ULID, challengeToken, name string, body io.Reader) (WebAuthnCredential, error) {
-	cred, isFirst, err := a.webauthnSvc.FinishRegistration(ctx, userID, challengeToken, name, body)
+	sess, _ := SessionFromContext(ctx)
+	return a.finishPasskeyRegistration(ctx, userID, sess, challengeToken, name, body)
+}
+
+func (a *TheAuth) finishPasskeyRegistration(ctx context.Context, userID ULID, sess *Session, challengeToken, name string, body io.Reader) (WebAuthnCredential, error) {
+	cred, isFirst, err := a.webauthnSvc.FinishRegistrationInSession(ctx, userID, sess, challengeToken, name, body)
 	if err != nil {
 		return cred, err
 	}
@@ -384,6 +397,7 @@ func (a *TheAuth) FinishPasskeyLogin(ctx context.Context, challengeToken string,
 	if err != nil {
 		return token, sess, err
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, false)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -397,6 +411,7 @@ func (a *TheAuth) EmitAudit(ctx context.Context, action string, target TargetRef
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
 	a.persistFromAudit(ctx, action, target, metadata)
+	a.noticeFromAudit(ctx, action, target, metadata)
 	if a.auditSvc == nil {
 		return
 	}
@@ -505,7 +520,7 @@ func (a *TheAuth) RevokeSession(ctx context.Context, id ULID) error {
 // RevokeUserSessions revokes every session of userID, unconditionally. To keep one session,
 // re-issue or exclude it yourself.
 func (a *TheAuth) RevokeUserSessions(ctx context.Context, userID ULID) error {
-	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonRevoked)
+	ferr := errors.Join(a.dropPendingEmailChange(ctx, userID), a.endFamiliesForUser(ctx, userID, persist.ReasonRevoked))
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
 		return errors.Join(ferr, err)
 	}
@@ -695,6 +710,7 @@ func (a *TheAuth) ResetPasswordAdmin(ctx context.Context, emailAddr, newPassword
 	if err != nil {
 		return err
 	}
+	a.dropPendingAfterPassword(ctx, userID)
 	if user, uerr := a.storage.UserByID(ctx, userID); uerr == nil {
 		a.fireOnPasswordChange(ctx, user)
 	}
@@ -844,7 +860,9 @@ func (a *TheAuth) callbackOAuth(ctx context.Context, providerName, code, state, 
 		a.autoProvisionPersonalOrg(ctx, user, sessionToken)
 		a.fireOnSignup(ctx, user, SignupMethodOAuth)
 	}
-	if sess := a.sessionFromToken(ctx, sessionToken); sess != nil {
+	sess := a.sessionFromToken(ctx, sessionToken)
+	a.noticeSignin(ctx, user.ID, sess, created)
+	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
 	}
 	return res, user, nil
@@ -916,6 +934,7 @@ func (a *TheAuth) FinishSAMLLogin(ctx context.Context, connectionID ULID, samlRe
 			a.fireOnSignup(ctx, user, SignupMethodSAML)
 		}
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, isNew)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -1161,7 +1180,7 @@ var createUserMu sync.Mutex
 // sends no email and creates no credential or session. A new user emits a "user.created" audit
 // event. Errors match ErrUserInvalidInput, ErrUserEmailConflict and ErrUserIDConflict via
 // errors.Is; the loser of a concurrent call with the same email gets the winner's user, not an
-// error.
+// error. With Config.EmailChange, an address held for a pending undo is an ErrUserEmailConflict.
 func (a *TheAuth) CreateUser(ctx context.Context, in CreateUserInput) (User, error) {
 	emailAddr, name, err := a.validateCreateUser(in)
 	if err != nil {
@@ -1175,6 +1194,15 @@ func (a *TheAuth) CreateUser(ctx context.Context, in CreateUserInput) (User, err
 			return User{}, err
 		}
 		return *u, nil
+	}
+	if a.emailChange != nil {
+		held, err := a.emailReserved(ctx, emailAddr)
+		if err != nil {
+			return User{}, fmt.Errorf("theauth: create user: check reserved email: %w", err)
+		}
+		if held {
+			return User{}, &UserError{Code: ErrUserEmailConflict.Code, Message: "email is held for a pending email change undo"}
+		}
 	}
 	id := in.ID
 	if id == (ULID{}) {

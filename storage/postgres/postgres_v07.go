@@ -417,15 +417,6 @@ func (s *Store) TouchSCIMTokenLastUsed(ctx context.Context, id theauth.ULID, at 
 	})
 }
 
-func rowToUserV07(r sqlcgen.User) theauth.User {
-	u := rowToUser(r)
-	u.ExternalID = r.ExternalID
-	u.GivenName = r.GivenName
-	u.FamilyName = r.FamilyName
-	u.DisplayName = r.DisplayName
-	return u
-}
-
 func (s *Store) ListUsersByOrganization(ctx context.Context, orgID theauth.ULID, offset, limit int, filter theauth.SCIMUserFilter) ([]theauth.User, int, error) {
 	if limit <= 0 {
 		limit = 200
@@ -452,7 +443,7 @@ func (s *Store) ListUsersByOrganization(ctx context.Context, orgID theauth.ULID,
 	}
 	out := make([]theauth.User, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, rowToUserV07(r))
+		out = append(out, rowToUser(r))
 	}
 	return out, int(total), nil
 }
@@ -500,7 +491,7 @@ func (s *Store) UserByExternalIDInOrg(ctx context.Context, orgID theauth.ULID, e
 		}
 		return nil, err
 	}
-	u := rowToUserV07(row)
+	u := rowToUser(row)
 	return &u, nil
 }
 

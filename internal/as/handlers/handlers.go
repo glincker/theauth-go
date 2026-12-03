@@ -87,7 +87,9 @@ func (h *Handler) Mount(r chi.Router, authn func(http.Handler) http.Handler, reg
 	// PAR (RFC 9126) is registered only when enabled and supported, so unknown routes get a 405 rather
 	// than a handler error.
 	if h.svc.IsPAREnabled() {
-		r.With(h.limited).Post("/oauth/par", h.handlePAR)
+		// The body is read between the limits: after the per-IP one, and so that an oversized push
+		// still answers 413 rather than the per-client limit's 400.
+		r.With(h.limitedByIP, parBody, h.limitedByClient).Post("/oauth/par", h.handlePAR)
 	}
 	if h.svc.IsCIBAEnabled() {
 		r.With(h.limited).Post("/oauth/bc-authorize", h.handleBCAuthorize)
@@ -207,18 +209,27 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "inline params must not accompany request_uri")
 			return
 		}
+		// RFC 9101 section 5: client_id accompanies request_uri, and the request is bound to it.
+		if clientID == "" {
+			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "client_id is required")
+			return
+		}
 		var err error
 		req, err = h.svc.ConsumePushedRequest(r.Context(), requestURI)
 		if err != nil {
 			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "invalid or expired request_uri")
 			return
 		}
-		if clientID != "" && req.ClientID != clientID {
+		if req.ClientID != clientID {
 			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "client_id mismatch with request_uri")
 			return
 		}
 
 	case requestObject != "":
+		if h.svc.Cfg.PAR != nil && h.svc.Cfg.PAR.RequirePAR {
+			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "pushed_authorization_request_required")
+			return
+		}
 		// JAR path: parse and verify the request JWT. RFC 9101 section 5: outer params (except client_id)
 		// are ignored.
 		client, err := h.svc.ResolveClient(r.Context(), clientID)
@@ -282,6 +293,15 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 				h.writeAuthorizeError(w, r, req, errLoginRequired)
 				return
 			}
+			if req.Pushed() {
+				// The handle was spent above, so the way back from login needs a new one.
+				resumed, rerr := h.svc.ResumePushedRequest(r.Context(), req)
+				if rerr != nil {
+					writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "invalid or expired request_uri")
+					return
+				}
+				r = withRequestURI(r, resumed)
+			}
 			http.Redirect(w, r, h.loginRedirect(r, req, internalas.IsReauthRequired(err)), http.StatusFound)
 			return
 		}
@@ -307,31 +327,81 @@ func hasInlineAuthorizeParams(q url.Values, clientID string) bool {
 	return false
 }
 
-func (h *Handler) handlePAR(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "malformed form")
-		return
-	}
-	clientID, clientSecret := parseClientCredentials(r)
-	client, err := h.svc.AuthenticatePushingClient(r.Context(), internalas.TokenRequest{
-		ClientID:            clientID,
-		ClientSecret:        clientSecret,
-		ClientAssertionType: r.PostFormValue("client_assertion_type"),
-		ClientAssertion:     r.PostFormValue("client_assertion"),
-	})
-	if err != nil {
-		if isBusy(err) {
-			writeBusy(w)
+// maxPARBody bounds a pushed request, request object included.
+const maxPARBody = 1 << 16
+
+// parBody caps and parses the form first, so an oversized push answers 413 (RFC 9126 section 2.3).
+func parBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPARBody)
+		if err := r.ParseForm(); err != nil {
+			status := http.StatusBadRequest
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeOAuthError(w, status, oauthErrInvalidRequest, "malformed form")
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// withRequestURI returns a copy of r whose query carries uri.
+func withRequestURI(r *http.Request, uri string) *http.Request {
+	out := r.Clone(r.Context())
+	q := out.URL.Query()
+	q.Set("request_uri", uri)
+	out.URL.RawQuery = q.Encode()
+	return out
+}
+
+// authenticatePAR authenticates the pushing client and writes the error response when it cannot.
+func (h *Handler) authenticatePAR(w http.ResponseWriter, r *http.Request) (*models.OAuthClient, bool) {
+	clientID, secret := parseClientCredentials(r)
+	assertion := r.PostFormValue("client_assertion")
+	if clientID == "" && assertion != "" {
+		clientID = jwtPeekIss(assertion)
+	}
+	if body := r.PostFormValue("client_id"); body != "" && body != clientID {
+		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "client_id does not match the authenticated client")
+		return nil, false
+	}
+	client, err := h.svc.AuthenticatePushingClient(r.Context(), internalas.TokenRequest{
+		ClientID: clientID, ClientSecret: secret,
+		ClientAssertion: assertion, ClientAssertionType: r.PostFormValue("client_assertion_type"),
+	})
+	switch {
+	case isBusy(err):
+		writeBusy(w)
+		return nil, false
+	case err != nil:
 		writeOAuthError(w, http.StatusUnauthorized, oauthErrInvalidClient, "client authentication failed")
+		return nil, false
+	}
+	return client, true
+}
+
+func (h *Handler) handlePAR(w http.ResponseWriter, r *http.Request) {
+	client, ok := h.authenticatePAR(w, r)
+	if !ok {
 		return
 	}
-	clientID = client.ClientID
+	// The stored spelling of the id, so a case insensitive store cannot record another one.
+	clientID := client.ClientID
+	if r.Form.Has("request_uri") {
+		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "request_uri must not be pushed")
+		return
+	}
+	if h.svc.Cfg.JAR != nil && h.svc.Cfg.JAR.RequireJAR && r.PostFormValue("request") == "" {
+		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "request_object_required")
+		return
+	}
 
 	// JAR inside PAR: a "request" parameter is unpacked from its JWT (RFC 9101 inside RFC 9126).
 	var req internalas.AuthorizeRequest
 	if ro := r.PostFormValue("request"); ro != "" {
+		var err error
 		req, err = h.svc.ParseRequestObject(r.Context(), ro, clientID, h.svc.Cfg.Issuer, client)
 		if err != nil {
 			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, err.Error())

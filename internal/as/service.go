@@ -60,8 +60,9 @@ type Service struct {
 	rotationStop chan struct{}
 	rotationDone chan struct{}
 
-	// introspectCache memoizes introspection responses by token hash, honoring IntrospectionCacheTTL.
-	introspectCache sync.Map // map[string]*introspectCacheEntry
+	// introspectCache memoizes active introspection responses by token hash, honoring
+	// IntrospectionCacheTTL and IntrospectionCacheMaxEntries.
+	introspectCache introspectLRU
 
 	// chainCache memoizes chainStillActive results by outermost agent ID. Entries expire after 5s and
 	// are dropped on suspend or revoke, so revocation is seen quickly.
@@ -121,13 +122,6 @@ type Service struct {
 	// fixed; label values are supplied at emit time.
 	mIntrospectLatency obs.Histogram
 	mCacheSizeGauge    obs.Gauge
-}
-
-// introspectCacheEntry is one cached introspection body and its expiry. It is replaced on miss,
-// never mutated.
-type introspectCacheEntry struct {
-	expiresAt time.Time
-	body      []byte
 }
 
 // chainCacheEntry is one chainStillActive result keyed by the outermost agent ID. It goes stale
@@ -233,6 +227,11 @@ func New(d Deps) *Service {
 		if s.oidcCache == nil {
 			s.oidcCache = kv.NewMemory()
 		}
+	}
+	if s.Cfg.ConnectedApps != nil {
+		cc := *s.Cfg.ConnectedApps
+		applyConnectedAppsDefaults(&cc)
+		s.Cfg.ConnectedApps = &cc
 	}
 	if s.Cfg.ConsentHandler != nil {
 		s.consentReplay = d.Cfg.Stores.ReplayCache
@@ -360,7 +359,7 @@ func (s *Service) ResolveClient(ctx context.Context, clientID string) (*models.O
 	if s == nil {
 		return nil, errors.New("theauth: authorization server not configured")
 	}
-	if clientID == "" {
+	if clientID == "" || (s.Cfg.ConnectedApps != nil && len(clientID) > s.Cfg.ConnectedApps.MaxClientIDLength) {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	if cimd.LooksLikeCIMD(clientID) {

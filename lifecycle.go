@@ -164,6 +164,7 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 		return fmt.Errorf("theauth: set must change password: %w", err)
 	}
 	if required {
+		a.dropPendingAfterPassword(ctx, userID)
 		// A family failure is reported only after the sessions are revoked too.
 		ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword)
 		if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
@@ -187,8 +188,8 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	if err := a.acct.state.SetUserDisabledAt(ctx, userID, &now); err != nil {
 		return fmt.Errorf("theauth: disable user: %w", err)
 	}
-	// A family failure is reported only after every other revocation ran.
-	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonAccount)
+	// A family or pending change failure is reported only after every other revocation ran.
+	ferr := errors.Join(a.dropPendingEmailChange(ctx, userID), a.endFamiliesForUser(ctx, userID, persist.ReasonAccount))
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
 		return errors.Join(ferr, fmt.Errorf("theauth: disable user: revoke sessions: %w", err))
 	}
@@ -204,7 +205,7 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	}
 	a.EmitAudit(ctx, "account.disabled", TargetRef{Type: "user", ID: userID.String()}, nil)
 	if ferr != nil {
-		return fmt.Errorf("theauth: disable user: end remembered devices: %w", ferr)
+		return fmt.Errorf("theauth: disable user: end remembered devices and pending changes: %w", ferr)
 	}
 	return nil
 }

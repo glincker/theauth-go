@@ -9,6 +9,11 @@ theauth-go is not a SaaS or hosted IdP. It is a Go library you mount into your o
 - OAuth 2.1: authorization code + mandatory PKCE S256, refresh token rotation with family revocation, client_credentials, RFC 8693 token exchange, OpenID Connect CIBA, RFC 9126 PAR, RFC 9101 JAR, RFC 9449 DPoP-bound tokens.
 - MCP authorization: RFC 9728 OAuth 2.0 Protected Resource Metadata, CIMD per MCP spec 2025-11-25, a companion zero-dependency SDK module at `github.com/glincker/theauth-go/mcpresource` (EdDSA, ES256 and RS256 access tokens, `RequireScope`, RFC 9470 `RequireStepUp`, structured 401 and 403 denials, `securitySchemes` tool metadata, URL elicitation; see https://docs.theauth.dev/go/guides/protect-mcp-tools).
 - Authentication: magic-link email, email/password (argon2id), WebAuthn/FIDO2 passkeys, TOTP with recovery codes, SAML 2.0 Service Provider, SCIM 2.0 provisioning.
+- Captcha: opt-in `Config.Captcha` with `NewTurnstileVerifier`, `NewHCaptchaVerifier`, `NewRecaptchaVerifier` or your own `CaptchaVerifier`; refusals are 400 `captcha_required` or `captcha_failed` (`docs/captcha.md`).
+- Passkey lifecycle: WebAuthn Signal API data (`PasskeySignals`, `GET /auth/webauthn/signals`, `passkey_unknown` on login with `WebAuthnConfig.SignalUnknownCredentials`) and opt-in conditional create (`WebAuthnConfig.AllowConditionalCreate`, `docs/passkey-signals.md`).
+- SSO domains: opt-in DNS TXT proof of SAML connection domains and home realm discovery (`Config.SSODomains`, `docs/sso-domains.md`).
+- Connected apps: opt-in listing and revocation of the OAuth clients a user authorized (`Config.ConnectedApps`, `docs/connected-apps.md`).
+- Data export: opt-in download of a user's stored data without secrets (`Config.DataExport`, `ExportUserData`, `GET /auth/me/export`, `docs/data-export.md`).
 - Agent identity: Agent + AgentCredential primitives, delegation grants, chain-depth-capped token exchange for AI agent use cases.
 - Authorization: organization-scoped RBAC with seeded permissions and default roles.
 - Storage: in-memory (tests), SQLite (`storage/sqlite`, pure Go, separate module, Go 1.26), Postgres (pgx), MySQL. Capability interfaces (`CoreStorage` plus optional extensions); the per backend matrix is in docs/STORAGE.md. Custom backends implement the interfaces and run `storagetest`.

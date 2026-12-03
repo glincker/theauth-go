@@ -88,6 +88,12 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 	if subject.ClientID != client.ClientID || strings.HasPrefix(subject.Sub, models.AgentSubjectPrefix) || subject.Sub == "" {
 		return TokenResponse{}, models.ErrSubjectTokenInvalid
 	}
+	subjectGrant := func() error {
+		return s.checkTokenGrant(ctx, subject.Sub, subject.ClientID, subject.Jti, subject.Iat, models.ErrSubjectTokenInvalid)
+	}
+	if err := subjectGrant(); err != nil {
+		return TokenResponse{}, err
+	}
 	if jkt := cnfJKT(subject.Extra); jkt != "" {
 		proof, perr := s.dpopThumbprintForRequest(TokenRequest{
 			ClientID: client.ClientID, DPoPProof: req.DPoPProof,
@@ -133,6 +139,9 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 	if err != nil {
 		return TokenResponse{}, fmt.Errorf("sign id-jag: %w", err)
 	}
+	if err := subjectGrant(); err != nil {
+		return TokenResponse{}, err
+	}
 	s.Audit.EmitAudit(ctx, "id_jag.issued", models.TargetRef{Type: "user", ID: subject.Sub}, map[string]any{
 		"client_id": client.ClientID,
 		"audience":  req.Audience,
@@ -175,46 +184,46 @@ func (s *Service) idJAGSubject(ctx context.Context, token string, now time.Time)
 }
 
 // vetIDJAGRedemption applies the ID-JAG checks on top of a plain RFC 7523 assertion and returns the
-// scope to grant.
-func (s *Service) vetIDJAGRedemption(ctx context.Context, req TokenRequest, raw map[string]any) ([]string, error) {
+// authenticated client id and the scope to grant.
+func (s *Service) vetIDJAGRedemption(ctx context.Context, req TokenRequest, raw map[string]any) (string, []string, error) {
 	if s.Cfg.IDJAG == nil {
-		return nil, models.ErrOAuthInvalidGrant
+		return "", nil, models.ErrOAuthInvalidGrant
 	}
 	client, err := s.AuthenticateClientFromRequest(ctx, req, s.tokenEndpointURL())
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if cid, _ := raw["client_id"].(string); cid == "" || cid != client.ClientID {
-		return nil, models.ErrOAuthInvalidGrant
+		return "", nil, models.ErrOAuthInvalidGrant
 	}
 	if jti, _ := raw["jti"].(string); jti == "" {
-		return nil, models.ErrOAuthInvalidGrant
+		return "", nil, models.ErrOAuthInvalidGrant
 	}
 	if res, _ := raw["resource"].(string); res != "" && !s.sameResource(res, req.Resource) {
-		return nil, models.ErrOAuthInvalidGrant
+		return "", nil, models.ErrOAuthInvalidGrant
 	}
 	assertionScope := scopeSplit(stringClaim(raw, "scope"))
 	scope := assertionScope
 	if len(req.Scope) > 0 {
 		if !scopeSubset(req.Scope, assertionScope) {
-			return nil, models.ErrOAuthInvalidScope
+			return "", nil, models.ErrOAuthInvalidScope
 		}
 		scope = req.Scope
 	}
 	if len(scope) == 0 {
-		return nil, models.ErrOAuthInvalidScope
+		return "", nil, models.ErrOAuthInvalidScope
 	}
 	resource, _, rerr := s.resolveResource(req.Resource)
 	if rerr != nil {
-		return nil, models.ErrOAuthInvalidResource
+		return "", nil, models.ErrOAuthInvalidResource
 	}
 	if _, err := validateScopeAgainstResource(scope, resource); err != nil {
 		if errors.Is(err, models.ErrOAuthInvalidScope) {
-			return nil, err
+			return "", nil, err
 		}
-		return nil, models.ErrOAuthInvalidScope
+		return "", nil, models.ErrOAuthInvalidScope
 	}
-	return scope, nil
+	return client.ClientID, scope, nil
 }
 
 func stringClaim(raw map[string]any, key string) string {

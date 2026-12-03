@@ -73,6 +73,9 @@ type Document struct {
 	// client. Optional, surfaced on admin tooling.
 	Contacts []string `json:"contacts,omitempty"`
 
+	// RequirePushedAuthorizationRequests is RFC 9126 section 6.
+	RequirePushedAuthorizationRequests bool `json:"require_pushed_authorization_requests,omitempty"`
+
 	// SoftwareID + SoftwareVersion are opaque vendor identifiers.
 	SoftwareID      string `json:"software_id,omitempty"`
 	SoftwareVersion string `json:"software_version,omitempty"`

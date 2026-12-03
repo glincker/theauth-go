@@ -112,6 +112,10 @@ type Config struct {
 	Throttle *throttle.Limiter
 	// Gate, when non-nil, decides whether Signup may proceed.
 	Gate SignupGate
+	// Reserved, when non-nil, reports an address held back for a pending email change undo.
+	Reserved func(ctx context.Context, email string) (bool, error)
+	// RecheckResetAddress drops a reset mail when the account left the address while it was minted.
+	RecheckResetAddress bool
 	// AllowLegacyBcrypt accepts bcrypt hashes at signin and rehashes them to Argon2id.
 	AllowLegacyBcrypt bool
 	// OnLegacyHashAccepted is invoked in a goroutine after a legacy hash was upgraded and persisted.
@@ -256,6 +260,17 @@ func (s *Service) Signup(ctx context.Context, emailAddr, password string) (creat
 	hash, err := crypto.HashPassword(password)
 	if err != nil {
 		return nil, "", err
+	}
+
+	// Checked after the lookup above, so a change that just freed the address is already visible.
+	if s.cfg.Reserved != nil {
+		held, rerr := s.cfg.Reserved(ctx, emailAddr)
+		if rerr != nil {
+			return nil, "", rerr
+		}
+		if held {
+			return nil, "", models.NewError(models.CodeEmailTaken, "email already registered", nil)
+		}
 	}
 
 	now := time.Now()
@@ -442,6 +457,15 @@ func (s *Service) mintAndSendReset(ctx context.Context, user *models.User, email
 	if err := s.storage.CreatePasswordResetToken(ctx, rt); err != nil {
 		return "", err
 	}
+	if s.cfg.RecheckResetAddress {
+		cur, err := s.storage.UserByEmail(ctx, emailAddr)
+		if errors.Is(err, models.ErrStorageNotFound) || (err == nil && cur.ID != user.ID) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
 
 	link := fmt.Sprintf("%s%s/email-password/reset?token=%s", s.cfg.BaseURL, pathprefix.Normalize(s.cfg.PathPrefix), token)
 	body := fmt.Sprintf("Reset your password: %s\n\nExpires in %s.", link, PasswordResetTTL)
@@ -497,7 +521,7 @@ func (s *Service) Reset(ctx context.Context, token, newPassword string) (models.
 		slog.Warn("theauth: revoke sessions after password reset failed", "user_id", rt.UserID.String(), "err", err.Error())
 	}
 	s.auditEm.EmitAudit(ctx, "password.reset.completed", models.TargetRef{Type: "user", ID: rt.UserID.String()}, nil)
-	s.auditEm.EmitAudit(ctx, "password.changed", models.TargetRef{Type: "user", ID: rt.UserID.String()}, nil)
+	s.auditEm.EmitAudit(models.WithSelfActor(ctx, rt.UserID), "password.changed", models.TargetRef{Type: "user", ID: rt.UserID.String()}, nil)
 	slog.Info("theauth: password reset", "user_id", rt.UserID.String())
 	return rt.UserID, nil
 }

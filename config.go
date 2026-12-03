@@ -219,6 +219,26 @@ type WebAuthnConfig struct {
 	// AuthenticatorName is an optional lookup consulted before
 	// AuthenticatorNames, receiving a lowercase hyphenated AAGUID.
 	AuthenticatorName func(aaguid string) string
+
+	// AllowConditionalCreate lets a conditional create (automatic passkey upgrade, begun with
+	// mediation "conditional") register without user presence, shortly after a password sign-in in
+	// the same session. Every other ceremony still requires it. Default false. It cannot be combined
+	// with RequireUserVerification. See docs/passkey-signals.md.
+	AllowConditionalCreate bool
+
+	// ConditionalCreateWindow is how long after the password sign-in a conditional create is
+	// accepted (default 5 minutes).
+	ConditionalCreateWindow time.Duration
+
+	// SignalsInResponses makes deleting and renaming a passkey answer 200 with {"signals": ...}
+	// (see PasskeySignals) instead of 204 with no body. Default false.
+	SignalsInResponses bool
+
+	// SignalUnknownCredentials answers a passkey login with a credential id the server does not
+	// store with passkey_unknown, so the page can have the provider delete it. Turn it on only when
+	// this server holds every passkey of RPID: another deployment sharing the RP ID may rely on one
+	// it does not know. Default false.
+	SignalUnknownCredentials bool
 }
 
 // CloneWarningPolicy selects the response to a sign count regression.
@@ -246,7 +266,7 @@ type OAuthConflictPayload struct {
 
 // LifecycleHooks lets consumers react to authentication lifecycle events without forking handlers.
 // All fields are optional and run after the underlying operation succeeds, before the response is
-// written. OnSignup, OnSignin, OnPasswordChange, OnMFAEnabled and OnOrgSwitch are observe-only:
+// written. OnSignup, OnSignin, OnPasswordChange, OnMFAEnabled, OnOrgSwitch and OnReportedNotMe are observe-only:
 // errors and panics are logged (and reported to OnHookError) but never fail the request. Gate a
 // signup at the route instead. OnTokenIssued is the only hook that may mutate state: it returns the
 // claims to sign, and an error fails issuance.
@@ -257,6 +277,9 @@ type LifecycleHooks struct {
 	OnMFAEnabled     func(ctx context.Context, user *User, kind MFAKind) error
 	OnTokenIssued    func(ctx context.Context, claims map[string]any) (map[string]any, error)
 	OnOrgSwitch      func(ctx context.Context, user *User, orgID string) error
+	// OnReportedNotMe runs after a user used a "this was not me" link and was signed out everywhere
+	// (Config.SigninNotices). Use it to force a password change or alert staff. Observe-only.
+	OnReportedNotMe func(ctx context.Context, user *User, report SigninReport) error
 	// OnAccountDeleted runs after the delete committed; user is the snapshot taken just before it. It is
 	// observe-only, so errors and panics are only logged.
 	OnAccountDeleted func(ctx context.Context, user *User) error
@@ -352,6 +375,9 @@ type AuthorizationServerConfig struct {
 	// IntrospectionCacheTTL is the Cache-Control max-age emitted by the introspection endpoint
 	// (default 60 seconds).
 	IntrospectionCacheTTL time.Duration
+	// IntrospectionCacheMaxEntries bounds the cached active introspection answers, least recently
+	// used first out. Zero means 10000, negative disables the cache.
+	IntrospectionCacheMaxEntries int
 
 	// SubjectActiveCacheTTL bounds how long a positive subject-active lookup (agent status, user disabled state)
 	// is reused during introspection. Revocation events drop the entry at once; default 1 second, capped at 2,
@@ -775,6 +801,7 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 		AllowAnonymousRegistration:     cfg.AllowAnonymousRegistration,
 		RegistrationRateLimitPerMinute: cfg.RegistrationRateLimitPerMinute,
 		IntrospectionCacheTTL:          cfg.IntrospectionCacheTTL,
+		IntrospectionCacheMaxEntries:   cfg.IntrospectionCacheMaxEntries,
 		SubjectActiveCacheTTL:          cfg.SubjectActiveCacheTTL,
 		Clock:                          cfg.Clock,
 		LoginURL:                       cfg.LoginURL,

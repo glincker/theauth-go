@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "policies": [
+    {
+      "id": "alice-documents",
+      "subject": {
+        "kind": "user",
+        "id": "alice@example.com"
+      },
+      "document": {
+        "version": "1",
+        "statements": [
+          {
+            "effect": "allow",
+            "actions": [
+              "read",
+              "can_read"
+            ],
+            "resources": [
+              "document:*"
+            ]
+          },
+          {
+            "effect": "allow",
+            "actions": [
+              "can_edit"
+            ],
+            "resources": [
+              "document:boxcarring.md"
+            ]
+          },
+          {
+            "effect": "deny",
+            "actions": [
+              "*"
+            ],
+            "resources": [
+              "document:2"
+            ]
+          },
+          {
+            "effect": "allow",
+            "actions": [
+              "can_read"
+            ],
+            "resources": [
+              "account:123",
+              "todo:1"
+            ]
+          },
+          {
+            "effect": "escalate",
+            "require": "step_up",
+            "actions": [
+              "delete"
+            ],
+            "resources": [
+              "document:*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bob-network",
+      "subject": {
+        "kind": "user",
+        "id": "bob@example.com"
+      },
+      "document": {
+        "version": "1",
+        "statements": [
+          {
+            "effect": "allow",
+            "actions": [
+              "read"
+            ],
+            "resources": [
+              "document:*"
+            ],
+            "conditions": [
+              {
+                "op": "ip_cidr",
+                "key": "ip",
+                "values": [
+                  "10.0.0.0/8"
+                ]
+              }
+            ]
+          },
+          {
+            "effect": "allow",
+            "actions": [
+              "read"
+            ],
+            "resources": [
+              "home:{principal.id}"
+            ]
+          },
+          {
+            "effect": "allow",
+            "actions": [
+              "pay"
+            ],
+            "resources": [
+              "invoice:*"
+            ],
+            "conditions": [
+              {
+                "op": "equals",
+                "key": "context.channel",
+                "values": [
+                  "internal"
+                ]
+              },
+              {
+                "op": "in",
+                "key": "resource.properties.region",
+                "values": [
+                  "eu",
+                  "uk"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

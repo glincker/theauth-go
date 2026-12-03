@@ -54,6 +54,10 @@ func TestHeadSignatureEncodingIsNotMalleable(t *testing.T) {
 		cases["nonzero trailing bits"] = string(alt)
 	}
 	for name, sig := range cases {
+		// A signature with no URL only characters reads the same in both alphabets.
+		if sig == hc.Signature {
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			h := hc
 			h.Signature = sig

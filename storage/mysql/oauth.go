@@ -29,7 +29,12 @@ func (s *Store) InsertOAuthClient(ctx context.Context, c theauth.OAuthClient) (t
 	contacts, _ := json.Marshal(nilToEmptySlice(c.Contacts))
 	detailTypes, _ := json.Marshal(nilToEmptySlice(c.AuthorizationDetailsTypes))
 
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return theauth.OAuthClient{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `
 INSERT INTO oauth_clients (
     id, client_id, client_secret_hash, client_name, redirect_uris,
     grant_types, response_types, scope, token_endpoint_auth_method,
@@ -72,6 +77,19 @@ INSERT INTO oauth_clients (
 		string(c.OIDCMetadataJSON()),
 	)
 	if err != nil {
+		return theauth.OAuthClient{}, err
+	}
+	// An insert racing an earlier delete of this client id may have left grants, which must not
+	// become live again. The binary compare keeps ids differing only in case apart.
+	for _, del := range []string{
+		`DELETE FROM oauth_authorization_codes WHERE client_id = ? AND CAST(client_id AS BINARY) = CAST(? AS BINARY)`,
+		`DELETE FROM oauth_refresh_tokens WHERE client_id = ? AND CAST(client_id AS BINARY) = CAST(? AS BINARY)`,
+	} {
+		if _, err := tx.ExecContext(ctx, del, c.ClientID, c.ClientID); err != nil {
+			return theauth.OAuthClient{}, fmt.Errorf("mysql: delete leftover grants: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return theauth.OAuthClient{}, err
 	}
 	got, err := s.OAuthClientByClientID(ctx, c.ClientID)

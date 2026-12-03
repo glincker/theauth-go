@@ -24,16 +24,28 @@ type PARConfig struct {
 	// RequirePAR makes /oauth/authorize reject inline authorization parameters, so every request goes
 	// through /oauth/par. Off by default.
 	RequirePAR bool
+
+	// LoginResumeTTL is how long after the push a signed out user may take to log in and return to
+	// the pushed request (default 10 minutes).
+	LoginResumeTTL time.Duration
 }
+
+const (
+	defaultRequestURITTL  = 60 * time.Second
+	defaultLoginResumeTTL = 10 * time.Minute
+)
 
 // DefaultPARConfig returns a PARConfig with RFC 9126 recommended defaults.
 func DefaultPARConfig() *PARConfig {
-	return &PARConfig{RequestURITTL: 60 * time.Second}
+	return &PARConfig{RequestURITTL: defaultRequestURITTL, LoginResumeTTL: defaultLoginResumeTTL}
 }
 
 func applyPARDefaults(c *PARConfig) {
 	if c.RequestURITTL <= 0 {
-		c.RequestURITTL = 60 * time.Second
+		c.RequestURITTL = defaultRequestURITTL
+	}
+	if c.LoginResumeTTL <= 0 {
+		c.LoginResumeTTL = defaultLoginResumeTTL
 	}
 }
 
@@ -58,8 +70,15 @@ type PARResponse struct {
 	ExpiresIn  int    `json:"expires_in"`
 }
 
+// AuthenticatePushingClient authenticates the caller of the pushed authorization request endpoint
+// exactly as the token endpoint would (RFC 9126 section 2). Public clients send no credential.
+func (s *Service) AuthenticatePushingClient(ctx context.Context, req TokenRequest) (*models.OAuthClient, error) {
+	// RFC 9126 section 2 also requires the issuer and this endpoint to be accepted as aud.
+	return s.AuthenticateClientFromRequest(ctx, req, s.tokenEndpointURL(), s.Cfg.Issuer, s.Cfg.Issuer+"/oauth/par")
+}
+
 // PushAuthorize validates the request, stores it and returns a request_uri. The caller
-// authenticates the client first.
+// authenticates the client first (AuthenticatePushingClient).
 func (s *Service) PushAuthorize(ctx context.Context, req AuthorizeRequest) (PARResponse, error) {
 	if s == nil {
 		return PARResponse{}, errors.New("theauth: authorization server not configured")
@@ -75,7 +94,10 @@ func (s *Service) PushAuthorize(ctx context.Context, req AuthorizeRequest) (PARR
 	if req.ResponseType != models.ResponseTypeCode {
 		return PARResponse{}, models.ErrOAuthUnsupportedResponseType
 	}
-	if req.ClientID == "" {
+	if req.ClientID == "" || req.RequestURI != "" {
+		return PARResponse{}, models.ErrOAuthInvalidRequest
+	}
+	if s.Cfg.RequireState && req.State == "" {
 		return PARResponse{}, models.ErrOAuthInvalidRequest
 	}
 	if req.CodeChallenge == "" || req.CodeChallengeMethod != "S256" {
@@ -96,41 +118,59 @@ func (s *Service) PushAuthorize(ctx context.Context, req AuthorizeRequest) (PARR
 	if err != nil {
 		return PARResponse{}, err
 	}
+	if _, _, err := s.parseAuthorizationDetails(client, req.AuthorizationDetails); err != nil {
+		return PARResponse{}, err
+	}
 	// Store the normalised values, so the later authorize call sees the canonical audience and the
 	// narrowed scope.
 	req.Resource = audience
 	req.Scope = scope
 
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
-		return PARResponse{}, err
-	}
-	requestURI := requestURIPrefix + hex.EncodeToString(token)
-
-	payload, err := serializeAuthorizeRequest(req)
-	if err != nil {
-		return PARResponse{}, err
-	}
-
 	ttl := s.Cfg.PAR.RequestURITTL
 	if ttl <= 0 {
-		ttl = 60 * time.Second
+		ttl = defaultRequestURITTL
 	}
-	expiresAt := time.Now().Add(ttl)
-	if err := store.InsertPushedRequest(ctx, requestURI, payload, expiresAt); err != nil {
+	now := time.Now()
+	req.pushedAt = now
+	requestURI, err := insertPushed(ctx, store, req, now.Add(ttl))
+	if err != nil {
 		return PARResponse{}, err
 	}
 	return PARResponse{
 		RequestURI: requestURI,
-		ExpiresIn:  int(ttl.Seconds()),
+		// expires_in is a positive integer, so a sub second lifetime rounds up.
+		ExpiresIn: int((ttl + time.Second - 1) / time.Second),
 	}, nil
 }
 
-// AuthenticatePushingClient authenticates the caller of the pushed authorization request endpoint
-// exactly as the token endpoint would (RFC 9126 section 2). Public clients send no credential.
-func (s *Service) AuthenticatePushingClient(ctx context.Context, req TokenRequest) (*models.OAuthClient, error) {
-	// RFC 9126 section 2 also requires the issuer and this endpoint to be accepted as aud.
-	return s.AuthenticateClientFromRequest(ctx, req, s.tokenEndpointURL(), s.Cfg.Issuer, s.Cfg.Issuer+"/oauth/par")
+func insertPushed(ctx context.Context, store PARStorage, req AuthorizeRequest, expiresAt time.Time) (string, error) {
+	token := make([]byte, 32)
+	if _, err := rand.Read(token); err != nil {
+		return "", err
+	}
+	requestURI := requestURIPrefix + hex.EncodeToString(token)
+	payload, err := serializeAuthorizeRequest(req)
+	if err != nil {
+		return "", err
+	}
+	if err := store.InsertPushedRequest(ctx, requestURI, payload, expiresAt); err != nil {
+		return "", err
+	}
+	return requestURI, nil
+}
+
+// ResumePushedRequest stores a consumed pushed request again under a new request_uri, for a user
+// who still has to log in. It expires LoginResumeTTL after the original push.
+func (s *Service) ResumePushedRequest(ctx context.Context, req AuthorizeRequest) (string, error) {
+	store, ok := s.Storage.(PARStorage)
+	if !ok || s.Cfg.PAR == nil || req.pushedAt.IsZero() {
+		return "", models.ErrOAuthInvalidRequest
+	}
+	expiresAt := req.pushedAt.Add(s.Cfg.PAR.LoginResumeTTL)
+	if !expiresAt.After(time.Now()) {
+		return "", models.ErrOAuthInvalidRequest
+	}
+	return insertPushed(ctx, store, req, expiresAt)
 }
 
 // ConsumePushedRequest looks up and atomically deletes a stored request, returning it or an error

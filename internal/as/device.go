@@ -449,6 +449,13 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 	if row.UserID == nil {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
+	approvedAt := row.CreatedAt
+	if row.DecidedAt != nil {
+		approvedAt = *row.DecidedAt
+	}
+	if err := s.checkGrant(ctx, row.UserID, client.ClientID, approvedAt, models.ErrOAuthInvalidGrant); err != nil {
+		return TokenResponse{}, err
+	}
 	// The DPoP proof is verified before the single-use record is spent, so a bad proof does not burn
 	// an approval.
 	jkt, err := s.dpopThumbprintForRequest(req.TokenRequest)
@@ -463,6 +470,7 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
 	resp, err := s.mintAccessAndRefresh(ctx, mintInput{
+		Evidence: approvedAt,
 		ClientID: client.ClientID,
 		UserID:   row.UserID,
 		Scope:    row.Scope,
