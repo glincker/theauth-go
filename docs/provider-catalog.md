@@ -2,7 +2,7 @@
 
 ## Table-driven providers
 
-`provider/generic` builds a `theauth.Provider` from a `Spec`: three URLs, default scopes and the JSON paths of the profile fields. Ten providers ship in the table.
+`provider/generic` builds a `theauth.Provider` from a `Spec`: three URLs, default scopes and the JSON paths of the profile fields. Sixteen providers ship in the table; ten are described below, and the others are `linear`, `paypal`, `kick`, `huggingface`, `vercel` and `yandex`.
 
 | Name | Notes |
 |---|---|

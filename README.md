@@ -26,10 +26,10 @@ go get github.com/glincker/theauth-go/v2
 
 ## Quickstart
 
-Sign-up, sign-in, magic links, sessions and a protected route, stored in one SQLite file. Needs Go 1.26. The SQLite module is [experimental](#status); Postgres, MySQL and memory storage are also available.
+Sign-up, sign-in, magic links, sessions and a protected route, stored in one SQLite file. Needs Go 1.26. The SQLite module is [experimental](#status); Postgres, MySQL and memory storage are also available. Keep the pinned versions: `storage/sqlite` v0.3.0 does not compile with v2.13.0.
 
 ```bash
-go get github.com/glincker/theauth-go/v2 github.com/glincker/theauth-go/storage/sqlite
+go get github.com/glincker/theauth-go/v2@v2.13.0 github.com/glincker/theauth-go/storage/sqlite@v0.2.0
 ```
 
 ```go

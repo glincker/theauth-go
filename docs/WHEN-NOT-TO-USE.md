@@ -1,6 +1,6 @@
 # When not to use theauth-go
 
-I would rather you pick the right tool than a wrong one from me. theauth-go is young (first commit 2026-06-20) and has one maintainer, so for several jobs something older is the safer choice. Facts about other projects come from their own READMEs and the GitHub API, read on 2026-10-31, and are listed under Sources. I state what those pages say and nothing more. Check them before you decide, because they change.
+I would rather you pick the right tool than a wrong one from me. theauth-go is young (first commit 2026-06-20) and has a very small maintainer team, so for several jobs something older is the safer choice. Facts about other projects come from their own READMEs and the GitHub API, read on 2026-10-31, and are listed under Sources. I state what those pages say and nothing more. Check them before you decide, because they change.
 
 ## Pick something else if
 
@@ -18,7 +18,7 @@ I would rather you pick the right tool than a wrong one from me. theauth-go is y
 
 ## Where theauth-go does fit
 
-You want the authorization server inside your own Go process and database, for MCP clients and agents (RFC 9728 metadata, CIMD, DPoP, agent delegation), and you also want ordinary sign-in from the same module. Levelrail, another product I build, imports it, pinned at v2.12.0.
+You want the authorization server inside your own Go process and database, for MCP clients and agents (RFC 9728 metadata, CIMD, DPoP, agent delegation), and you also want ordinary sign-in from the same module. Levelrail, another product I build, imports it, pinned at v2.13.0 (checked 2026-12-03).
 
 ## Known limits of this project
 
@@ -26,8 +26,8 @@ You want the authorization server inside your own Go process and database, for M
 - Maintainers: two contributors on GitHub, one of them Dependabot.
 - Coverage: Codecov reported 45.69 percent on 2026-10-31.
 - No OpenID certification and no independent security audit.
-- Parts of the code were built with AI assistance. See the README note.
-- Postgres and MySQL pass the new storage suites, but the full shared contract suite still fails on constraint edge cases. See [ROADMAP](./ROADMAP.md).
+- Parts of the code were built with AI assistance. See [About](./ABOUT.md#ai-assistance).
+- Postgres and MySQL storage are Beta. MySQL 8.4 runs the full shared contract suite in CI; the Postgres full suite is opt-in. See [Storage](./STORAGE.md).
 - Several areas are Experimental. See the status table in the [README](../README.md#status).
 
 ## Snapshot

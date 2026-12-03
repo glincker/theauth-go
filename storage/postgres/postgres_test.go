@@ -327,7 +327,7 @@ func TestPostgresMagicLinkConsume(t *testing.T) {
 }
 
 // TestPostgresStoreContract runs the storagetest contract suite against Postgres (opt in with
-// THEAUTH_PG_CONTRACT=1 and THEAUTH_TEST_PG_DSN). Known constraint gaps are tracked in docs/ROADMAP.md.
+// THEAUTH_PG_CONTRACT=1 and THEAUTH_TEST_PG_DSN). It is opt-in and not enabled in CI.
 func TestPostgresStoreContract(t *testing.T) {
 	if os.Getenv("THEAUTH_PG_CONTRACT") != "1" {
 		t.Skip("THEAUTH_PG_CONTRACT=1 not set; Postgres contract test gated on opt-in until backend ErrNotFound divergences are fixed")
