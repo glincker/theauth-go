@@ -29,7 +29,7 @@ Generate the secret once (`openssl rand -base64 48`) and keep it in your secret 
 |---|---|---|
 | `Secret` | none, you must set it | At least 32 bytes. Derives each rotated token. Every instance needs the same value. |
 | `PreviousSecrets` | none | Older secrets, still accepted for replays inside the grace window. Each at least 32 bytes. |
-| `IdleTimeout` | 30 days | A device unused for this long ends. |
+| `IdleTimeout` | 30 days | A device unused for this long ends. Must be longer than `SessionTTL`. |
 | `AbsoluteLifetime` | 90 days | A device ends this long after the original sign-in. Refreshing never moves it. |
 | `Grace` | 30 seconds | How long the previous token still returns the same successor. At most 5 minutes. Zero means the default. |
 | `CookieName` | `theauth_remember` | Must differ from the session cookie name. |
@@ -40,11 +40,11 @@ Generate the secret once (`openssl rand -base64 48`) and keep it in your secret 
 | `Check` | nil | Your own veto on each refresh. |
 | `OnReuse` | nil | Called after a reused token ended a device. |
 
-`New` fails if the secret is too short, a duration is negative, `Grace` is over 5 minutes, the cookie name collides with the session cookie, or your storage does not implement `PersistentSessionStorage`.
+`New` fails if the secret is too short, a duration is negative, `IdleTimeout` is not longer than `SessionTTL`, `Grace` is over 5 minutes, the cookie name collides with the session cookie, or your storage does not implement `PersistentSessionStorage`.
 
 The remember cookie is `HttpOnly`, `Path=/` and always `SameSite=Lax`, whatever `Config.Cookies.SameSite` says. It takes `Domain` and `Secure` from your cookie settings (see [cookies.md](cookies.md)). Because of `Lax`, a frontend on a different site than the auth routes will not send it on `fetch` calls. A `__Host-` prefix on `CookieName` works when cookies are Secure; the companion intent cookie, which uses `PathPrefix` as its path, then takes the `__Secure-` prefix instead.
 
-The idle timeout counts from the device's last rotation, or from the first request made with a refreshed session. Later requests on the same session do not extend it. Keep `SessionTTL` well below `IdleTimeout`.
+The idle timeout counts from the device's last rotation, or from the first request made with a refreshed session. Later requests on the same session do not extend it. Keep `SessionTTL` well below `IdleTimeout`. `New` and `SetPersistentSessionLimits` refuse an idle timeout that is not longer than `SessionTTL`. A shorter value from `Limits` is applied as given, and such a device can expire while its user is active.
 
 The security doctor reports `persistent.lifetime_long` when `IdleTimeout` is over 30 days or `AbsoluteLifetime` is over 90 days, and `persistent.idle_missing` when `IdleTimeout` is not shorter than `AbsoluteLifetime`. See [SECURITY-DOCTOR.md](SECURITY-DOCTOR.md).
 

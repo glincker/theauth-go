@@ -27,7 +27,8 @@ type PersistentSessionsConfig struct {
 	Secret []byte
 	// PreviousSecrets are still accepted for tokens rotated before a secret change.
 	PreviousSecrets [][]byte
-	// IdleTimeout ends a device unused for this long (default 30 days).
+	// IdleTimeout ends a device unused for this long (default 30 days). It must exceed SessionTTL,
+	// because only a refresh extends it.
 	IdleTimeout time.Duration
 	// AbsoluteLifetime ends a device this long after its original sign-in (default 90 days).
 	AbsoluteLifetime time.Duration
@@ -157,6 +158,7 @@ var (
 	errPersistentSecretTooShort    = errors.New("theauth: PersistentSessions.Secret must be at least 32 bytes")
 	errSessionFamilyLabel          = errors.New("theauth: session family label must be at most 100 bytes")
 	errPersistentLimitsNotPositive = errors.New("theauth: PersistentSessions idle timeout and absolute lifetime must be positive")
+	errPersistentIdleTooShort      = errors.New("theauth: PersistentSessions idle timeout must be longer than SessionTTL")
 )
 
 const (
@@ -212,6 +214,9 @@ func (a *TheAuth) setupPersistentSessions(cfg *Config) error {
 	}
 	if c.IdleTimeout < 0 || c.AbsoluteLifetime < 0 {
 		return errPersistentLimitsNotPositive
+	}
+	if c.IdleTimeout <= a.sessionTTL {
+		return errPersistentIdleTooShort
 	}
 	if c.Grace < 0 || c.Grace > maxRememberGrace {
 		return fmt.Errorf("theauth: PersistentSessions.Grace must be between 0 and %s", maxRememberGrace)
@@ -477,6 +482,9 @@ func (a *TheAuth) SetPersistentSessionLimits(idle, absolute time.Duration) error
 	}
 	if idle <= 0 || absolute <= 0 {
 		return errPersistentLimitsNotPositive
+	}
+	if idle <= a.sessionTTL {
+		return errPersistentIdleTooShort
 	}
 	a.persist.svc.SetLimits(idle, absolute)
 	return nil

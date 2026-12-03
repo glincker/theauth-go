@@ -661,3 +661,20 @@ func TestPersistentFamilyFailureKeepsOtherRevocations(t *testing.T) {
 		})
 	}
 }
+
+// Only a rotation moves a device's idle clock, so a session that can outlive it is refused.
+func TestPersistentIdleMustExceedSessionTTL(t *testing.T) {
+	for _, idle := range []time.Duration{time.Hour, 2 * time.Hour} {
+		_, err := theauth.New(theauth.Config{
+			Storage: memory.New(), BaseURL: "http://localhost", SessionTTL: 2 * time.Hour,
+			PersistentSessions: &theauth.PersistentSessionsConfig{Secret: psSecret, IdleTimeout: idle},
+		})
+		if err == nil {
+			t.Fatalf("New accepted idle timeout %s with a 2h session", idle)
+		}
+	}
+	f := newPSFixture(t, nil)
+	if err := f.a.SetPersistentSessionLimits(time.Hour, 24*time.Hour); err == nil {
+		t.Fatal("runtime limits accepted an idle timeout equal to the session TTL")
+	}
+}
