@@ -297,9 +297,9 @@ func TestPersistentSessions(t *testing.T) {
 
 | Backend | Migration | Tables |
 |---|---|---|
-| SQLite (`storage/sqlite`, upgrade this module too) | `0037_session_families.sql` | `theauth_session_families`, `theauth_session_family_tokens` |
-| Postgres | `0034_session_families` | `session_families`, `session_family_tokens` |
-| MySQL | `0032_session_families` | `session_families`, `session_family_tokens` |
+| SQLite (`storage/sqlite`, upgrade this module too) | `0043_session_families.sql` | `theauth_session_families`, `theauth_session_family_tokens` |
+| Postgres | `0040_session_families` | `session_families`, `session_family_tokens` |
+| MySQL | `0041_session_families` | `session_families`, `session_family_tokens` |
 
 Storage holds only SHA-256 hashes of remember tokens. Family rows also hold the user agent, IP address and label. Only `Config.PersistentSessions` reads these tables, so rolling the code back leaves them unused. Dropping them signs every remembered device out.
 

@@ -14,9 +14,9 @@ If you maintain your own storage adapter, implement `theauth.PersistentSessionSt
 
 | Backend | Migration |
 |---|---|
-| SQLite | `0037_session_families.sql` |
-| Postgres | `0034_session_families` |
-| MySQL | `0032_session_families` |
+| SQLite | `0043_session_families.sql` |
+| Postgres | `0040_session_families` |
+| MySQL | `0041_session_families` |
 
 If your service calls `Migrate` at startup, this happens on its own. If you manage the schema yourself, apply the migration before you turn the feature on. It only adds two tables.
 
