@@ -16,4 +16,6 @@
 // quoted. A blocked or failed collector means unknown risk, never a bot
 // verdict. The SignalV1 digest and the sketch are weaker still: the digest is
 // forgeable by the client, and the sketch reveals per-component equality.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package visitorsignal

@@ -1,5 +1,7 @@
 // Package kvtest is the contract suite for kv.Cache implementations. Run it
 // against a custom adapter the same way storagetest is used for storages.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package kvtest
 
 import (

@@ -13,4 +13,6 @@
 // The package does not import the root theauth package, so it can be used
 // standalone. Config.SharedSignals in the root package wires the Transmitter
 // to the authorization server signing keys and the audit event stream.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package signals

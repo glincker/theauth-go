@@ -14,6 +14,8 @@
 //
 // Nothing here imports testing. The virtual clock is the Clock of the authorization server only: it does
 // not replace time.Now process wide, so never reuse the fleet's server in a long running service.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package fleet
 
 import (

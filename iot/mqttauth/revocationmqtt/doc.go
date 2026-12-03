@@ -14,4 +14,6 @@
 //
 // The wire code is a small MQTT 3.1.1 client built on the standard library: CONNECT, retained
 // PUBLISH at QoS 0 or 1, SUBSCRIBE at QoS 1. Mosquitto, EMQX and HiveMQ all speak it.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package revocationmqtt
