@@ -3,6 +3,10 @@
 // Migrations are embedded from migrations/; call Migrate before constructing a Store. Set
 // THEAUTH_TEST_MYSQL_DSN to run the contract suite.
 //
+// Downgrade: session_families and session_family_tokens (0032) are only read when
+// Config.PersistentSessions is set, so older code leaves them unused. Dropping them signs every
+// remembered device out.
+//
 // Dialect notes: ULIDs are generated in the application (no gen_random_uuid), RETURNING becomes a
 // follow-up SELECT, and partial unique indexes are enforced in application code.
 package mysql
