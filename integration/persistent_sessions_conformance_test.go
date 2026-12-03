@@ -44,7 +44,6 @@ var updateConformanceManifest = flag.Bool("update-conformance-manifest", false, 
 // Paths and methods this implementation does not have. Each must carry a reason; a scenario that
 // uses anything else unsupported fails.
 var psUnsupported = map[string]string{
-	"method:passkey":        "the harness has no WebAuthn virtual authenticator; the passkey routes use the same remember wrapper, covered by TestRememberRoutesWrapPasskey",
 	"method:login_approval": "theauth-go has no login approval sign-in",
 	"path:account_recovery": "theauth-go has no account recovery flow",
 }
@@ -177,6 +176,7 @@ type psUser struct {
 	password string
 	totp     string
 	recovery []string
+	passkey  *softAuthenticator
 }
 
 // psTok is what a client holds after a sign-in or refresh.
@@ -235,6 +235,7 @@ func (h *psHarness) config() theauth.Config {
 		RateLimitPerIP: 100000, RateLimitPerEmail: 100000, EmailSender: email.Noop{},
 		EncryptionKey: bytes.Repeat([]byte("e"), 32), PostLoginRedirect: "/after-login",
 		AccountState: h.cfg.AccountState,
+		WebAuthn:     &theauth.WebAuthnConfig{RPID: "localhost", RPDisplayName: "conformance", RPOrigins: []string{"http://localhost"}},
 		Providers: []theauth.Provider{ghprov.New(ghprov.Config{
 			ClientID: "cid", ClientSecret: "csec",
 			TokenURL: h.mock.URL + "/login/oauth/access_token", UserURL: h.mock.URL + "/user",
@@ -650,6 +651,41 @@ func (h *psHarness) signin(user, method string, remember bool) psTok {
 		r2 := h.do(in, http.MethodGet, "/auth/providers/github/callback?code=c&state="+url.QueryEscape(loc.Query().Get("state")), nil, cookies)
 		if r2.status != http.StatusFound {
 			t.Fatalf("oauth callback: %d %s", r2.status, r2.body)
+		}
+		tk = h.fromResp(user, r2, psTok{})
+	case "passkey":
+		if u.passkey == nil {
+			u.passkey = newSoftAuthenticator(t, "localhost", "http://localhost")
+			creation, regTok, err := in.a.BeginPasskeyRegistration(context.Background(), u.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := u.passkey.register(t, softB64([]byte(creation.Response.Challenge)))
+			if _, err := in.a.FinishPasskeyRegistration(context.Background(), u.id, regTok, "conformance", bytes.NewReader(body)); err != nil {
+				t.Fatalf("passkey registration: %v", err)
+			}
+		}
+		r := h.do(in, http.MethodPost, "/auth/webauthn/login/begin", map[string]any{"remember": remember}, nil)
+		if r.status != http.StatusOK {
+			t.Fatalf("passkey begin: %d %s", r.status, r.body)
+		}
+		var begin struct {
+			PublicKey struct {
+				Challenge string `json:"challenge"`
+			} `json:"publicKey"`
+		}
+		if err := json.Unmarshal(r.body, &begin); err != nil || begin.PublicKey.Challenge == "" {
+			t.Fatalf("passkey begin body: %v %s", err, r.body)
+		}
+		cookies := map[string]string{}
+		for name, c := range r.cookies {
+			if c.MaxAge >= 0 && c.Value != "" {
+				cookies[name] = c.Value
+			}
+		}
+		r2 := h.do(in, http.MethodPost, "/auth/webauthn/login/finish", json.RawMessage(u.passkey.assert(t, begin.PublicKey.Challenge, u.id[:])), cookies)
+		if r2.status != http.StatusOK {
+			t.Fatalf("passkey finish: %d %s", r2.status, r2.body)
 		}
 		tk = h.fromResp(user, r2, psTok{})
 	case "email_code":
