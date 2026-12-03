@@ -63,7 +63,7 @@ func suiteDigest(files map[string]string) string {
 	sort.Strings(names)
 	h := sha256.New()
 	for _, n := range names {
-		fmt.Fprintf(h, "%s %s\n", n, files[n])
+		_, _ = fmt.Fprintf(h, "%s %s\n", n, files[n])
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -334,7 +334,7 @@ func (h *psHarness) do(in *psInstance, method, path string, body any, cookies ma
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out := psResp{status: resp.StatusCode, cookies: map[string]*http.Cookie{}, raw: map[string]string{}, header: resp.Header}
 	out.body, _ = io.ReadAll(resp.Body)
 	for _, line := range resp.Header.Values("Set-Cookie") {

@@ -395,7 +395,7 @@ func (a *TheAuth) EmitAudit(ctx context.Context, action string, target TargetRef
 	a.dispatchAuthEvent(ctx, action, target, metadata)
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
-	a.persistFromAudit(ctx, action, target)
+	a.persistFromAudit(ctx, action, target, metadata)
 	if a.auditSvc == nil {
 		return
 	}
@@ -432,7 +432,7 @@ func (a *TheAuth) EmitDecision(ctx context.Context, action string, target Target
 	a.dispatchAuthEvent(ctx, action, target, metadata)
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
-	a.persistFromAudit(ctx, action, target)
+	a.persistFromAudit(ctx, action, target, metadata)
 	if a.auditSvc == nil {
 		return nil
 	}

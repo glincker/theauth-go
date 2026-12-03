@@ -579,7 +579,8 @@ func (a *TheAuth) ConsumeSessionLink(ctx context.Context, token, userAgent, ip s
 		return "", Session{}, ErrSessionLinkInvalid
 	}
 	// Session links are not interactive sign-ins, so no auth record or AuthTime is written.
-	tok, sess, err := a.sessionSvc.IssueWith(models.WithAuthRecord(ctx, time.Time{}), *user, session.IssueOptions{
+	// Token-minted sessions are never remembered, whatever the caller's context says.
+	tok, sess, err := a.sessionSvc.IssueWith(withoutRemember(models.WithAuthRecord(ctx, time.Time{})), *user, session.IssueOptions{
 		UserAgent: userAgent, IP: ip, CredentialID: link.CredentialID, TTL: link.SessionTTL,
 	})
 	if err != nil {

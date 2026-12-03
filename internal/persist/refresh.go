@@ -73,12 +73,12 @@ func (s *Service) attempt(ctx context.Context, famID models.ULID, hash []byte, i
 		return Result{}, ErrExpired
 	}
 	rerotate := false
-	switch {
-	case gen == fam.Generation:
+	switch gen {
+	case fam.Generation:
 		if res, ok := s.noop(ctx, fam, in.SessionToken); ok {
 			return res, nil
 		}
-	case gen == fam.ParentGeneration:
+	case fam.ParentGeneration:
 		if !now.After(fam.RotatedAt.Add(s.cfg.Grace)) {
 			if err := s.checks(ctx, fam); err != nil {
 				return Result{}, err
@@ -95,6 +95,14 @@ func (s *Service) attempt(ctx context.Context, famID models.ULID, hash []byte, i
 	}
 	if err := s.checks(ctx, fam); err != nil {
 		return Result{}, err
+	}
+	if s.cfg.Cap != nil {
+		if deny, err := s.cfg.Cap(ctx, fam.UserID, fam.SessionID); err != nil {
+			if deny {
+				return Result{}, ErrDenied
+			}
+			return Result{}, transient("session cap", err)
+		}
 	}
 	res, done, err := s.advance(ctx, fam, in, gen, rerotate)
 	if !done && err == nil {

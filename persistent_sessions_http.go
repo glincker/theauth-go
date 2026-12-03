@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/glincker/theauth-go/v2/internal/httpsec"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/ratelimit"
 	"github.com/go-chi/chi/v5"
 )
@@ -162,7 +164,7 @@ func (a *TheAuth) rememberRoutes(method string) func(http.Handler) http.Handler 
 				m = "signup"
 			}
 			h := &rememberHolder{want: want, method: m}
-			rw := &rememberWriter{ResponseWriter: w, a: a, h: h, explicit: explicit}
+			rw := &rememberWriter{ResponseWriter: w, a: a, h: h, explicit: explicit, r: r, prior: a.requestRememberToken(r)}
 			ctx := withRememberHolder(r.Context(), h)
 			next.ServeHTTP(rw, r.WithContext(ctx))
 			rw.finish(http.StatusOK)
@@ -178,8 +180,11 @@ type rememberWriter struct {
 	http.ResponseWriter
 	a        *TheAuth
 	h        *rememberHolder
+	r        *http.Request
 	explicit bool
 	done     bool
+	// prior is the remember cookie the browser already held; a new sign-in replaces that device.
+	prior string
 }
 
 func (w *rememberWriter) finish(status int) {
@@ -188,8 +193,18 @@ func (w *rememberWriter) finish(status int) {
 	}
 	w.done = true
 	w.h.mu.Lock()
-	tok, exp, want := w.h.token, w.h.expires, w.h.want
+	tok, exp, want, issued := w.h.token, w.h.expires, w.h.want, w.h.issued
 	w.h.mu.Unlock()
+	if issued && w.prior != "" && w.prior != tok {
+		if fam, err := w.a.persist.svc.Verify(w.r.Context(), w.prior); err == nil {
+			if err := w.a.persist.svc.RevokeFamily(w.r.Context(), fam.ID, persist.ReasonReplaced); err != nil {
+				slog.Warn("theauth: end replaced remembered device failed", "err", err.Error())
+			}
+		}
+		if tok == "" {
+			w.a.clearRememberCookie(w.ResponseWriter)
+		}
+	}
 	switch {
 	case tok != "":
 		w.a.SetRememberCookie(w.ResponseWriter, tok, exp)
@@ -337,6 +352,17 @@ func (a *TheAuth) RefreshFromRequest(w http.ResponseWriter, r *http.Request) (*S
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
+		// A cross-site navigation may carry the Lax remember cookie; it must not rotate tokens.
+		switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
+		case "", "none", "same-origin":
+		default:
+			if c, err := r.Cookie(a.cookieName); err == nil && c.Value != "" {
+				if s, u, err := a.validateSession(r.Context(), c.Value); err == nil && (s.AuthLevel == "" || s.AuthLevel == AuthLevelFull) {
+					return s, u, nil
+				}
+			}
+			return nil, nil, ErrRefreshDenied
+		}
 	default:
 		if !httpsec.StrictOriginAllowed(r, a.baseURL, a.trustedOrigins) {
 			return nil, nil, ErrRefreshDenied

@@ -62,10 +62,10 @@ func (s *Service) advance(ctx context.Context, fam *models.SessionFamily, in Ref
 	if err := s.sessions.RevokeSession(ctx, fam.SessionID); err != nil && !errors.Is(err, models.ErrStorageNotFound) {
 		slog.Warn("theauth: revoke replaced session failed", "session_id", fam.SessionID.String(), "err", err.Error())
 	}
-	// Logout wins: a family revoked while we rotated takes the new session with it.
-	if cur, err := s.store.SessionFamilyByID(ctx, fam.ID); err == nil && (cur.RevokedAt != nil || cur.ForgottenAt != nil) {
-		_ = s.sessions.RevokeSession(ctx, newID)
-		return Result{}, true, ErrInvalid
+	// Logout wins: a family revoked while we rotated takes the new session with it. When the family
+	// cannot be read back the new session is withdrawn too, so it never outlives a revocation.
+	if err := s.stillLive(ctx, fam.ID, newID); err != nil {
+		return Result{}, true, err
 	}
 	s.audit(ctx, "session.refreshed", next, map[string]any{"generation": newGen, "rerotated": rerotate})
 	return Result{
@@ -105,6 +105,8 @@ func (s *Service) ensureSession(ctx context.Context, fam *models.SessionFamily, 
 		if errors.Is(err, models.ErrStorageNotFound) {
 			if _, cerr := s.sessions.CreateSession(ctx, s.newSessionRow(*fam, fam.SessionID, sessTok)); cerr != nil {
 				slog.Warn("theauth: recreate refreshed session failed", "session_id", fam.SessionID.String(), "err", cerr.Error())
+			} else if err := s.stillLive(ctx, fam.ID, fam.SessionID); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -211,4 +213,19 @@ func (s *Service) revoke(ctx context.Context, id models.ULID, reason string) (*m
 	}
 	s.audit(ctx, "session.family_revoked", *fam, map[string]any{"reason": reason})
 	return fam, nil
+}
+
+// stillLive re-reads the family after a session was written for it and withdraws that session when
+// the family was revoked, forgotten or deleted meanwhile, or cannot be read.
+func (s *Service) stillLive(ctx context.Context, famID, sessionID models.ULID) error {
+	cur, err := s.store.SessionFamilyByID(ctx, famID)
+	switch {
+	case err == nil && cur.RevokedAt == nil && cur.ForgottenAt == nil:
+		return nil
+	case err != nil && !errors.Is(err, models.ErrStorageNotFound):
+		_ = s.sessions.RevokeSession(ctx, sessionID)
+		return transient("reload family", err)
+	}
+	_ = s.sessions.RevokeSession(ctx, sessionID)
+	return ErrInvalid
 }

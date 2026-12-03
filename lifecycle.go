@@ -141,7 +141,7 @@ func (a *TheAuth) setupSessionPolicy(cfg *Config) error {
 	if a.sx.mgmt == nil {
 		return missingCapability("SessionManagementStorage (required by SessionPolicy.MaxConcurrentSessions)")
 	}
-	a.sessionSvc.SetCap(session.Cap{Max: p.MaxConcurrentSessions, Mode: mode, Lister: a.sx.mgmt, Revoker: a.storage})
+	a.sessionSvc.SetCap(session.Cap{Max: p.MaxConcurrentSessions, Mode: mode, Lister: a.sx.mgmt, Revoker: familyFirstRevoker{a}})
 	return nil
 }
 

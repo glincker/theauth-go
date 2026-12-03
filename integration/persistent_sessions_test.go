@@ -13,6 +13,7 @@ import (
 
 	"github.com/glincker/theauth-go/v2"
 	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/email"
 	"github.com/glincker/theauth-go/v2/integration/internal/testutil"
 	"github.com/glincker/theauth-go/v2/storage/memory"
 	"github.com/go-chi/chi/v5"
@@ -123,7 +124,7 @@ func (f psFixture) req(t *testing.T, method, path, body string, hdr map[string]s
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
 }
 
@@ -411,6 +412,122 @@ func TestPersistentExclusionsAndRebind(t *testing.T) {
 		}
 		if err := f.a.SetPersistentSessionLimits(0, time.Hour); err == nil {
 			t.Fatal("SetPersistentSessionLimits accepted a zero idle timeout")
+		}
+	})
+}
+
+func TestPersistentReviewRegressions(t *testing.T) {
+	ctx := context.Background()
+	t.Run("AnotherUserSigningInEndsTheOldDevice", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		_, remA := f.signinRemember(t)
+		bob, err := f.store.CreateUser(ctx, theauth.User{ID: newULIDForTest(), Email: "bob@example.test", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, _ := crypto.HashPassword(psPassword)
+		_ = f.store.SetUserPassword(ctx, bob.ID, hash)
+		resp := f.req(t, http.MethodPost, "/auth/email-password/signin", `{"email":"bob@example.test","password":"`+psPassword+`"}`, sameOrigin, remA)
+		sessB := cookieNamed(resp, "theauth_session")
+		if c := cookieNamed(resp, "theauth_remember"); c == nil || c.MaxAge >= 0 {
+			t.Fatal("a sign-in without remember did not clear the earlier remember cookie")
+		}
+		// Even if the browser kept the old cookie, refresh never switches accounts.
+		if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: remA.Value, SessionToken: sessB.Value}); err == nil {
+			t.Fatal("refresh with another user's live session succeeded")
+		}
+		f.clock.advance(2 * time.Hour)
+		if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: remA.Value}); !errors.Is(err, theauth.ErrRememberInvalid) {
+			t.Fatalf("replaced device still refreshes: %v", err)
+		}
+	})
+	t.Run("SameUserLiveSessionIsANoop", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		_, rem := f.signinRemember(t)
+		resp := f.req(t, http.MethodPost, "/auth/email-password/signin", `{"email":"ps@example.test","password":"`+psPassword+`","remember":true}`, sameOrigin)
+		other := cookieNamed(resp, "theauth_session")
+		res, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value, SessionToken: other.Value})
+		if err != nil || res.Rotated {
+			t.Fatalf("refresh beside a live session = %+v, %v; want a no-op", res, err)
+		}
+	})
+	t.Run("RefreshRespectsSessionCap", func(t *testing.T) {
+		f := newPSFixture(t, func(c *theauth.Config) {
+			c.SessionPolicy = &theauth.SessionPolicy{MaxConcurrentSessions: 1, Overflow: theauth.SessionReject}
+		})
+		_, rem := f.signinRemember(t)
+		f.clock.advance(2 * time.Hour)
+		// Another device holds the only slot; written directly so the setup itself is not capped.
+		now := time.Now()
+		if _, err := f.store.CreateSession(ctx, theauth.Session{ID: newULIDForTest(), UserID: f.user.ID, TokenHash: crypto.HashToken("other-device"),
+			CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value})
+		if !errors.Is(err, theauth.ErrRefreshDenied) {
+			t.Fatalf("refresh over the cap = %v, want ErrRefreshDenied", err)
+		}
+		fams, _ := f.store.ListUserSessionFamilies(ctx, f.user.ID)
+		if len(fams) != 1 {
+			t.Fatal("a capped refresh revoked the device")
+		}
+	})
+	t.Run("SessionScopedRevocationEndsDevice", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		sc, rem := f.signinRemember(t)
+		s, _, _ := testutil.ValidateSessionForTest(f.a, ctx, sc.Value)
+		// SCIM removal from one organization revokes sessions in storage, then emits this event.
+		_ = f.store.RevokeSession(ctx, s.ID)
+		f.a.EmitAudit(ctx, "scim.user.org_deactivated", theauth.TargetRef{Type: "user", ID: f.user.ID.String()}, nil)
+		if fams, _ := f.store.ListUserSessionFamilies(ctx, f.user.ID); len(fams) != 0 {
+			t.Fatal("device survived a session scoped revocation")
+		}
+		f.clock.advance(2 * time.Hour)
+		if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value}); err == nil {
+			t.Fatal("revoked device refreshed")
+		}
+	})
+	t.Run("RevokeJustRotatedSessionEndsDevice", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		sc, rem := f.signinRemember(t)
+		old, _, _ := testutil.ValidateSessionForTest(f.a, ctx, sc.Value)
+		f.clock.advance(2 * time.Hour)
+		if _, err := f.a.RefreshSession(ctx, theauth.RefreshInput{RememberToken: rem.Value}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.a.RevokeSessionFamilyBySession(ctx, old.ID); err != nil {
+			t.Fatal(err)
+		}
+		if fams, _ := f.store.ListUserSessionFamilies(ctx, f.user.ID); len(fams) != 0 {
+			t.Fatal("revoking the session from before the rotation left the device alive")
+		}
+	})
+	t.Run("PageGateIgnoresCrossSiteNavigation", func(t *testing.T) {
+		f := newPSFixture(t, nil)
+		_, rem := f.signinRemember(t)
+		f.clock.advance(2 * time.Hour)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost/app", nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.AddCookie(rem)
+		w := httptest.NewRecorder()
+		if _, _, err := f.a.RefreshFromRequest(w, req); !errors.Is(err, theauth.ErrRefreshDenied) {
+			t.Fatalf("cross-site page gate = %v", err)
+		}
+		if cookieNamed(w.Result(), "theauth_remember") != nil {
+			t.Fatal("cross-site navigation rotated the remember token")
+		}
+	})
+	t.Run("HostPrefixedCookieName", func(t *testing.T) {
+		f := newPSFixture(t, func(c *theauth.Config) {
+			c.SecureCookie = true
+			c.SuppressSecureCookieWarning = true
+			c.PersistentSessions.CookieName = "__Host-remember"
+			c.EmailSender = email.Noop{}
+		})
+		resp := f.req(t, http.MethodPost, "/auth/magic-link", `{"email":"ps@example.test","remember":true}`, sameOrigin)
+		c := cookieNamed(resp, "__Secure-remember_intent")
+		if resp.StatusCode != http.StatusOK || c == nil || c.Value == "" {
+			t.Fatalf("magic link request = %d, intent cookie %v", resp.StatusCode, c)
 		}
 	})
 }

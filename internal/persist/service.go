@@ -34,6 +34,7 @@ const (
 	ReasonPolicy         = "policy"
 	ReasonPassword       = "password_changed"
 	ReasonMFAReset       = "mfa_reset"
+	ReasonReplaced       = "replaced"
 )
 
 // Decision is the result of the consumer veto hook.
@@ -61,6 +62,9 @@ type Config struct {
 	Limits      Limits
 	// Account classifies the account gate: revoke reports a permanent refusal, err a transient one.
 	Account func(ctx context.Context, userID models.ULID) (revoke bool, err error)
+	// Cap applies the concurrent session cap before a rotation mints a session. deny reports a
+	// refusal (reject mode); any other error is transient.
+	Cap     func(ctx context.Context, userID, replacing models.ULID) (deny bool, err error)
 	Check   func(ctx context.Context, user *models.User, fam models.SessionFamily) (Decision, error)
 	OnReuse func(ctx context.Context, fam models.SessionFamily)
 	Audit   func(ctx context.Context, action string, fam models.SessionFamily, md map[string]any)
@@ -216,6 +220,12 @@ func (g *usedGate) first(id models.ULID) bool {
 	return true
 }
 
+func (g *usedGate) forget(id models.ULID) {
+	g.mu.Lock()
+	delete(g.seen, id)
+	g.mu.Unlock()
+}
+
 // SessionUsed records that a session authenticated a request. Only sessions minted by a refresh
 // can be a family's successor, so others are skipped without a write.
 func (s *Service) SessionUsed(ctx context.Context, sess *models.Session) {
@@ -226,6 +236,8 @@ func (s *Service) SessionUsed(ctx context.Context, sess *models.Session) {
 		return
 	}
 	if err := s.store.MarkSessionFamilyUsed(ctx, sess.ID, s.clock()); err != nil {
+		// Forget the session so the next request retries; a missed mark weakens reuse detection.
+		s.used.forget(sess.ID)
 		slog.Warn("theauth: mark session family used failed", "session_id", sess.ID.String(), "err", err.Error())
 	}
 }

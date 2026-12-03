@@ -32,11 +32,11 @@ func checkPersistentSessions(in Input) []Finding {
 			fmt.Sprintf("PersistentSessions idle timeout is %s and absolute lifetime %s.", in.PersistentIdle, in.PersistentAbsolute),
 			"Keep IdleTimeout at 30 days or less and AbsoluteLifetime at 90 days or less, or shorten them per user with Limits."))
 	}
-	if in.PersistentIdle <= 0 || in.PersistentIdle >= in.PersistentAbsolute {
+	if in.PersistentIdle <= 0 || in.PersistentIdle >= in.PersistentAbsolute || (in.SessionTTL > 0 && in.PersistentIdle <= in.SessionTTL) {
 		out = append(out, fnd(DoctorPersistentIdleMissing, SeverityMedium,
 			"Remembered devices have no effective idle limit",
 			"A stolen remember cookie that is never used stays valid until the absolute lifetime ends.",
-			"Set PersistentSessions.IdleTimeout shorter than AbsoluteLifetime."))
+			"Set PersistentSessions.IdleTimeout shorter than AbsoluteLifetime and longer than SessionTTL, since only refreshes extend it."))
 	}
 	return out
 }

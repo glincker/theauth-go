@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/glincker/theauth-go/v2/internal/httpsec"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/session"
@@ -225,6 +227,7 @@ func (a *TheAuth) setupPersistentSessions(cfg *Config) error {
 		Idle: c.IdleTimeout, Absolute: c.AbsoluteLifetime, Grace: c.Grace,
 		SessionTTL: a.sessionTTL, SessionIdle: a.sx.idle,
 		Account: a.refreshAccountCheck,
+		Cap:     a.refreshCap,
 		Audit:   a.persistAudit,
 	}
 	if c.Limits != nil {
@@ -244,10 +247,22 @@ func (a *TheAuth) setupPersistentSessions(cfg *Config) error {
 	}
 	a.persist = &persistExt{
 		svc: persist.New(store, a.storage, pcfg), cfg: c,
-		cookie: c.CookieName, intent: c.CookieName + "_intent",
+		cookie: c.CookieName, intent: intentCookieName(c.CookieName),
+	}
+	if err := a.cookiePolicy.Validate(a.persist.intent, a.intentPath()); err != nil {
+		return fmt.Errorf("theauth: PersistentSessions.CookieName: intent cookie: %w", err)
 	}
 	a.sessionSvc.SetHooks(a.rememberOnIssue, a.persist.svc.SessionUsed)
 	return nil
+}
+
+// intentCookieName derives the intent cookie, which is scoped to the auth path and so cannot carry
+// the __Host- prefix of a remember cookie.
+func intentCookieName(remember string) string {
+	if rest, ok := strings.CutPrefix(remember, httpsec.HostPrefix); ok {
+		return httpsec.SecurePrefix + rest + "_intent"
+	}
+	return remember + "_intent"
 }
 
 // refreshAccountCheck maps the account gate: disabled or must-change accounts end the device,
@@ -262,6 +277,28 @@ func (a *TheAuth) refreshAccountCheck(ctx context.Context, userID ULID) (bool, e
 		return true, err
 	}
 	return false, err
+}
+
+// familyFirstRevoker ends a session's remembered device before the session, for revocations made
+// through the session service such as cap eviction.
+type familyFirstRevoker struct{ a *TheAuth }
+
+func (r familyFirstRevoker) RevokeSession(ctx context.Context, id ULID) error {
+	if err := r.a.endFamilyForSession(ctx, id, persist.ReasonRevoked); err != nil {
+		return err
+	}
+	return r.a.storage.RevokeSession(ctx, id)
+}
+
+// refreshCap runs the concurrent session cap for a session a refresh is about to mint. The session
+// it replaces does not count.
+func (a *TheAuth) refreshCap(ctx context.Context, userID, replacing ULID) (bool, error) {
+	err := a.sessionSvc.EnforceCap(ctx, userID, replacing)
+	if err == nil {
+		return false, nil
+	}
+	var te *TheAuthError
+	return errors.As(err, &te) && te.Code == CodeSessionLimit, err
 }
 
 func (a *TheAuth) persistAudit(ctx context.Context, action string, f models.SessionFamily, md map[string]any) {
@@ -285,7 +322,9 @@ func familyView(f models.SessionFamily) SessionFamily {
 // rememberHolder carries the remember choice of one sign-in through the context and receives the
 // remember token when the session is issued.
 type rememberHolder struct {
-	mu      sync.Mutex
+	mu sync.Mutex
+	// issued is set when any full session was issued under this holder.
+	issued  bool
 	want    bool
 	method  string
 	token   string
@@ -340,6 +379,7 @@ func (a *TheAuth) rememberOnIssue(ctx context.Context, sess models.Session) {
 		return
 	}
 	h.mu.Lock()
+	h.issued = true
 	want, method := h.want, h.method
 	h.mu.Unlock()
 	if !want || sess.CredentialID != "" {
@@ -398,6 +438,22 @@ func (a *TheAuth) persistErr() error {
 func (a *TheAuth) RefreshSession(ctx context.Context, in RefreshInput) (RefreshResult, error) {
 	if err := a.persistErr(); err != nil {
 		return RefreshResult{}, err
+	}
+	// A live session in the same request wins: refreshing would replace it, and a remember token
+	// of another user (an earlier sign-in on this browser) must never switch accounts.
+	if in.SessionToken != "" {
+		if sess, _, err := a.sessionSvc.Check(ctx, in.SessionToken); err == nil && (sess.AuthLevel == "" || sess.AuthLevel == AuthLevelFull) {
+			fam, err := a.persist.svc.Verify(ctx, in.RememberToken)
+			if err != nil {
+				return RefreshResult{}, err
+			}
+			if fam.UserID != sess.UserID {
+				return RefreshResult{}, ErrRememberInvalid
+			}
+			if fam.SessionID != sess.ID {
+				return RefreshResult{Session: *sess, Family: familyView(*fam)}, nil
+			}
+		}
 	}
 	res, err := a.persist.svc.Refresh(ctx, persist.RefreshInput{
 		RememberToken: in.RememberToken, SessionToken: in.SessionToken, UserAgent: in.UserAgent, IP: in.IP,
@@ -520,7 +576,7 @@ func (a *TheAuth) endFamilyForSession(ctx context.Context, sessionID ULID, reaso
 
 // persistFromAudit catches revocations made inside internal packages, which report them through
 // EmitAudit: user-wide events end every device, session events end that session's device.
-func (a *TheAuth) persistFromAudit(ctx context.Context, action string, target TargetRef) {
+func (a *TheAuth) persistFromAudit(ctx context.Context, action string, target TargetRef, md map[string]any) {
 	if a.persist == nil {
 		return
 	}
@@ -532,6 +588,11 @@ func (a *TheAuth) persistFromAudit(ctx context.Context, action string, target Ta
 	switch {
 	case target.Type == "user" && userWideRevocation[action]:
 		cerr = a.endFamiliesForUser(ctx, id, action)
+	case target.Type == "user" && action == "account.merged" && md["merged_into"] != nil:
+		// The merged away account keeps no devices.
+		cerr = a.endFamiliesForUser(ctx, id, action)
+	case target.Type == "user" && sessionScopedRevocation[action]:
+		cerr = a.persist.svc.Reconcile(ctx, id)
 	case target.Type == "session" && (action == "session.revoked" || action == "user.logout"):
 		cerr = a.endFamilyForSession(ctx, id, persist.ReasonRevoked)
 	}
@@ -543,8 +604,12 @@ func (a *TheAuth) persistFromAudit(ctx context.Context, action string, target Ta
 var userWideRevocation = map[string]bool{
 	"session.revoked": true, "password.changed": true, "password.reset.completed": true,
 	"password.admin_reset": true, "password.change_required": true, "account.disabled": true,
-	"account.deleted": true, "totp.disabled": true, "scim.user.deactivated": true, "scim.user.delete": true,
+	"account.deleted": true, "totp.disabled": true, "scim.user.deactivated": true,
 }
+
+// sessionScopedRevocation lists events after which only some of the user's sessions were revoked;
+// the devices behind exactly those sessions end.
+var sessionScopedRevocation = map[string]bool{"scim.user.org_deactivated": true, "account.merged": true}
 
 // requestRememberToken returns the remember cookie of r, if any.
 func (a *TheAuth) requestRememberToken(r *http.Request) string {

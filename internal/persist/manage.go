@@ -141,3 +141,23 @@ func (s *Service) Forget(ctx context.Context, userID, id models.ULID) error {
 
 // IdleDeadline is when the family expires unless it is used again.
 func IdleDeadline(f models.SessionFamily) time.Time { return lastActivity(f).Add(f.IdleTimeout) }
+
+// Reconcile ends every family of userID whose current session was revoked. Callers run it right
+// after a revocation that acted on sessions only, while the revoked rows still exist.
+func (s *Service) Reconcile(ctx context.Context, userID models.ULID) error {
+	rows, err := s.store.ListUserSessionFamilies(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("theauth: list session families: %w", err)
+	}
+	var errs []error
+	for _, f := range rows {
+		sess, err := s.sessions.SessionByID(ctx, f.SessionID)
+		if err != nil || sess.RevokedAt == nil {
+			continue
+		}
+		if err := s.RevokeFamily(ctx, f.ID, ReasonSessionRevoked); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
