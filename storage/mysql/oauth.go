@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -142,14 +143,35 @@ WHERE client_id = ?`,
 }
 
 func (s *Store) DeleteOAuthClient(ctx context.Context, clientID string) error {
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM oauth_clients WHERE client_id = ?`, clientID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := deleteClientGrants(ctx, tx, `c.client_id = ?`, clientID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM oauth_clients WHERE client_id = ?`, clientID)
 	if err != nil {
 		return err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return storage.ErrNotFound
+	}
+	return tx.Commit()
+}
+
+// deleteClientGrants removes the codes and refresh tokens of the stored clients matching where. No
+// foreign key does it, since CIMD clients have no row, and MySQL cascades fire no triggers.
+func deleteClientGrants(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
+	for _, table := range []string{"oauth_authorization_codes", "oauth_refresh_tokens"} {
+		// table and where are constants of this package, not input.
+		q := `DELETE t FROM ` + table + ` t JOIN oauth_clients c
+  ON t.client_id = c.client_id AND CAST(t.client_id AS BINARY) = CAST(c.client_id AS BINARY) WHERE ` + where
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return fmt.Errorf("mysql: delete client grants: %w", err)
+		}
 	}
 	return nil
 }

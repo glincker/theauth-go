@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,8 +98,8 @@ func parseGenericJWT(token string) (header genericJWTHeader, claims genericJWTCl
 }
 
 // AuthenticateClientJWT verifies a client_assertion per RFC 7523 section 2.2 and returns the
-// client, or ErrOAuthInvalidClient. tokenEndpointURL is the expected aud.
-func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion, tokenEndpointURL string) (*models.OAuthClient, error) {
+// client, or ErrOAuthInvalidClient. aud must equal one of audiences.
+func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion string, audiences ...string) (*models.OAuthClient, error) {
 	if s.Cfg.JWTBearer == nil {
 		return nil, models.ErrOAuthInvalidClient
 	}
@@ -118,7 +119,7 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 	if subtle.ConstantTimeCompare([]byte(claims.Sub), []byte(clientID)) != 1 {
 		return nil, models.ErrOAuthInvalidClient
 	}
-	if subtle.ConstantTimeCompare([]byte(claims.Aud), []byte(tokenEndpointURL)) != 1 {
+	if claims.Aud == "" || !slices.Contains(audiences, claims.Aud) {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	if claims.Exp == 0 || time.Unix(claims.Exp, 0).Add(s.Cfg.ClockSkew).Before(now) {

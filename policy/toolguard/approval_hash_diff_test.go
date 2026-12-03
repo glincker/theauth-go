@@ -25,7 +25,8 @@ func randString(r *rand.Rand) string {
 	for i := range b {
 		b[i] = byte(r.Intn(256))
 	}
-	if r.Intn(2) == 0 {
+	// Mostly valid, so enough cases get past the UTF-8 refusal.
+	if r.Intn(8) != 0 {
 		return strings.ToValidUTF8(string(b), "?")
 	}
 	return string(b)

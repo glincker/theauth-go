@@ -29,10 +29,9 @@ func htmlSafe(b byte) bool {
 	return b >= 0x20 && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&'
 }
 
-// appendJSONString appends s the way encoding/json does with HTML escaping on. With strict set
-// it reports false for invalid UTF-8: the slow path turns such bytes into a literal U+FFFD before
-// the final encode, which the fast path does not reproduce.
-func appendJSONString(dst []byte, s string, strict bool) ([]byte, bool) {
+// appendJSONString appends s the way encoding/json does with HTML escaping on. It reports false
+// for invalid UTF-8, which the slow path refuses.
+func appendJSONString(dst []byte, s string) ([]byte, bool) {
 	dst = append(dst, '"')
 	start := 0
 	for i := 0; i < len(s); {
@@ -64,14 +63,7 @@ func appendJSONString(dst []byte, s string, strict bool) ([]byte, bool) {
 		}
 		c, size := utf8.DecodeRuneInString(s[i:])
 		if c == utf8.RuneError && size == 1 {
-			if strict {
-				return dst, false
-			}
-			dst = append(dst, s[start:i]...)
-			dst = append(dst, "\\ufffd"...)
-			i += size
-			start = i
-			continue
+			return dst, false
 		}
 		if c == '\u2028' || c == '\u2029' {
 			dst = append(dst, s[start:i]...)
@@ -127,7 +119,7 @@ func appendCanonical(dst []byte, v any) ([]byte, bool) {
 	case nil:
 		return append(dst, "null"...), true
 	case string:
-		return appendJSONString(dst, x, true)
+		return appendJSONString(dst, x)
 	case bool:
 		return strconv.AppendBool(dst, x), true
 	case float64:
@@ -182,7 +174,7 @@ func appendCanonical(dst []byte, v any) ([]byte, bool) {
 				dst = append(dst, ',')
 			}
 			var ok bool
-			if dst, ok = appendJSONString(dst, e, true); !ok {
+			if dst, ok = appendJSONString(dst, e); !ok {
 				return dst, false
 			}
 		}
@@ -208,11 +200,11 @@ func appendCanonical(dst []byte, v any) ([]byte, bool) {
 				dst = append(dst, ',')
 			}
 			var ok bool
-			if dst, ok = appendJSONString(dst, k, true); !ok {
+			if dst, ok = appendJSONString(dst, k); !ok {
 				return dst, false
 			}
 			dst = append(dst, ':')
-			if dst, ok = appendJSONString(dst, x[k], true); !ok {
+			if dst, ok = appendJSONString(dst, x[k]); !ok {
 				return dst, false
 			}
 		}
@@ -238,7 +230,7 @@ func appendMapAny(dst []byte, m map[string]any, skip func(string) bool) ([]byte,
 			dst = append(dst, ',')
 		}
 		var ok bool
-		if dst, ok = appendJSONString(dst, k, true); !ok {
+		if dst, ok = appendJSONString(dst, k); !ok {
 			return dst, false
 		}
 		dst = append(dst, ':')
@@ -272,7 +264,7 @@ func fastHashApproval(action, resource string, args any) (string, bool) {
 		}
 	}()
 	var ok bool
-	if dst, ok = appendJSONString(dst, action, false); !ok {
+	if dst, ok = appendJSONString(dst, action); !ok {
 		return "", false
 	}
 	dst = append(dst, `,"arguments":`...)
@@ -294,7 +286,7 @@ func fastHashApproval(action, resource string, args any) (string, bool) {
 		return "", false
 	}
 	dst = append(dst, `,"resource":`...)
-	if dst, ok = appendJSONString(dst, resource, false); !ok {
+	if dst, ok = appendJSONString(dst, resource); !ok {
 		return "", false
 	}
 	dst = append(dst, '}')

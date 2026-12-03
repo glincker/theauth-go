@@ -434,9 +434,9 @@ func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret
 
 // AuthenticateClientFromRequest routes to AuthenticateClientJWT when the request carries a
 // client_assertion_type, and to AuthenticateClient otherwise.
-func (s *Service) AuthenticateClientFromRequest(ctx context.Context, req TokenRequest, tokenEndpointURL string) (*models.OAuthClient, error) {
+func (s *Service) AuthenticateClientFromRequest(ctx context.Context, req TokenRequest, audiences ...string) (*models.OAuthClient, error) {
 	if req.ClientAssertionType == models.ClientAssertionTypeJWTBearer && req.ClientAssertion != "" {
-		return s.AuthenticateClientJWT(ctx, req.ClientID, req.ClientAssertion, tokenEndpointURL)
+		return s.AuthenticateClientJWT(ctx, req.ClientID, req.ClientAssertion, audiences...)
 	}
 	return s.AuthenticateClient(ctx, req.ClientID, req.ClientSecret)
 }

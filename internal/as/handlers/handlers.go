@@ -312,16 +312,26 @@ func (h *Handler) handlePAR(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "malformed form")
 		return
 	}
-	clientID, _ := parseClientCredentials(r)
+	clientID, clientSecret := parseClientCredentials(r)
+	client, err := h.svc.AuthenticatePushingClient(r.Context(), internalas.TokenRequest{
+		ClientID:            clientID,
+		ClientSecret:        clientSecret,
+		ClientAssertionType: r.PostFormValue("client_assertion_type"),
+		ClientAssertion:     r.PostFormValue("client_assertion"),
+	})
+	if err != nil {
+		if isBusy(err) {
+			writeBusy(w)
+			return
+		}
+		writeOAuthError(w, http.StatusUnauthorized, oauthErrInvalidClient, "client authentication failed")
+		return
+	}
+	clientID = client.ClientID
 
 	// JAR inside PAR: a "request" parameter is unpacked from its JWT (RFC 9101 inside RFC 9126).
 	var req internalas.AuthorizeRequest
 	if ro := r.PostFormValue("request"); ro != "" {
-		client, err := h.svc.ResolveClient(r.Context(), clientID)
-		if err != nil {
-			writeOAuthError(w, http.StatusUnauthorized, oauthErrInvalidClient, "unknown client")
-			return
-		}
 		req, err = h.svc.ParseRequestObject(r.Context(), ro, clientID, h.svc.Cfg.Issuer, client)
 		if err != nil {
 			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, err.Error())
@@ -329,6 +339,10 @@ func (h *Handler) handlePAR(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.ClientID == "" {
 			req.ClientID = clientID
+		}
+		if req.ClientID != clientID {
+			writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "client_id mismatch with request object")
+			return
 		}
 	} else {
 		req = internalas.AuthorizeRequest{

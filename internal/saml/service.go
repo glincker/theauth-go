@@ -33,6 +33,9 @@ func StdEnc(b []byte) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
+// signatureRSASHA256 signs outbound AuthnRequests; without a method crewjam/saml sends them unsigned.
+const signatureRSASHA256 = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+
 // authnGCEvery sweeps expired AuthnRequest IDs.
 const authnGCEvery = time.Minute
 
@@ -56,6 +59,7 @@ type Storage interface {
 	CreateUser(ctx context.Context, u models.User) (models.User, error)
 	UpsertOrganizationMember(ctx context.Context, m models.OrganizationMember) error
 	OrganizationMemberRole(ctx context.Context, orgID, userID models.ULID) (string, error)
+	OrganizationsByUser(ctx context.Context, userID models.ULID) ([]models.Organization, error)
 	SetSessionActiveOrganization(ctx context.Context, sessionID models.ULID, orgID *models.ULID) error
 }
 
@@ -100,6 +104,8 @@ var (
 	ErrSAMLInvalidAssertion  = errors.New("theauth: saml assertion invalid")
 	ErrSAMLMissingEmail      = errors.New("theauth: saml assertion missing email attribute")
 )
+
+var errSAMLForeignAccount = errors.New("account is not held by this connection's organization")
 
 // Service holds the dependencies needed for SAML flows.
 type Service struct {
@@ -435,6 +441,7 @@ func (s *Service) serviceProviderFor(conn *models.SAMLConnection) (*saml.Service
 		AcsURL:            *acsURL,
 		IDPMetadata:       idpMD,
 		AllowIDPInitiated: true,
+		SignatureMethod:   signatureRSASHA256,
 	}
 	return sp, nil
 }
@@ -614,6 +621,10 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 
 	// Branch 1: existing identity for (connection, name_id).
 	if ident, err := s.storage.SAMLIdentityByConnectionAndNameID(ctx, conn.ID, nameID); err == nil {
+		// A removed member must not stay reachable through the organization's IdP.
+		if _, err := s.storage.OrganizationMemberRole(ctx, conn.OrganizationID, ident.UserID); err != nil {
+			return models.User{}, false, foreignAccount(err)
+		}
 		user, err := s.storage.UserByID(ctx, ident.UserID)
 		if err != nil {
 			return models.User{}, false, err
@@ -624,10 +635,10 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 		return models.User{}, false, err
 	}
 
-	// Branch 2: email fallback. If a user already exists with the mapped
-	// email, link them to this connection and ensure org membership.
+	// Branch 2: email fallback. The organization controls its IdP, so an asserted email may only
+	// reach an account that organization holds exclusively.
 	if user, err := s.storage.UserByEmail(ctx, mapped.Email); err == nil {
-		if err := s.ensureOrgMembership(ctx, conn.OrganizationID, user.ID); err != nil {
+		if err := s.requireExclusiveMember(ctx, conn.OrganizationID, user.ID); err != nil {
 			return models.User{}, false, err
 		}
 		if _, err := s.storage.UpsertSAMLIdentity(ctx, models.SAMLIdentity{
@@ -694,21 +705,28 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 	return created, true, nil
 }
 
-// ensureOrgMembership upserts a "member" role row when the user is not
-// already a member of the supplied organization.
-func (s *Service) ensureOrgMembership(ctx context.Context, orgID, userID models.ULID) error {
-	_, err := s.storage.OrganizationMemberRole(ctx, orgID, userID)
-	if err == nil {
-		return nil
+// requireExclusiveMember passes only for a member of orgID who belongs to no other organization.
+func (s *Service) requireExclusiveMember(ctx context.Context, orgID, userID models.ULID) error {
+	if _, err := s.storage.OrganizationMemberRole(ctx, orgID, userID); err != nil {
+		return foreignAccount(err)
 	}
-	if !errors.Is(err, models.ErrStorageNotFound) {
+	orgs, err := s.storage.OrganizationsByUser(ctx, userID)
+	if err != nil {
 		return err
 	}
-	return s.storage.UpsertOrganizationMember(ctx, models.OrganizationMember{
-		OrganizationID: orgID,
-		UserID:         userID,
-		Role:           models.OrgRoleMember,
-	})
+	for _, o := range orgs {
+		if o.ID != orgID {
+			return errors.Join(ErrSAMLInvalidAssertion, errSAMLForeignAccount)
+		}
+	}
+	return nil
+}
+
+func foreignAccount(err error) error {
+	if errors.Is(err, models.ErrStorageNotFound) {
+		return errors.Join(ErrSAMLInvalidAssertion, errSAMLForeignAccount)
+	}
+	return err
 }
 
 // requestTTL returns the AuthnRequest validity window (default 10 minutes).

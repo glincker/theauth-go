@@ -2,6 +2,7 @@ package theauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -93,6 +94,7 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 		sessionFromRequest,
 	)
 	h.WithLifecycle(adminLifecycleAdapter{a: a})
+	h.WithAttachGate(a.mayAttachMember)
 	h.Mount(
 		r,
 		a.RequireAuth(),
@@ -348,6 +350,32 @@ func (s organizationsServiceAdapter) SetActive(ctx context.Context, sessionID UL
 	return s.a.SetActiveOrganization(ctx, sessionID, orgID)
 }
 
+// mayAttachMember passes for an existing member, otherwise only when the host approves. Only an
+// owner may grant or take away the owner role.
+func (a *TheAuth) mayAttachMember(ctx context.Context, orgID, actorID, userID ULID, role string) (bool, error) {
+	current, err := a.storage.OrganizationMemberRole(ctx, orgID, userID)
+	if err != nil && !errors.Is(err, ErrStorageNotFound) {
+		return false, err
+	}
+	member := err == nil
+	if role == OrgRoleOwner || (member && current == OrgRoleOwner) {
+		actor, aerr := a.storage.OrganizationMemberRole(ctx, orgID, actorID)
+		if errors.Is(aerr, ErrStorageNotFound) {
+			return false, nil
+		}
+		if aerr != nil || actor != OrgRoleOwner {
+			return false, aerr
+		}
+	}
+	if member {
+		return true, nil
+	}
+	if a.orgsCfg == nil || a.orgsCfg.AuthorizeMemberAttach == nil {
+		return false, nil
+	}
+	return a.orgsCfg.AuthorizeMemberAttach(ctx, MemberAttachRequest{OrganizationID: orgID, ActorID: actorID, UserID: userID, Role: role})
+}
+
 // mountOrganizations wires the /auth/orgs routes. It runs only when Config.Organizations is set.
 // SAML and SCIM token subroutes mount through the mountSub callback so they share the same chi
 // tree.
@@ -357,6 +385,7 @@ func (a *TheAuth) mountOrganizations(r chi.Router) {
 		a.requireOrgRoleHTTP,
 		userFromRequest,
 		sessionFromRequest,
+		a.mayAttachMember,
 	)
 	requireAuth := a.RequireAuth()
 	mountSub := func(r chi.Router) {

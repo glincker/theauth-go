@@ -46,6 +46,8 @@ func TestPostgresCapabilityContracts(t *testing.T) {
 		{"OpaqueTokens", func(t *testing.T, s *Store) { storagetest.RunOpaqueTokens(t, s) }},
 		{"SessionManagement", func(t *testing.T, s *Store) { storagetest.RunSessionManagement(t, s) }},
 		{"PersistentSessions", func(t *testing.T, s *Store) { storagetest.RunPersistentSessions(t, s) }},
+		{"CIMDClients", func(t *testing.T, s *Store) { storagetest.RunCIMDClients(t, s) }},
+		{"ClientGrantCascade", func(t *testing.T, s *Store) { storagetest.RunClientGrantCascade(t, s) }},
 		{"SessionAuthMethods", func(t *testing.T, s *Store) { storagetest.RunSessionAuthMethods(t, s) }},
 		{"AccountLifecycle", func(t *testing.T, s *Store) { storagetest.RunAccountLifecycle(t, s) }},
 		{"AuditChain", func(t *testing.T, s *Store) { storagetest.RunAuditChain(t, s) }},

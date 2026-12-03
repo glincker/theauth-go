@@ -134,9 +134,21 @@ type AdminConfig struct {
 	PathPrefix string
 }
 
-// OrganizationsConfig is empty for now; a non-nil value turns multi-tenancy on. Future tunables land
-// here without breaking zero-value wiring.
-type OrganizationsConfig struct{}
+// OrganizationsConfig turns multi-tenancy on when non-nil. The zero value is safe.
+type OrganizationsConfig struct {
+	// AuthorizeMemberAttach approves an HTTP request that attaches an existing account to an
+	// organization. Nil refuses, since membership lets the organization's SAML and SCIM manage the
+	// account. Return true only with proof that the account holder agreed. Go calls are not gated.
+	AuthorizeMemberAttach func(ctx context.Context, req MemberAttachRequest) (bool, error)
+}
+
+// MemberAttachRequest describes an HTTP request to attach an existing account to an organization.
+type MemberAttachRequest struct {
+	OrganizationID ULID
+	ActorID        ULID
+	UserID         ULID
+	Role           string
+}
 
 // SAMLConfig wires the Service Provider keypair and base behavior. Per-IdP
 // configuration lives in saml_connections rows, not here.

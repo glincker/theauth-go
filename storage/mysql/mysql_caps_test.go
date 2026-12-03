@@ -70,6 +70,8 @@ func TestMySQLCapabilityContracts(t *testing.T) {
 		{"OpaqueTokens", func(t *testing.T, s *mysql.Store) { storagetest.RunOpaqueTokens(t, s) }},
 		{"SessionManagement", func(t *testing.T, s *mysql.Store) { storagetest.RunSessionManagement(t, s) }},
 		{"PersistentSessions", func(t *testing.T, s *mysql.Store) { storagetest.RunPersistentSessions(t, s) }},
+		{"CIMDClients", func(t *testing.T, s *mysql.Store) { storagetest.RunCIMDClients(t, s) }},
+		{"ClientGrantCascade", func(t *testing.T, s *mysql.Store) { storagetest.RunClientGrantCascade(t, s) }},
 		{"SessionAuthMethods", func(t *testing.T, s *mysql.Store) { storagetest.RunSessionAuthMethods(t, s) }},
 		{"AccountLifecycle", func(t *testing.T, s *mysql.Store) { storagetest.RunAccountLifecycle(t, s) }},
 		{"AuditChain", func(t *testing.T, s *mysql.Store) { storagetest.RunAuditChain(t, s) }},

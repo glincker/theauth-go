@@ -126,6 +126,13 @@ func (s *Service) PushAuthorize(ctx context.Context, req AuthorizeRequest) (PARR
 	}, nil
 }
 
+// AuthenticatePushingClient authenticates the caller of the pushed authorization request endpoint
+// exactly as the token endpoint would (RFC 9126 section 2). Public clients send no credential.
+func (s *Service) AuthenticatePushingClient(ctx context.Context, req TokenRequest) (*models.OAuthClient, error) {
+	// RFC 9126 section 2 also requires the issuer and this endpoint to be accepted as aud.
+	return s.AuthenticateClientFromRequest(ctx, req, s.tokenEndpointURL(), s.Cfg.Issuer, s.Cfg.Issuer+"/oauth/par")
+}
+
 // ConsumePushedRequest looks up and atomically deletes a stored request, returning it or an error
 // when missing or expired.
 func (s *Service) ConsumePushedRequest(ctx context.Context, requestURI string) (AuthorizeRequest, error) {
