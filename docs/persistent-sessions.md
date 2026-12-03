@@ -275,6 +275,8 @@ Calling `SetPersistentSessionLimits(idle, absolute)` changes the defaults at run
 
 A refresh never switches accounts: when the request also carries a live session of another user, it answers `remember_invalid` and clears the remember cookie; a live session of the same user makes the refresh a no-op. If the device was revoked, forgotten or has expired, a refresh beside a live session also answers `remember_invalid` and clears the cookie.
 
+If storage fails while ending a device, the library still revokes the sessions and tokens the call was meant to end, then returns the error. Logout answers 500 but clears the session cookie and keeps the remember cookie, so a retried logout can end the device. `ChangePassword` still records the change and fires its hooks, but returns the error and issues no replacement session.
+
 ## What a refreshed session is
 
 It keeps the sign-in method (`AuthMethods`), the original `AuthTime` and the original sign-in time as `CreatedAt`. It is not elevated, it does not count as fresh authentication for `RequireRecentAuth`, and it starts with no active organization. A refresh never asks for a second factor again.
@@ -320,4 +322,4 @@ The library checks stored remember tokens by hash, so changing the secret does n
 
 ## Tests
 
-`integration/persistent_sessions_test.go` covers the disabled default, config validation, the CSRF and transport rules, the `session_expired` code, logout racing a refresh and storage outages. `conformance/persistent-sessions` holds language neutral scenarios for rotation, grace, reuse, lost responses, expiry, revocation paths and device management. Run them with `go test ./integration/ -run 'Persistent|RememberRoutes'`. The Go harness has no virtual authenticator, so it skips the passkey sign-in scenario; a separate test checks that the passkey routes set the intent cookie.
+`integration/persistent_sessions_test.go` covers the disabled default, config validation, the CSRF and transport rules, the `session_expired` code, logout racing a refresh and storage outages. `conformance/persistent-sessions` holds language neutral scenarios for rotation, grace, reuse, lost responses, expiry, revocation paths and device management. Run them with `go test ./integration/ -run 'Persistent|RememberRoutes'`. The passkey sign-in scenario runs real WebAuthn ceremonies against a software authenticator in `integration/softauthn_test.go`. The Go harness skips the login approval and account recovery legs, because theauth-go has neither flow.
