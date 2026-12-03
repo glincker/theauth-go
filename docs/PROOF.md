@@ -2,7 +2,7 @@
 
 theauth-go is young. The first commit is dated 2026-06-20. Stars and years of use are not something we can lean on, so this page lists things you can check with a command or a link. Where a number comes from a command, the command is next to it.
 
-Counts were taken on 2026-12-03 at commit `229a1e4`. They will drift, so rerun the commands.
+Counts were taken on 2026-12-03 at commit `592696a`. They will drift, so rerun the commands.
 
 ## What is measured, and how to reproduce it
 
