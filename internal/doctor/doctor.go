@@ -119,6 +119,11 @@ type Input struct {
 	SessionTTL  time.Duration
 	IdleTimeout time.Duration
 
+	// PersistentEnabled reports Config.PersistentSessions; the durations have defaults applied.
+	PersistentEnabled  bool
+	PersistentIdle     time.Duration
+	PersistentAbsolute time.Duration
+
 	TokensKnown        bool
 	TokensNoExpiry     int
 	TokensBeyondYear   int

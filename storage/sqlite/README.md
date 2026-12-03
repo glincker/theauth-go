@@ -31,6 +31,7 @@ go get github.com/glincker/theauth-go/storage/sqlite
 | CIBA backchannel requests | 0033 |
 | Session authentication methods (`amr`, `auth_time`) | 0034 |
 | Audit write order: `recorded_at_us`, `event`, `Order`, `c1.` cursors | 0036 (needs 0017) |
+| Persistent sessions (session families and remember token history) | 0037 |
 
 `Migrate` applies every pending file. If you own the schema, use `Migrations` or `RenderMigrations` and apply the files you need in order. The OAuth 2.1 authorization server (0020 to 0029) runs on this store alone, together with agents and delegation grants (0030, 0031), the jwt-bearer cache (0032) and CIBA (0033). See [docs/mcp-oauth-sqlite.md](../../docs/mcp-oauth-sqlite.md) for a guide, and [docs/storage-capabilities.md](../../docs/storage-capabilities.md) for how this store compares with the others.
 
@@ -65,5 +66,5 @@ auth, err := theauth.New(theauth.Config{
 - OAuth signing keys are sealed with `Config.EncryptionKey` (32 bytes). Back up the key with the database file.
 - Organization slugs are lowercased and unique. Deleting an organization cascades to members, SAML connections and identities, SCIM tokens, groups and roles, and clears the active organization of sessions that pointed at it.
 - SCIM tokens are stored as sha256 hashes. SAML connections hold the IdP certificate and URLs only.
-- `SweepExpired` removes expired sessions, magic links, reset tokens, trusted devices, session links, device codes and join tokens. Call it from a ticker.
+- `SweepExpired` removes expired sessions, magic links, reset tokens, trusted devices, session links, device codes, join tokens and session families. Call it from a ticker.
 - Deactivating a user through SCIM revokes their sessions (all of them when it was their last organization, otherwise those active in that organization) and removes the membership.

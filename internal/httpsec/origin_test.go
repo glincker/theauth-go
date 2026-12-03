@@ -106,3 +106,33 @@ func TestCookiePolicyWithSecureNeverDowngrades(t *testing.T) {
 		t.Fatal("WithSecure(false) must not clear Secure")
 	}
 }
+
+func TestStrictOriginAllowed(t *testing.T) {
+	base := "https://app.example"
+	cases := []struct {
+		name string
+		h    map[string]string
+		want bool
+	}{
+		{"no headers", nil, false},
+		{"trusted origin", map[string]string{"Origin": "https://app.example"}, true},
+		{"extra trusted origin", map[string]string{"Origin": "https://admin.example"}, true},
+		{"foreign origin", map[string]string{"Origin": "https://evil.example"}, false},
+		{"null origin", map[string]string{"Origin": "null"}, false},
+		{"foreign origin beats same-origin fetch", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "same-origin"}, false},
+		{"trusted referer", map[string]string{"Referer": "https://app.example/page"}, true},
+		{"same-origin fetch only", map[string]string{"Sec-Fetch-Site": "same-origin"}, true},
+		{"same-site fetch only", map[string]string{"Sec-Fetch-Site": "same-site"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, base+"/auth/session/refresh", nil)
+			for k, v := range tc.h {
+				r.Header.Set(k, v)
+			}
+			if got := StrictOriginAllowed(r, base, []string{"https://admin.example"}); got != tc.want {
+				t.Fatalf("StrictOriginAllowed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

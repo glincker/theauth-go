@@ -48,6 +48,44 @@ Server faults on OAuth endpoints return a generic `server_error` description. De
 - The JWKS cache serves stale keys during an outage only up to `WithJWKSMaxStale` (default 1 hour), then fails closed.
 - Webhook audit sink signatures cover `"<unix-seconds>." + body`, with the timestamp in `X-CloudEvents-Timestamp`. `webhook.Verify` checks the MAC in constant time and rejects timestamps outside a window (default 5 minutes), which bounds replay of a captured delivery.
 
+## Persistent sessions
+
+Scope: the opt-in "keep me signed in" feature (`Config.PersistentSessions`), which sits next to cookie sessions and is separate from the authorization server. Usage is in [persistent-sessions.md](persistent-sessions.md).
+
+### Assets
+
+| Asset | Held where | Notes |
+|---|---|---|
+| Remember token | `HttpOnly`, `SameSite=Lax` cookie in the browser | A family id plus a random or derived verifier. Storage keeps only SHA-256 of the verifier, for the current and past generations. |
+| Refreshed session token | Session cookie | Derived like the remember token. Stored hashed, as every session token is. |
+| `PersistentSessions.Secret` | Your secret store, every instance | Derives successor tokens and signs the intent cookie. |
+| Intent cookie | Browser, 10 minutes | Signed, holds no credential. It only says that one sign-in flow asked to be remembered. |
+
+### Threats and mitigations
+
+| Threat | Mitigation | Limit |
+|---|---|---|
+| Database read | Only verifier hashes are stored. | Family rows expose user agent, IP address and label. |
+| Cookie theft | The token rotates on every refresh. Devices have an idle timeout and an absolute lifetime counted from the original sign-in. Users and admins can revoke a device. | Until it rotates or ends, a stolen remember cookie can mint a session. |
+| Replay of an old token | Any token older than the previous one, or a previous one whose successor was used, revokes the family and its session, emits `session.reuse_detected` and calls `OnReuse`. | See the grace and lost response items below. |
+| Parallel use | Rotation is one conditional write, so instances agree on a single successor. Requests inside the grace window get identical cookies without any plaintext being stored. | A thief inside the window is indistinguishable from a second tab. |
+| CSRF on refresh | POST only, with a strict `Origin`, `Referer` or `Sec-Fetch-Site: same-origin` check that `DisableCSRFProtection` does not turn off. | `TrustedOrigins` are trusted to refresh. The page gate `RefreshFromRequest` also refreshes on GET and HEAD. |
+| Interception in transit | With Secure cookies, refresh over plain http is refused unless a `TrustedProxies` address reports https. | A proxy listed there is trusted to report the scheme honestly. |
+| Session fixation | A remember token is minted by the server for a session it has just issued; a client cannot choose one. Each refresh creates a new session id and token and revokes the old session. | Anyone who can write cookies for your domain, such as a hostile sibling subdomain, is outside what a cookie can defend against. |
+| Quiet privilege gain | A refreshed session keeps the original methods, `AuthTime` and sign-in time. It carries no step-up elevation and never counts as fresh authentication. | A refresh does not repeat the second factor. |
+| Access after the account changes | Logout, session and device revocation, password change and reset, forced password change, TOTP removal, disable, delete, SCIM deprovisioning, admin revocation and shared signals end families. Every rotation or replay rechecks the user and runs `Check`. | See revocations outside theauth below. |
+| Logout racing a refresh | The family is revoked before its session. A refresh that loses the race fails its conditional write, or sees the revocation on its final read and revokes the session it made. | This ordering covers revocations that act on the family. |
+| Forced sign-out by revoking a family | Revocation needs a token from the family's history, an authenticated session of the owner, or server side access. A guessed family id with a wrong verifier is rejected and revokes nothing. The refresh route has its own per-IP limit. | Whoever holds any past token of a family can end that device. This is the intended response to theft. |
+| Outage turned into mass logout | Storage errors and `Check` errors answer `refresh_unavailable` and revoke nothing. | Users cannot refresh until the dependency returns. |
+| Secret compromise | The secret alone yields no session: stored hashes cannot be reversed and derivation also needs a presented token. `PreviousSecrets` allows rotation without downtime. | The secret together with any past token of a family lets an attacker compute later tokens and session tokens derived under it. Replace the secret and revoke the remembered devices. |
+
+### Residual risks
+
+- A token stolen and replayed within the grace window after a rotation (30 seconds by default) gets the same successor.
+- The lost response rule allows one extra rotation from the previous token after the grace window when the successor was never used. A thief who replays it before the real client returns gets one session; the real client's next refresh then trips reuse detection.
+- Revocations made outside theauth (direct SQL or direct calls to the storage adapter) are caught only while the session they ended is still stored and marked revoked. A swept dormant session hides it. Revoke through theauth APIs, or call `RevokeSessionFamilyBySession` yourself.
+- The intent cookie is bound to the flow that set it and is dropped when a new sign-in starts, so a stale or planted one does not remember another sign-in.
+
 ## Out of scope here
 
 Rate limiting of AS endpoints and client IP derivation are covered by their own controls (`TrustedProxies`, per-IP limits) and are not changed by this hardening pass.

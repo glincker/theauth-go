@@ -14,15 +14,21 @@ type SweepResult struct {
 	SessionLinks        int64
 	DeviceCodes         int64
 	DeviceJoinTokens    int64
+	SessionFamilies     int64
 }
 
 // SweepExpired deletes expired rows (sessions, magic links, reset tokens, trusted devices,
-// session links, device codes, join tokens). Consumed tokens go only once expired, so replay
+// session links, device codes, join tokens, session families). Consumed tokens go only once expired, so replay
 // detection is not weakened early. Tables from migrations the host has not applied are skipped.
 func (s *Store) SweepExpired(ctx context.Context, now time.Time) (SweepResult, error) {
 	var res SweepResult
 	cutoff := toMicro(now)
 	err := s.inTx(ctx, "sweep expired", func(tx DBTX) error {
+		// Token history goes first so it never outlives its family when foreign keys are off.
+		if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM theauth_session_family_tokens WHERE family_id IN
+(SELECT id FROM theauth_session_families WHERE expires_at <= ?)`), cutoff); err != nil && !isMissingTable(err) {
+			return err
+		}
 		targets := []struct {
 			table string
 			out   *int64
@@ -34,6 +40,7 @@ func (s *Store) SweepExpired(ctx context.Context, now time.Time) (SweepResult, e
 			{"theauth_session_links", &res.SessionLinks},
 			{"theauth_device_codes", &res.DeviceCodes},
 			{"theauth_device_join_tokens", &res.DeviceJoinTokens},
+			{"theauth_session_families", &res.SessionFamilies},
 		}
 		for _, t := range targets {
 			r, err := tx.ExecContext(ctx, s.q(`DELETE FROM `+t.table+` WHERE expires_at <= ?`), cutoff)

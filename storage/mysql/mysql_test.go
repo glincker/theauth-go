@@ -171,6 +171,8 @@ func dropTables(t *testing.T, ctx context.Context, db *sql.DB) {
 		"totp_last_steps",
 		"device_codes",
 		"api_tokens",
+		"session_family_tokens",
+		"session_families",
 		"session_links",
 		"audit_events",
 		"theauth_audit_secrets",

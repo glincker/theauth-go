@@ -332,16 +332,29 @@ func TestSweepExpired(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	expired := theauth.SessionFamilyRecord{ID: newID(), UserID: u.ID, SessionID: newID(), VerifierHash: []byte("old"), ExpiresAt: now.Add(-time.Hour)}
+	live := theauth.SessionFamilyRecord{ID: newID(), UserID: u.ID, SessionID: newID(), VerifierHash: []byte("new"), ExpiresAt: now.Add(time.Hour)}
+	for _, f := range []theauth.SessionFamilyRecord{expired, live} {
+		if err := s.CreateSessionFamily(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err := s.SweepExpired(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (sqlitestore.SweepResult{Sessions: 1, MagicLinks: 1, PasswordResetTokens: 1}); got != want {
+	if want := (sqlitestore.SweepResult{Sessions: 1, MagicLinks: 1, PasswordResetTokens: 1, SessionFamilies: 1}); got != want {
 		t.Fatalf("sweep = %+v want %+v", got, want)
 	}
 	again, _ := s.SweepExpired(ctx, now)
 	if again != (sqlitestore.SweepResult{}) {
 		t.Fatalf("second sweep not empty: %+v", again)
+	}
+	if _, err := s.SessionFamilyTokenGeneration(ctx, expired.ID, expired.VerifierHash); !errors.Is(err, theauth.ErrStorageNotFound) {
+		t.Fatalf("expired family token survived sweep: %v", err)
+	}
+	if _, err := s.SessionFamilyByID(ctx, live.ID); err != nil {
+		t.Fatalf("live family swept: %v", err)
 	}
 }
 

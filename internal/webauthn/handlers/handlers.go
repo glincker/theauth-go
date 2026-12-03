@@ -39,6 +39,9 @@ type Service interface {
 // user agent. HttpOnly + SameSite=Lax mirrors the session cookie.
 const webauthnChallengeCookieName = "theauth_webauthn_chal"
 
+// ChallengeCookieName is the cookie that binds a passkey ceremony to the browser that began it.
+const ChallengeCookieName = webauthnChallengeCookieName
+
 // webauthnCookiePath scopes the challenge cookie to the WebAuthn
 // route group so it is not sent on unrelated requests.
 const webauthnCookiePath = "/auth/webauthn"

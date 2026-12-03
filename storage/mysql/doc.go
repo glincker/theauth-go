@@ -5,6 +5,10 @@
 // MySQL 8.4.11 and runs in CI (.github/workflows/mysql-contract.yml). Other MySQL versions and
 // MariaDB have not been tested.
 //
+// Downgrade: session_families and session_family_tokens (0041) are only read when
+// Config.PersistentSessions is set, so older code leaves them unused. Dropping them signs every
+// remembered device out.
+//
 // Dialect notes: ULIDs are generated in the application (no gen_random_uuid), RETURNING becomes a
 // follow-up SELECT, and partial unique indexes are enforced in application code.
 package mysql

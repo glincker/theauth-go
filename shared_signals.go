@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/jwt"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/signals"
 	oklogulid "github.com/oklog/ulid/v2"
 )
@@ -134,12 +135,13 @@ func (a *TheAuth) setupSharedSignals(cfg *Config) error {
 					if err != nil {
 						return err
 					}
+					ferr := a.endFamiliesForUser(ctx, id, persist.ReasonRevoked)
 					if err := a.storage.RevokeUserSessions(ctx, id); err != nil {
-						return err
+						return errors.Join(ferr, err)
 					}
 					a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "user", ID: userID},
 						map[string]any{"scope": "all", "via": sharedSignalsVia})
-					return nil
+					return ferr
 				},
 			}))
 		}

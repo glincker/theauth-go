@@ -10,6 +10,7 @@ import (
 
 	accounthandlers "github.com/glincker/theauth-go/v2/internal/account"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/trusteddevice"
 	"github.com/go-chi/chi/v5"
@@ -140,7 +141,7 @@ func (a *TheAuth) setupSessionPolicy(cfg *Config) error {
 	if a.sx.mgmt == nil {
 		return missingCapability("SessionManagementStorage (required by SessionPolicy.MaxConcurrentSessions)")
 	}
-	a.sessionSvc.SetCap(session.Cap{Max: p.MaxConcurrentSessions, Mode: mode, Lister: a.sx.mgmt, Revoker: a.storage})
+	a.sessionSvc.SetCap(session.Cap{Max: p.MaxConcurrentSessions, Mode: mode, Lister: a.sx.mgmt, Revoker: familyFirstRevoker{a}})
 	return nil
 }
 
@@ -163,10 +164,15 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 		return fmt.Errorf("theauth: set must change password: %w", err)
 	}
 	if required {
+		// A family failure is reported only after the sessions are revoked too.
+		ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword)
 		if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
-			return fmt.Errorf("theauth: set must change password: revoke sessions: %w", err)
+			return errors.Join(ferr, fmt.Errorf("theauth: set must change password: revoke sessions: %w", err))
 		}
 		a.EmitAudit(ctx, "password.change_required", TargetRef{Type: "user", ID: userID.String()}, nil)
+		if ferr != nil {
+			return fmt.Errorf("theauth: set must change password: end remembered devices: %w", ferr)
+		}
 	}
 	return nil
 }
@@ -181,8 +187,10 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	if err := a.acct.state.SetUserDisabledAt(ctx, userID, &now); err != nil {
 		return fmt.Errorf("theauth: disable user: %w", err)
 	}
+	// A family failure is reported only after every other revocation ran.
+	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonAccount)
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
-		return fmt.Errorf("theauth: disable user: revoke sessions: %w", err)
+		return errors.Join(ferr, fmt.Errorf("theauth: disable user: revoke sessions: %w", err))
 	}
 	if ts, ok := a.storageRaw.(APITokenStorage); ok {
 		if _, err := ts.RevokeAPITokensByOwner(ctx, userID, now); err != nil {
@@ -195,6 +203,9 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 		}
 	}
 	a.EmitAudit(ctx, "account.disabled", TargetRef{Type: "user", ID: userID.String()}, nil)
+	if ferr != nil {
+		return fmt.Errorf("theauth: disable user: end remembered devices: %w", ferr)
+	}
 	return nil
 }
 
@@ -228,6 +239,10 @@ func (a *TheAuth) deleteUser(ctx context.Context, userID ULID, reason string) er
 	}
 	if err := a.guardLastOwner(ctx, userID); err != nil {
 		return err
+	}
+	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonUserDeleted); err != nil {
+		// Deletion still runs: a device whose user is gone can never refresh.
+		slog.Error("theauth: delete user: end remembered devices failed", "user_id", userID.String(), "err", err.Error())
 	}
 	if err := del.DeleteUserCascade(ctx, userID); err != nil {
 		return fmt.Errorf("theauth: delete user: %w", err)

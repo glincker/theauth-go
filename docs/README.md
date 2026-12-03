@@ -17,6 +17,10 @@ Running it:
 - [storage-capabilities.md](storage-capabilities.md): which capability interfaces each backend (memory, SQLite, Postgres, MySQL) implements, with migration numbers.
 - [pluggable-stores.md](pluggable-stores.md): shared rate limits, replay cache and document cache across replicas.
 
+Sessions:
+
+- [persistent-sessions.md](persistent-sessions.md): opt-in "keep me signed in" with rotating remember tokens, with a [migration guide](MIGRATING-TO-PERSISTENT-SESSIONS.md) for existing apps.
+
 Authorization server:
 
 - [oauth-consent.md](oauth-consent.md), [session-auth-methods.md](session-auth-methods.md), [access-token-policy.md](access-token-policy.md), [rich-authorization-requests.md](rich-authorization-requests.md), [oauth-endpoint-limits.md](oauth-endpoint-limits.md), [mcp-metadata-paths.md](mcp-metadata-paths.md), [client-compat.md](client-compat.md), [oidc-provider.md](oidc-provider.md), [id-jag.md](id-jag.md), [device-authorization.md](device-authorization.md), [registration-tokens.md](registration-tokens.md), [device-tokens.md](device-tokens.md), [device-attestation.md](device-attestation.md), [mqtt-auth.md](mqtt-auth.md), [iot-device-client.md](iot-device-client.md), [token-vault.md](token-vault.md) and [admission.md](admission.md).
