@@ -59,7 +59,7 @@ Scope: the opt-in "keep me signed in" feature (`Config.PersistentSessions`), whi
 | Remember token | `HttpOnly`, `SameSite=Lax` cookie in the browser | A family id plus a random or derived verifier. Storage keeps only SHA-256 of the verifier, for the current and past generations. |
 | Refreshed session token | Session cookie | Derived like the remember token. Stored hashed, as every session token is. |
 | `PersistentSessions.Secret` | Your secret store, every instance | Derives successor tokens and signs the intent cookie. |
-| Intent cookie | Browser, 10 minutes | Signed, holds no credential. It only says that the next sign-in asked to be remembered. |
+| Intent cookie | Browser, 10 minutes | Signed, holds no credential. It only says that one sign-in flow asked to be remembered. |
 
 ### Threats and mitigations
 
@@ -84,7 +84,7 @@ Scope: the opt-in "keep me signed in" feature (`Config.PersistentSessions`), whi
 - A token stolen and replayed within the grace window after a rotation (30 seconds by default) gets the same successor.
 - The lost response rule allows one extra rotation from the previous token after the grace window when the successor was never used. A thief who replays it before the real client returns gets one session; the real client's next refresh then trips reuse detection.
 - Revocations made outside theauth (direct SQL or direct calls to the storage adapter) are caught only while the session they ended is still stored and marked revoked. A swept dormant session hides it. Revoke through theauth APIs, or call `RevokeSessionFamilyBySession` yourself.
-- A request that sends no `remember` field inherits an unexpired intent cookie in that browser. Clients should send the field explicitly.
+- The intent cookie is bound to the flow that set it and is dropped when a new sign-in starts, so a stale or planted one does not remember another sign-in.
 
 ## Out of scope here
 

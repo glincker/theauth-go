@@ -56,7 +56,7 @@ The library remembers a sign-in only when the request asks. The library's sign-i
 - `rememberMe` as an accepted alias,
 - or `?remember=1` in the query string, which wins over the body.
 
-Some sign-ins take more than one request. For those, an explicit `remember: true` sets a signed intent cookie (`theauth_remember_intent`, with `Path` set to `PathPrefix`) that lasts 10 minutes and holds no credential. A later step in the same browser picks it up.
+Some sign-ins take more than one request. For those, an explicit `remember: true` on the first step sets a signed intent cookie (`theauth_remember_intent`, with `Path` set to `PathPrefix`) that lasts 10 minutes and holds no credential. It is bound to that flow (the pending session, the OAuth state, the passkey challenge or the magic link email), and only a later step of the same flow picks it up.
 
 | Sign-in path | Where to put the choice |
 |---|---|
@@ -67,7 +67,7 @@ Some sign-ins take more than one request. For those, an explicit `remember: true
 | Passkey | The begin request of the ceremony. |
 | SAML | Needs `AllowSAML`. The identity provider posts back cross-site, so the intent cookie does not come with it; the choice has to be on the ACS request itself. |
 
-Send the field every time, `false` included. An explicit `false` clears a pending intent cookie, while a request with no field inherits one.
+Starting a new sign-in drops any earlier intent, whether or not it sends the field. A later step with no field inherits the intent of its own flow, and an explicit `false` there clears it.
 
 The library never remembers these: pending second-factor sessions, sessions tied to an upstream credential (`Session.CredentialID`, as with credential-bound session links), the `/auth/session-link/consume` route, and the replacement session issued by a password change.
 

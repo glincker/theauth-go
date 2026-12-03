@@ -1,19 +1,13 @@
 package theauth
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -56,37 +50,6 @@ func (a *TheAuth) intentPath() string {
 	return a.pathPrefix
 }
 
-// The intent cookie carries the remember choice across a round trip (MFA step, OAuth redirect,
-// magic link, passkey ceremony). It is signed and short-lived and holds no credential.
-func (a *TheAuth) intentMAC(exp string) string {
-	m := hmac.New(sha256.New, a.persist.cfg.Secret)
-	m.Write([]byte("theauth.persist.v1|intent|" + exp))
-	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
-}
-
-func (a *TheAuth) setIntentCookie(w http.ResponseWriter) {
-	exp := time.Now().Add(rememberIntentTTL)
-	s := strconv.FormatInt(exp.Unix(), 10)
-	a.rememberCookiePolicy().Set(w, a.persist.intent, s+"."+a.intentMAC(s), a.intentPath(), exp)
-}
-
-func (a *TheAuth) clearIntentCookie(w http.ResponseWriter) {
-	a.rememberCookiePolicy().Clear(w, a.persist.intent, a.intentPath())
-}
-
-func (a *TheAuth) intentValid(r *http.Request) bool {
-	c, err := r.Cookie(a.persist.intent)
-	if err != nil {
-		return false
-	}
-	exp, mac, ok := strings.Cut(c.Value, ".")
-	if !ok || !hmac.Equal([]byte(mac), []byte(a.intentMAC(exp))) {
-		return false
-	}
-	n, err := strconv.ParseInt(exp, 10, 64)
-	return err == nil && time.Now().Unix() < n
-}
-
 func parseRememberValue(v string) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "on", "yes":
@@ -107,19 +70,12 @@ func rememberPreference(r *http.Request) (want, explicit bool) {
 			}
 		}
 	}
-	if r.Body == nil || r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return false, false
-	}
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if ct != "application/json" && ct != "application/x-www-form-urlencoded" {
 		return false, false
 	}
-	buf, err := io.ReadAll(io.LimitReader(r.Body, rememberPeekLimit+1))
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(buf), r.Body), r.Body}
-	if err != nil || len(buf) > rememberPeekLimit {
+	buf, ok := peekBody(r)
+	if !ok {
 		return false, false
 	}
 	if ct == "application/x-www-form-urlencoded" {
@@ -156,15 +112,24 @@ func (a *TheAuth) rememberRoutes(method string) func(http.Handler) http.Handler 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			want, explicit := rememberPreference(r)
-			if !explicit {
-				want = a.intentValid(r)
+			kind, start, cont := rememberStage(method, r.URL.Path)
+			var emailDigest string
+			if !explicit && cont {
+				emailDigest, want = a.intentFor(r, kind)
+			}
+			var email string
+			if kind == flowMagicLink && start && explicit && want {
+				email = a.requestedEmail(r)
 			}
 			m := method
 			if m == "password" && strings.HasSuffix(r.URL.Path, "/signup") {
 				m = "signup"
 			}
-			h := &rememberHolder{want: want, method: m}
-			rw := &rememberWriter{ResponseWriter: w, a: a, h: h, explicit: explicit, r: r, prior: a.requestRememberToken(r)}
+			h := &rememberHolder{want: want, method: m, emailDigest: emailDigest}
+			rw := &rememberWriter{
+				ResponseWriter: w, a: a, h: h, r: r, prior: a.requestRememberToken(r),
+				explicit: explicit, kind: kind, start: start, email: email,
+			}
 			ctx := withRememberHolder(r.Context(), h)
 			next.ServeHTTP(rw, r.WithContext(ctx))
 			rw.finish(http.StatusOK)
@@ -183,6 +148,10 @@ type rememberWriter struct {
 	r        *http.Request
 	explicit bool
 	done     bool
+	// kind, start and email place the request in its sign-in flow, see rememberStage.
+	kind  string
+	start bool
+	email string
 	// prior is the remember cookie the browser already held; a new sign-in replaces that device.
 	prior string
 }
@@ -205,13 +174,26 @@ func (w *rememberWriter) finish(status int) {
 			w.a.clearRememberCookie(w.ResponseWriter)
 		}
 	}
-	switch {
-	case tok != "":
+	w.settleIntent(status, tok, exp, want, issued)
+}
+
+// settleIntent writes the remember cookie, or sets or drops the intent for the flow.
+func (w *rememberWriter) settleIntent(status int, tok string, exp time.Time, want, issued bool) {
+	had := w.a.hasIntentCookie(w.r)
+	if tok != "" {
 		w.a.SetRememberCookie(w.ResponseWriter, tok, exp)
-		w.a.clearIntentCookie(w.ResponseWriter)
-	case w.explicit && want && status < http.StatusBadRequest:
-		w.a.setIntentCookie(w.ResponseWriter)
-	case w.explicit && !want:
+		if had {
+			w.a.clearIntentCookie(w.ResponseWriter)
+		}
+		return
+	}
+	if w.start && w.explicit && want && !issued && status < http.StatusBadRequest {
+		if b := w.a.startBinding(w.kind, w.email, w.Header()); b != "" {
+			w.a.setIntentCookie(w.ResponseWriter, w.kind, b)
+			return
+		}
+	}
+	if had && (w.start || issued || (w.explicit && !want)) {
 		w.a.clearIntentCookie(w.ResponseWriter)
 	}
 }

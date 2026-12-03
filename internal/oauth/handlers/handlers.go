@@ -20,6 +20,9 @@ import (
 // verified server-side at /callback.
 const oauthStateCookieName = "theauth_oauth_state"
 
+// StateCookieName is the cookie that binds an OAuth flow to the browser that started it.
+const StateCookieName = oauthStateCookieName
+
 // oauthStateCookieTTL caps the time between /start and provider
 // redirect; matches the service-side oauthStateTTL.
 const oauthStateCookieTTL = 10 * time.Minute

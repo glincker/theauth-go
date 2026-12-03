@@ -329,6 +329,8 @@ type rememberHolder struct {
 	method  string
 	token   string
 	expires time.Time
+	// emailDigest limits a magic link intent to the address that asked for it.
+	emailDigest string
 }
 
 type rememberKey struct{}
@@ -338,7 +340,7 @@ type rememberKey struct{}
 func WithRemember(ctx context.Context, remember bool) context.Context {
 	if h, ok := ctx.Value(rememberKey{}).(*rememberHolder); ok && h != nil {
 		h.mu.Lock()
-		h.want = remember
+		h.want, h.emailDigest = remember, ""
 		h.mu.Unlock()
 		return ctx
 	}
@@ -380,9 +382,9 @@ func (a *TheAuth) rememberOnIssue(ctx context.Context, sess models.Session) {
 	}
 	h.mu.Lock()
 	h.issued = true
-	want, method := h.want, h.method
+	want, method, digest := h.want, h.method, h.emailDigest
 	h.mu.Unlock()
-	if !want || sess.CredentialID != "" {
+	if !want || sess.CredentialID != "" || (digest != "" && !a.intentEmailMatches(ctx, sess, digest)) {
 		return
 	}
 	if method == "" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -528,6 +529,48 @@ func TestPersistentReviewRegressions(t *testing.T) {
 		c := cookieNamed(resp, "__Secure-remember_intent")
 		if resp.StatusCode != http.StatusOK || c == nil || c.Value == "" {
 			t.Fatalf("magic link request = %d, intent cookie %v", resp.StatusCode, c)
+		}
+	})
+}
+
+func TestRememberIntentIsBoundToItsFlow(t *testing.T) {
+	signin := `{"email":"ps@example.test","password":"` + psPassword + `"}`
+	request := func(t *testing.T, f psFixture) *http.Cookie {
+		t.Helper()
+		resp := f.req(t, http.MethodPost, "/auth/magic-link", `{"email":"ps@example.test","remember":true}`, sameOrigin)
+		c := cookieNamed(resp, "theauth_remember_intent")
+		if c == nil || c.Value == "" {
+			t.Fatalf("magic link request = %d, no intent cookie", resp.StatusCode)
+		}
+		return c
+	}
+	withEmail := func(c *theauth.Config) { c.EmailSender = email.Noop{} }
+	t.Run("NewSignInWithoutRememberDropsStaleIntent", func(t *testing.T) {
+		f := newPSFixture(t, withEmail)
+		intent := request(t, f)
+		resp := f.req(t, http.MethodPost, "/auth/email-password/signin", signin, sameOrigin, intent)
+		if resp.StatusCode != http.StatusOK || cookieNamed(resp, "theauth_remember") != nil {
+			t.Fatalf("a stale intent remembered a new sign-in: %d", resp.StatusCode)
+		}
+		if c := cookieNamed(resp, "theauth_remember_intent"); c == nil || c.MaxAge >= 0 {
+			t.Fatal("the stale intent cookie was not cleared")
+		}
+	})
+	t.Run("MagicLinkIntentIsForItsEmailOnly", func(t *testing.T) {
+		f := newPSFixture(t, withEmail)
+		intent := request(t, f)
+		ctx := context.Background()
+		bob, err := f.store.CreateUser(ctx, theauth.User{ID: newULIDForTest(), Email: "bob@example.test", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := testutil.RequestMagicLinkForTest(f.a, ctx, bob.Email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := f.req(t, http.MethodGet, "/auth/magic-link/verify?token="+url.QueryEscape(raw), "", nil, intent)
+		if resp.StatusCode != http.StatusOK || cookieNamed(resp, "theauth_remember") != nil {
+			t.Fatalf("another person's intent remembered this sign-in: %d", resp.StatusCode)
 		}
 	})
 }
