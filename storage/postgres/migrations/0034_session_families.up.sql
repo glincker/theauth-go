@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS session_families (
     id                   uuid PRIMARY KEY,
     user_id              uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     session_id           uuid NOT NULL,
+    previous_session_id  uuid,
     generation           bigint NOT NULL,
     parent_generation    bigint NOT NULL,
     rerotated_from       bigint NOT NULL,
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS session_families (
 
 CREATE INDEX IF NOT EXISTS idx_session_families_user_id ON session_families (user_id);
 CREATE INDEX IF NOT EXISTS idx_session_families_session_id ON session_families (session_id);
+CREATE INDEX IF NOT EXISTS idx_session_families_previous_session ON session_families (previous_session_id);
 
 CREATE TABLE IF NOT EXISTS session_family_tokens (
     family_id     uuid NOT NULL REFERENCES session_families(id) ON DELETE CASCADE,

@@ -101,7 +101,9 @@ func (s *Store) SessionFamilyByID(ctx context.Context, id theauth.ULID) (*theaut
 // SessionFamilyBySessionID returns the family whose current session is sessionID.
 func (s *Store) SessionFamilyBySessionID(ctx context.Context, sessionID theauth.ULID) (*theauth.SessionFamilyRecord, error) {
 	return s.familyRow(ctx, "session family by session id",
-		`SELECT `+familyCols+` FROM session_families WHERE session_id = $1 LIMIT 1`, ulidToPgUUID(sessionID))
+		// The previous session matches too, so revoking a session that was just rotated away still ends its device.
+		`SELECT `+familyCols+` FROM session_families WHERE session_id = $1 OR previous_session_id = $1
+ORDER BY (session_id = $1) DESC LIMIT 1`, ulidToPgUUID(sessionID))
 }
 
 // SessionFamilyTokenGeneration returns the generation of a hash in the family's history.
@@ -132,7 +134,7 @@ VALUES ($1, $2, $3, $4) ON CONFLICT (family_id, verifier_hash) DO NOTHING`,
 // AdvanceSessionFamily rotates the family in one conditional UPDATE and reports whether it applied.
 func (s *Store) AdvanceSessionFamily(ctx context.Context, in theauth.SessionFamilyAdvance) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
-UPDATE session_families SET generation = $2::bigint + 1, parent_generation = $3::bigint, verifier_hash = $4, session_id = $5,
+UPDATE session_families SET previous_session_id = session_id, generation = $2::bigint + 1, parent_generation = $3::bigint, verifier_hash = $4, session_id = $5,
 user_agent = $6, ip = $7, rotated_at = $8, last_used_at = $8, used_at = NULL, idle_timeout_seconds = $9, expires_at = $10,
 rerotated_from = CASE WHEN $11::boolean THEN $3::bigint ELSE rerotated_from END
 WHERE id = $1 AND generation = $2::bigint AND revoked_at IS NULL AND forgotten_at IS NULL
@@ -157,7 +159,7 @@ WHERE session_id = $1 AND revoked_at IS NULL AND used_at IS NULL`, ulidToPgUUID(
 
 // RebindSessionFamily moves an unrevoked family from session from to session to.
 func (s *Store) RebindSessionFamily(ctx context.Context, familyID, from, to theauth.ULID) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE session_families SET session_id = $3 WHERE id = $1 AND session_id = $2 AND revoked_at IS NULL`,
+	tag, err := s.pool.Exec(ctx, `UPDATE session_families SET previous_session_id = session_id, session_id = $3 WHERE id = $1 AND session_id = $2 AND revoked_at IS NULL`,
 		ulidToPgUUID(familyID), ulidToPgUUID(from), ulidToPgUUID(to))
 	if err != nil {
 		return false, fmt.Errorf("postgres: rebind session family: %w", err)

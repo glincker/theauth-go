@@ -90,8 +90,8 @@ VALUES (?, ?, ?, ?)`), idStr(f.ID), nonNilBytes(f.VerifierHash), f.Generation, t
 	})
 }
 
-func (s *Store) familyWhere(ctx context.Context, op, where string, arg any) (*theauth.SessionFamilyRecord, error) {
-	f, err := scanFamily(s.db.QueryRowContext(ctx, s.q(`SELECT `+familyCols+` FROM theauth_session_families WHERE `+where), arg))
+func (s *Store) familyWhere(ctx context.Context, op, where string, args ...any) (*theauth.SessionFamilyRecord, error) {
+	f, err := scanFamily(s.db.QueryRowContext(ctx, s.q(`SELECT `+familyCols+` FROM theauth_session_families WHERE `+where), args...))
 	if err != nil {
 		return nil, notFoundOr(op, err)
 	}
@@ -105,7 +105,10 @@ func (s *Store) SessionFamilyByID(ctx context.Context, id theauth.ULID) (*theaut
 
 // SessionFamilyBySessionID returns the family whose current session is sessionID.
 func (s *Store) SessionFamilyBySessionID(ctx context.Context, sessionID theauth.ULID) (*theauth.SessionFamilyRecord, error) {
-	return s.familyWhere(ctx, "session family by session id", `session_id = ? LIMIT 1`, idStr(sessionID))
+	// The previous session matches too, so revoking a session that was just rotated away still ends its device.
+	return s.familyWhere(ctx, "session family by session id",
+		`session_id = ? OR previous_session_id = ? ORDER BY CASE WHEN session_id = ? THEN 0 ELSE 1 END LIMIT 1`,
+		idStr(sessionID), idStr(sessionID), idStr(sessionID))
 }
 
 // SessionFamilyTokenGeneration returns the generation of a hash in the family's history.
@@ -130,7 +133,7 @@ VALUES (?, ?, ?, ?) ON CONFLICT (family_id, verifier_hash) DO NOTHING`),
 // AdvanceSessionFamily rotates the family in one conditional UPDATE and reports whether it applied.
 func (s *Store) AdvanceSessionFamily(ctx context.Context, in theauth.SessionFamilyAdvance) (bool, error) {
 	at := toMicro(in.At)
-	set := `generation = ?, parent_generation = ?, verifier_hash = ?, session_id = ?, user_agent = ?, ip = ?,
+	set := `previous_session_id = session_id, generation = ?, parent_generation = ?, verifier_hash = ?, session_id = ?, user_agent = ?, ip = ?,
 rotated_at = ?, last_used_at = ?, used_at = NULL, idle_timeout_seconds = ?, expires_at = ?`
 	args := []any{
 		in.FromGeneration + 1, in.ParentGeneration, nonNilBytes(in.VerifierHash), idStr(in.SessionID), in.UserAgent, in.IP,
@@ -160,7 +163,7 @@ WHERE session_id = ? AND revoked_at IS NULL AND used_at IS NULL`), toMicro(at), 
 
 // RebindSessionFamily moves an unrevoked family from session from to session to.
 func (s *Store) RebindSessionFamily(ctx context.Context, familyID, from, to theauth.ULID) (bool, error) {
-	res, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_session_families SET session_id = ?
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_session_families SET previous_session_id = session_id, session_id = ?
 WHERE id = ? AND session_id = ? AND revoked_at IS NULL`), idStr(to), idStr(familyID), idStr(from))
 	n, err := rowsOrErr("rebind session family", res, err)
 	return n == 1, err

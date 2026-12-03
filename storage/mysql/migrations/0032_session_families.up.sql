@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS session_families (
     id                   BINARY(16) PRIMARY KEY,
     user_id              BINARY(16) NOT NULL,
     session_id           BINARY(16) NOT NULL,
+    previous_session_id  BINARY(16) NULL,
     generation           BIGINT NOT NULL,
     parent_generation    BIGINT NOT NULL,
     rerotated_from       BIGINT NOT NULL,
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS session_families (
     revoke_reason        VARCHAR(255) NOT NULL DEFAULT '',
     KEY idx_session_families_user_id (user_id),
     KEY idx_session_families_session_id (session_id),
+    KEY idx_session_families_previous_session (previous_session_id),
     CONSTRAINT fk_session_families_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 

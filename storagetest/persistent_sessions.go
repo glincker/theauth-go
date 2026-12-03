@@ -139,6 +139,10 @@ func RunPersistentSessions(t *testing.T, store PersistentSessionsSuiteStorage) {
 		if ok, _ := store.AdvanceSessionFamily(ctx, in); ok {
 			t.Fatal("second advance from the same generation applied")
 		}
+		// The session the family held before the advance still finds it.
+		if bs, err := store.SessionFamilyBySessionID(ctx, f.SessionID); err != nil || bs.ID != f.ID {
+			t.Fatalf("lookup by previous session = %v, %v", bs, err)
+		}
 	})
 
 	t.Run("AdvanceRerotateOnce", func(t *testing.T) {
@@ -224,6 +228,9 @@ func RunPersistentSessions(t *testing.T, store PersistentSessionsSuiteStorage) {
 		if get(t, f.ID).SessionID != to {
 			t.Fatal("rebind not applied")
 		}
+		if bs, err := store.SessionFamilyBySessionID(ctx, f.SessionID); err != nil || bs.ID != f.ID {
+			t.Fatalf("lookup by session before rebind = %v, %v", bs, err)
+		}
 	})
 
 	t.Run("RevokeKeepsFirstReason", func(t *testing.T) {
@@ -271,12 +278,11 @@ func RunPersistentSessions(t *testing.T, store PersistentSessionsSuiteStorage) {
 	t.Run("ForgetRenameList", func(t *testing.T) {
 		u := mkUser(t, store, "ps-list@storagetest.example")
 		older := mk(t, u, "ps-list-old")
-		newer := theauth.SessionFamilyRecord{}
 		{
 			f := mk(t, u, "ps-list-tmp")
 			_, _ = store.RevokeSessionFamily(ctx, f.ID, "x", now)
 		}
-		newer = mk(t, u, "ps-list-new")
+		newer := mk(t, u, "ps-list-new")
 		if err := store.CreateSessionFamily(ctx, func() theauth.SessionFamilyRecord {
 			f := newer
 			f.ID, f.SessionID, f.VerifierHash, f.CreatedAt = newID(), newID(), sha256Hash([]byte("ps-list-newest")), now.Add(time.Minute)

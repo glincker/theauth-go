@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS theauth_session_families (
     id                   TEXT PRIMARY KEY,
     user_id              TEXT NOT NULL REFERENCES theauth_users (id) ON DELETE CASCADE,
     session_id           TEXT NOT NULL,
+    previous_session_id  TEXT,
     generation           BIGINT NOT NULL,
     parent_generation    BIGINT NOT NULL,
     rerotated_from       BIGINT NOT NULL,
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS theauth_session_families (
 
 CREATE INDEX IF NOT EXISTS theauth_session_families_user_id_idx ON theauth_session_families (user_id);
 CREATE INDEX IF NOT EXISTS theauth_session_families_session_id_idx ON theauth_session_families (session_id);
+CREATE INDEX IF NOT EXISTS theauth_session_families_previous_session_idx ON theauth_session_families (previous_session_id);
 CREATE INDEX IF NOT EXISTS theauth_session_families_expires_idx ON theauth_session_families (expires_at);
 
 CREATE TABLE IF NOT EXISTS theauth_session_family_tokens (

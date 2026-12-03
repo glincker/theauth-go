@@ -25,7 +25,8 @@ type PersistentSessionStorage interface {
 	// CreateSessionFamily stores a new family and its first token history row.
 	CreateSessionFamily(ctx context.Context, f SessionFamilyRecord) error
 	SessionFamilyByID(ctx context.Context, id ULID) (*SessionFamilyRecord, error)
-	// SessionFamilyBySessionID returns the family whose current session is sessionID.
+	// SessionFamilyBySessionID returns the family whose current session is sessionID, or else the
+	// family whose session before its last advance or rebind was sessionID.
 	SessionFamilyBySessionID(ctx context.Context, sessionID ULID) (*SessionFamilyRecord, error)
 	// SessionFamilyTokenGeneration returns the generation of a hash in the family's history.
 	SessionFamilyTokenGeneration(ctx context.Context, familyID ULID, verifierHash []byte) (int64, error)

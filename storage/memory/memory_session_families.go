@@ -18,6 +18,8 @@ type families struct {
 	mu     sync.Mutex
 	rows   map[theauth.ULID]theauth.SessionFamilyRecord
 	tokens map[theauth.ULID]map[string]int64
+	// prev maps a family to the session it held before its last advance or rebind.
+	prev map[theauth.ULID]theauth.ULID
 }
 
 // fam returns the family state with its maps ready. Callers lock st.mu first.
@@ -27,6 +29,7 @@ func (st *families) ready() {
 	if st.rows == nil {
 		st.rows = map[theauth.ULID]theauth.SessionFamilyRecord{}
 		st.tokens = map[theauth.ULID]map[string]int64{}
+		st.prev = map[theauth.ULID]theauth.ULID{}
 	}
 }
 
@@ -79,6 +82,12 @@ func (s *Store) SessionFamilyBySessionID(_ context.Context, sessionID theauth.UL
 			return &c, nil
 		}
 	}
+	for id, p := range st.prev {
+		if p == sessionID {
+			c := cloneFamily(st.rows[id])
+			return &c, nil
+		}
+	}
 	return nil, storage.ErrNotFound
 }
 
@@ -128,6 +137,7 @@ func (s *Store) AdvanceSessionFamily(_ context.Context, in theauth.SessionFamily
 		}
 		f.RerotatedFrom = in.ParentGeneration
 	}
+	st.prev[in.FamilyID] = f.SessionID
 	f.Generation = in.FromGeneration + 1
 	f.ParentGeneration = in.ParentGeneration
 	f.VerifierHash = bytes.Clone(in.VerifierHash)
@@ -168,6 +178,7 @@ func (s *Store) RebindSessionFamily(_ context.Context, familyID, from, to theaut
 	if !ok || f.SessionID != from || f.RevokedAt != nil {
 		return false, nil
 	}
+	st.prev[familyID] = f.SessionID
 	f.SessionID = to
 	st.rows[familyID] = f
 	return true, nil
