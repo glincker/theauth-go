@@ -16,10 +16,32 @@ import (
 // errLoginRequired is the prompt=none outcome when the user must sign in or re-authenticate.
 var errLoginRequired = errors.New("login_required")
 
+// errRequestNotSupported is the outcome of a request object on a server without JAR.
+var errRequestNotSupported = errors.New("request objects are not supported")
+
 // SetAuthContext installs the function that reports how the session authenticated. Without it,
 // tokens carry no auth_time, acr or amr, and max_age or acr_values can never be met.
 func (h *Handler) SetAuthContext(fn func(r *http.Request) (internalas.AuthContext, bool)) {
 	h.authContext = fn
+}
+
+// maxAuthorizeForm caps the body of a form-posted authorization request.
+const maxAuthorizeForm = 1 << 16
+
+// handleAuthorizePost turns a form-posted authorization request (OIDC Core 3.1.2.1) into the GET
+// form. A cross-site POST carries no Lax session cookie, the top-level GET that follows does.
+func (h *Handler) handleAuthorizePost(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthorizeForm)
+	if err := r.ParseForm(); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "malformed form")
+		return
+	}
+	if r.PostForm.Get("client_secret") != "" {
+		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "client_secret does not belong in an authorization request")
+		return
+	}
+	target := url.URL{Path: r.URL.Path, RawQuery: r.PostForm.Encode()}
+	http.Redirect(w, r, target.String(), http.StatusSeeOther)
 }
 
 // loginRedirect builds the LoginURL redirect. The original authorize URL travels in next, and

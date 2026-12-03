@@ -75,6 +75,7 @@ func (h *Handler) Mount(r chi.Router, authn func(http.Handler) http.Handler, reg
 	r.With(disc).Get("/.well-known/oauth-protected-resource/*", h.handleProtectedResourceMetadata)
 	r.With(h.cors.Middleware(internalas.CORSJWKS)).Get("/oauth/jwks", h.handleJWKS)
 	r.With(authn).Get("/oauth/authorize", h.handleAuthorize)
+	r.With(h.limited).Post("/oauth/authorize", h.handleAuthorizePost)
 	r.With(h.cors.Middleware(internalas.CORSToken), h.limited).Post("/oauth/token", h.handleToken)
 	r.With(h.cors.Middleware(internalas.CORSRevoke), h.limited).Post("/oauth/revoke", h.handleRevoke)
 	r.With(h.cors.Middleware(internalas.CORSIntrospect), h.limited).Post("/oauth/introspect", h.handleIntrospect)
@@ -202,6 +203,12 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	var req internalas.AuthorizeRequest
 
 	switch {
+	case requestObject != "" && !h.svc.IsJAREnabled():
+		h.writeAuthorizeError(w, r, internalas.AuthorizeRequest{
+			ClientID: clientID, RedirectURI: q.Get("redirect_uri"), State: q.Get("state"),
+		}, errRequestNotSupported)
+		return
+
 	case requestURI != "":
 		// PAR path: consume the pushed request. RFC 9126 section 3 forbids inline params (other than
 		// client_id) alongside request_uri.
@@ -854,6 +861,8 @@ func mapOAuthErrorCode(err error) string {
 	switch {
 	case errors.Is(err, errLoginRequired):
 		return oauthErrLoginRequired
+	case errors.Is(err, errRequestNotSupported):
+		return oauthErrRequestNotSupported
 	case errors.Is(err, models.ErrOAuthInvalidRequest),
 		errors.Is(err, models.ErrChainDepthExceeded),
 		errors.Is(err, models.ErrSubjectTokenInvalid),
@@ -887,6 +896,7 @@ func mapOAuthErrorCode(err error) string {
 // OAuth wire error codes, mirroring the exported OAuthErr* constants at the root.
 const (
 	oauthErrLoginRequired               = "login_required"
+	oauthErrRequestNotSupported         = "request_not_supported"
 	oauthErrInvalidRequest              = "invalid_request"
 	oauthErrInvalidClient               = "invalid_client"
 	oauthErrInvalidGrant                = "invalid_grant"
