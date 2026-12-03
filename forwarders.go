@@ -295,11 +295,12 @@ func (a *TheAuth) resetPassword(ctx context.Context, token, newPassword string) 
 	if err != nil {
 		return err
 	}
-	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword); err != nil {
-		return fmt.Errorf("theauth: reset password: end remembered devices: %w", err)
-	}
+	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword)
 	if user, uerr := a.storage.UserByID(ctx, userID); uerr == nil {
 		a.fireOnPasswordChange(ctx, user)
+	}
+	if ferr != nil {
+		return fmt.Errorf("theauth: reset password: end remembered devices: %w", ferr)
 	}
 	return nil
 }
@@ -473,27 +474,23 @@ func (a *TheAuth) QueryAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, s
 
 // RevokeSession revokes one session by id. It does no ownership check; callers must authorize first.
 func (a *TheAuth) RevokeSession(ctx context.Context, id ULID) error {
-	if err := a.endFamilyForSession(ctx, id, persist.ReasonRevoked); err != nil {
-		return err
-	}
+	ferr := a.endFamilyForSession(ctx, id, persist.ReasonRevoked)
 	if err := a.storage.RevokeSession(ctx, id); err != nil {
-		return err
+		return errors.Join(ferr, err)
 	}
 	a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "session", ID: id.String()}, nil)
-	return nil
+	return ferr
 }
 
 // RevokeUserSessions revokes every session of userID, unconditionally. To keep one session,
 // re-issue or exclude it yourself.
 func (a *TheAuth) RevokeUserSessions(ctx context.Context, userID ULID) error {
-	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonRevoked); err != nil {
-		return err
-	}
+	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonRevoked)
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
-		return err
+		return errors.Join(ferr, err)
 	}
 	a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "user", ID: userID.String()}, map[string]any{"scope": "all"})
-	return nil
+	return ferr
 }
 
 // SessionByID returns a session's current state (RevokedAt, ExpiresAt) by id. It lets callers

@@ -376,8 +376,8 @@ func (a *TheAuth) logoutRemember(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if tok := a.requestRememberToken(r); tok != "" {
 			if fam, err := a.persist.svc.Verify(r.Context(), tok); err == nil {
-				if err := a.persist.svc.RevokeFamily(r.Context(), fam.ID, "logout"); err != nil {
-					httpx.Error(w, http.StatusInternalServerError, "internal error")
+				if err := a.persist.svc.RevokeFamily(r.Context(), fam.ID, persist.ReasonLogout); err != nil {
+					a.failLogout(w, r, err)
 					return
 				}
 				a.EmitAudit(r.Context(), "user.logout", TargetRef{Type: "session_family", ID: fam.ID.String()}, nil)
@@ -396,6 +396,23 @@ func (a *TheAuth) logoutRemember(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// failLogout still ends the cookie session when the device could not be ended, and keeps the
+// remember cookie so the logout can be retried.
+func (a *TheAuth) failLogout(w http.ResponseWriter, r *http.Request, cause error) {
+	slog.Error("theauth: end remembered device at logout failed", "err", cause.Error())
+	if c, err := r.Cookie(a.cookieName); err == nil && c.Value != "" {
+		if s, _, err := a.validateSession(r.Context(), c.Value); err == nil {
+			if err := a.storage.RevokeSession(r.Context(), s.ID); err != nil {
+				slog.Error("theauth: revoke session at logout failed", "err", err.Error())
+			} else {
+				a.EmitAudit(r.Context(), "user.logout", TargetRef{Type: "session", ID: s.ID.String()}, nil)
+				a.clearSessionCookie(w)
+			}
+		}
+	}
+	httpx.Error(w, http.StatusInternalServerError, "internal error")
 }
 
 func (a *TheAuth) handleFamilyList(w http.ResponseWriter, r *http.Request) {

@@ -184,13 +184,14 @@ func (a *TheAuth) RevokeOwnedSession(ctx context.Context, userID, sessionID ULID
 	if s.UserID != userID {
 		return fmt.Errorf("theauth: load session: %w", ErrStorageNotFound)
 	}
-	if err := a.endFamilyForSession(ctx, sessionID, persist.ReasonRevoked); err != nil {
-		return fmt.Errorf("theauth: end remembered device: %w", err)
-	}
+	ferr := a.endFamilyForSession(ctx, sessionID, persist.ReasonRevoked)
 	if err := a.storage.RevokeSession(ctx, sessionID); err != nil {
-		return fmt.Errorf("theauth: revoke session: %w", err)
+		return errors.Join(ferr, fmt.Errorf("theauth: revoke session: %w", err))
 	}
 	a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "session", ID: sessionID.String()}, nil)
+	if ferr != nil {
+		return fmt.Errorf("theauth: end remembered device: %w", ferr)
+	}
 	return nil
 }
 
@@ -199,16 +200,18 @@ func (a *TheAuth) RevokeOtherSessions(ctx context.Context, userID, keep ULID) (i
 	if a.sx.mgmt == nil {
 		return 0, missingCapability("SessionManagementStorage")
 	}
+	var ferr error
 	if a.persist != nil {
-		if _, err := a.persist.svc.RevokeUser(ctx, userID, keep, persist.ReasonRevoked); err != nil {
-			return 0, fmt.Errorf("theauth: end other remembered devices: %w", err)
-		}
+		_, ferr = a.persist.svc.RevokeUser(ctx, userID, keep, persist.ReasonRevoked)
 	}
 	n, err := a.sx.mgmt.RevokeOtherUserSessions(ctx, userID, keep)
 	if err != nil {
-		return 0, fmt.Errorf("theauth: revoke other sessions: %w", err)
+		return 0, errors.Join(ferr, fmt.Errorf("theauth: revoke other sessions: %w", err))
 	}
 	a.EmitAudit(ctx, "session.revoked_others", TargetRef{Type: "user", ID: userID.String()}, map[string]any{"count": n})
+	if ferr != nil {
+		return n, fmt.Errorf("theauth: end other remembered devices: %w", ferr)
+	}
 	return n, nil
 }
 
@@ -290,15 +293,19 @@ func (a *TheAuth) ChangePassword(ctx context.Context, cur Session, currentPasswo
 		return "", fmt.Errorf("theauth: change password: store: %w", err)
 	}
 	a.passwordChanged(ctx, cur.UserID)
-	if err := a.endFamiliesForUser(ctx, cur.UserID, persist.ReasonPassword); err != nil {
-		return "", fmt.Errorf("theauth: change password: end remembered devices: %w", err)
-	}
+	ferr := a.endFamiliesForUser(ctx, cur.UserID, persist.ReasonPassword)
 	if err := a.storage.RevokeUserSessions(ctx, cur.UserID); err != nil {
-		return "", fmt.Errorf("theauth: change password: revoke sessions: %w", err)
+		return "", errors.Join(ferr, fmt.Errorf("theauth: change password: revoke sessions: %w", err))
 	}
 	user, err := a.storage.UserByID(ctx, cur.UserID)
 	if err != nil {
-		return "", fmt.Errorf("theauth: change password: load user: %w", err)
+		return "", errors.Join(ferr, fmt.Errorf("theauth: change password: load user: %w", err))
+	}
+	if ferr != nil {
+		// The password did change, so its events still fire; no replacement session is issued.
+		a.EmitAudit(ctx, "password.changed", TargetRef{Type: "user", ID: cur.UserID.String()}, nil)
+		a.fireOnPasswordChange(ctx, user)
+		return "", fmt.Errorf("theauth: change password: end remembered devices: %w", ferr)
 	}
 	// The replacement session is not remembered: a password change ends every device.
 	tok, _, err := a.issueSession(withoutRemember(models.WithAuthMethods(ctx, AMRPassword)), *user, cur.UserAgent, cur.IP)

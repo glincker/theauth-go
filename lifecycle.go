@@ -164,13 +164,15 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 		return fmt.Errorf("theauth: set must change password: %w", err)
 	}
 	if required {
-		if err := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword); err != nil {
-			return fmt.Errorf("theauth: set must change password: end remembered devices: %w", err)
-		}
+		// A family failure is reported only after the sessions are revoked too.
+		ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword)
 		if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
-			return fmt.Errorf("theauth: set must change password: revoke sessions: %w", err)
+			return errors.Join(ferr, fmt.Errorf("theauth: set must change password: revoke sessions: %w", err))
 		}
 		a.EmitAudit(ctx, "password.change_required", TargetRef{Type: "user", ID: userID.String()}, nil)
+		if ferr != nil {
+			return fmt.Errorf("theauth: set must change password: end remembered devices: %w", ferr)
+		}
 	}
 	return nil
 }
@@ -185,11 +187,10 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	if err := a.acct.state.SetUserDisabledAt(ctx, userID, &now); err != nil {
 		return fmt.Errorf("theauth: disable user: %w", err)
 	}
-	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonAccount); err != nil {
-		return fmt.Errorf("theauth: disable user: end remembered devices: %w", err)
-	}
+	// A family failure is reported only after every other revocation ran.
+	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonAccount)
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
-		return fmt.Errorf("theauth: disable user: revoke sessions: %w", err)
+		return errors.Join(ferr, fmt.Errorf("theauth: disable user: revoke sessions: %w", err))
 	}
 	if ts, ok := a.storageRaw.(APITokenStorage); ok {
 		if _, err := ts.RevokeAPITokensByOwner(ctx, userID, now); err != nil {
@@ -202,6 +203,9 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 		}
 	}
 	a.EmitAudit(ctx, "account.disabled", TargetRef{Type: "user", ID: userID.String()}, nil)
+	if ferr != nil {
+		return fmt.Errorf("theauth: disable user: end remembered devices: %w", ferr)
+	}
 	return nil
 }
 
@@ -237,7 +241,8 @@ func (a *TheAuth) deleteUser(ctx context.Context, userID ULID, reason string) er
 		return err
 	}
 	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonUserDeleted); err != nil {
-		return fmt.Errorf("theauth: delete user: end remembered devices: %w", err)
+		// Deletion still runs: a device whose user is gone can never refresh.
+		slog.Error("theauth: delete user: end remembered devices failed", "user_id", userID.String(), "err", err.Error())
 	}
 	if err := del.DeleteUserCascade(ctx, userID); err != nil {
 		return fmt.Errorf("theauth: delete user: %w", err)

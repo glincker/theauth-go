@@ -27,6 +27,7 @@ type psStore struct {
 	mu             sync.Mutex
 	failFamilyByID error
 	failUserByID   error
+	failRevoke     error
 	pauseCreate    chan struct{}
 	createReached  chan struct{}
 }
@@ -60,6 +61,26 @@ func (s *psStore) CreateSession(ctx context.Context, sess theauth.Session) (thea
 		<-pause
 	}
 	return s.Store.CreateSession(ctx, sess)
+}
+
+func (s *psStore) revokeErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failRevoke
+}
+
+func (s *psStore) RevokeSessionFamily(ctx context.Context, id theauth.ULID, reason string, at time.Time) (*theauth.SessionFamilyRecord, error) {
+	if err := s.revokeErr(); err != nil {
+		return nil, err
+	}
+	return s.Store.RevokeSessionFamily(ctx, id, reason, at)
+}
+
+func (s *psStore) RevokeUserSessionFamilies(ctx context.Context, userID, keep theauth.ULID, reason string, at time.Time) ([]theauth.SessionFamilyRecord, error) {
+	if err := s.revokeErr(); err != nil {
+		return nil, err
+	}
+	return s.Store.RevokeUserSessionFamilies(ctx, userID, keep, reason, at)
 }
 
 type psFixture struct {
@@ -573,4 +594,70 @@ func TestRememberIntentIsBoundToItsFlow(t *testing.T) {
 			t.Fatalf("another person's intent remembered this sign-in: %d", resp.StatusCode)
 		}
 	})
+}
+
+func TestPersistentFamilyFailureKeepsOtherRevocations(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("family store down")
+	cases := map[string]func(*testing.T, psFixture, *theauth.Session, *http.Cookie, *http.Cookie) error{
+		"DisableUser": func(_ *testing.T, f psFixture, _ *theauth.Session, _, _ *http.Cookie) error {
+			return f.a.DisableUser(ctx, f.user.ID)
+		},
+		"SetMustChangePassword": func(_ *testing.T, f psFixture, _ *theauth.Session, _, _ *http.Cookie) error {
+			return f.a.SetMustChangePassword(ctx, f.user.ID, true)
+		},
+		"ChangePassword": func(_ *testing.T, f psFixture, s *theauth.Session, _, _ *http.Cookie) error {
+			_, err := f.a.ChangePassword(ctx, *s, psPassword, "another-passphrase-2")
+			return err
+		},
+		"RevokeSession": func(_ *testing.T, f psFixture, s *theauth.Session, _, _ *http.Cookie) error {
+			return f.a.RevokeSession(ctx, s.ID)
+		},
+		"RevokeUserSessions": func(_ *testing.T, f psFixture, _ *theauth.Session, _, _ *http.Cookie) error {
+			return f.a.RevokeUserSessions(ctx, f.user.ID)
+		},
+		"RevokeOwnedSession": func(_ *testing.T, f psFixture, s *theauth.Session, _, _ *http.Cookie) error {
+			return f.a.RevokeOwnedSession(ctx, f.user.ID, s.ID)
+		},
+		"RevokeOtherSessions": func(_ *testing.T, f psFixture, _ *theauth.Session, _, _ *http.Cookie) error {
+			_, err := f.a.RevokeOtherSessions(ctx, f.user.ID, newULIDForTest())
+			return err
+		},
+		"Logout": func(t *testing.T, f psFixture, _ *theauth.Session, sc, rem *http.Cookie) error {
+			resp := f.req(t, http.MethodDelete, "/auth/sessions/current", "", sameOrigin, sc, rem)
+			if c := cookieNamed(resp, "theauth_remember"); c != nil {
+				t.Error("a failed logout cleared the cookie needed to retry it")
+			}
+			if resp.StatusCode == http.StatusInternalServerError {
+				return boom
+			}
+			return nil
+		},
+		"LogoutSessionCookieOnly": func(t *testing.T, f psFixture, _ *theauth.Session, sc, _ *http.Cookie) error {
+			if f.req(t, http.MethodDelete, "/auth/sessions/current", "", sameOrigin, sc).StatusCode == http.StatusInternalServerError {
+				return boom
+			}
+			return nil
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newPSFixture(t, func(c *theauth.Config) { c.AccountState = true })
+			sc, rem := f.signinRemember(t)
+			sess, _, err := testutil.ValidateSessionForTest(f.a, ctx, sc.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.store.mu.Lock()
+			f.store.failRevoke = boom
+			f.store.mu.Unlock()
+			if err := run(t, f, sess, sc, rem); !errors.Is(err, boom) {
+				t.Errorf("error = %v, want the family failure", err)
+			}
+			got, err := f.store.SessionByID(ctx, sess.ID)
+			if err != nil || got.RevokedAt == nil {
+				t.Errorf("session was not revoked: %+v %v", got, err)
+			}
+		})
+	}
 }

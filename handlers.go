@@ -195,11 +195,16 @@ func (a *TheAuth) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The device ends before the session, so a refresh racing with this logout cannot outlive it.
-	if err := a.endFamilyForSession(r.Context(), sess.ID, persist.ReasonLogout); err != nil {
+	ferr := a.endFamilyForSession(r.Context(), sess.ID, persist.ReasonLogout)
+	if err := a.storage.RevokeSession(r.Context(), sess.ID); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if err := a.storage.RevokeSession(r.Context(), sess.ID); err != nil {
+	if ferr != nil {
+		// The session is gone; the remember cookie stays so a retried logout can end the device.
+		slog.Error("theauth: end remembered device at logout failed", "err", ferr.Error())
+		a.EmitAudit(r.Context(), "user.logout", TargetRef{Type: "session", ID: sess.ID.String()}, nil)
+		a.clearSessionCookie(w)
 		httpx.Error(w, http.StatusInternalServerError, "internal error")
 		return
 	}

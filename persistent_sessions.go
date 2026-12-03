@@ -284,10 +284,8 @@ func (a *TheAuth) refreshAccountCheck(ctx context.Context, userID ULID) (bool, e
 type familyFirstRevoker struct{ a *TheAuth }
 
 func (r familyFirstRevoker) RevokeSession(ctx context.Context, id ULID) error {
-	if err := r.a.endFamilyForSession(ctx, id, persist.ReasonRevoked); err != nil {
-		return err
-	}
-	return r.a.storage.RevokeSession(ctx, id)
+	ferr := r.a.endFamilyForSession(ctx, id, persist.ReasonRevoked)
+	return errors.Join(ferr, r.a.storage.RevokeSession(ctx, id))
 }
 
 // refreshCap runs the concurrent session cap for a session a refresh is about to mint. The session
