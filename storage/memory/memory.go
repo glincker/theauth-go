@@ -12,7 +12,9 @@ import (
 )
 
 type Store struct {
-	mu             sync.RWMutex
+	mu sync.RWMutex
+	// families backs PersistentSessionStorage under its own lock.
+	families       families
 	users          map[theauth.ULID]theauth.User
 	sessions       map[theauth.ULID]theauth.Session
 	magicLinks     map[theauth.ULID]theauth.MagicLink
