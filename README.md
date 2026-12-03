@@ -1,4 +1,9 @@
 <p align="center">
+  <a href="https://github.com/glincker/theauth-go"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/switch-go-dark.svg"><img src=".github/readme/switch-go-light.svg" alt="theAuth for Go (this repository)" height="40"></picture></a>
+  <a href="https://github.com/glincker/theauth"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/switch-typescript-dark.svg"><img src=".github/readme/switch-typescript-light.svg" alt="theAuth for TypeScript" height="40"></picture></a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/banner-dark.svg">
     <img src=".github/readme/banner-light.svg" alt="theAuth, an authentication library for Go: OAuth 2.1, OpenID Connect, passkeys, SAML SSO, SCIM and MCP" width="880">
@@ -178,4 +183,23 @@ Know before you adopt: the first commit is dated 2026-06-20, the team is small, 
 - **Report** bugs and ideas in [issues](https://github.com/glincker/theauth-go/issues) and [discussions](https://github.com/glincker/theauth-go/discussions).
 - **Contribute** code, docs or interop results: read [CONTRIBUTING](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
-Built by [GLINCKER](https://glincker.com), a [GLINR STUDIOS](https://glinr.com) company. The TypeScript library is [glincker/theauth](https://github.com/glincker/theauth).
+## Made by
+
+<p align="center"><sub>Built by <a href="https://glincker.com">GLINCKER</a>, a <a href="https://glinr.com">GLINR STUDIOS</a> company. More from the team:</sub></p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%">
+      <a href="https://glinr.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/glinr-studios-dark.svg"><img src=".github/readme/glinr-studios-light.svg" alt="GLINR Studios" height="30"></picture></a><br />
+      <sub>Open source from the team behind theAuth</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://levelrail.com"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/levelrail/default.svg" height="40" alt="" /><br /><b>Levelrail</b></a><br />
+      <sub>Self-hosted deployment platform. Git push, HTTPS, logs, rollback.</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://thesvg.org"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/thesvg/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/thesvg/light.svg" height="40" alt=""></picture><br /><b>theSVG</b></a><br />
+      <sub>Open SVG brand library with logos, icons and flags.</sub>
+    </td>
+  </tr>
+</table>
