@@ -116,9 +116,13 @@ func (s *Service) acrValuesSupported() []string {
 	return out
 }
 
-// reauthNeeded reports whether max_age or acr_values is unmet. A missing context fails closed.
+// reauthNeeded reports whether prompt=login, max_age or acr_values is unmet. A missing context fails closed.
 func (s *Service) reauthNeeded(req AuthorizeRequest, ac AuthContext, have bool, now time.Time) bool {
-	if req.MaxAge != nil {
+	fresh := signedInSince(req, ac, have)
+	if wantsPromptLogin(req.Prompt) && !fresh {
+		return true
+	}
+	if req.MaxAge != nil && !fresh {
 		if !have || ac.AuthTime.IsZero() {
 			return true
 		}

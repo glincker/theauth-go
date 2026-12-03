@@ -23,7 +23,8 @@ type serializedAuthorizeRequest struct {
 
 	AuthorizationDetails string `json:"authorization_details,omitempty"`
 
-	PushedAt int64 `json:"pushed_at,omitempty"`
+	PushedAt    int64     `json:"pushed_at,omitempty"`
+	ReauthSince time.Time `json:"reauth_since,omitzero"`
 }
 
 func serializeAuthorizeRequest(req AuthorizeRequest) ([]byte, error) {
@@ -43,6 +44,7 @@ func serializeAuthorizeRequest(req AuthorizeRequest) ([]byte, error) {
 
 		AuthorizationDetails: req.AuthorizationDetails,
 		PushedAt:             req.pushedAt.UnixMilli(),
+		ReauthSince:          req.reauthSince,
 	})
 }
 
@@ -72,5 +74,6 @@ func deserializeAuthorizeRequest(payload []byte) (AuthorizeRequest, error) {
 		Prompt:              s.Prompt,
 
 		AuthorizationDetails: s.AuthorizationDetails,
+		reauthSince:          s.ReauthSince,
 	}, nil
 }

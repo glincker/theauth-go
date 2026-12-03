@@ -44,6 +44,15 @@ func (h *Handler) handleAuthorizePost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target.String(), http.StatusSeeOther)
 }
 
+// withQuery is a copy of r with one query parameter replaced.
+func withQuery(r *http.Request, key, value string) *http.Request {
+	out := r.Clone(r.Context())
+	q := out.URL.Query()
+	q.Set(key, value)
+	out.URL.RawQuery = q.Encode()
+	return out
+}
+
 // loginRedirect builds the LoginURL redirect. The original authorize URL travels in next, and
 // re-authentication adds the max_age and acr_values hints. The login flow must create or step up a
 // session, or the user loops back here.

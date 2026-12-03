@@ -285,6 +285,7 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		req.MaxAge = maxAge
 	}
 
+	req = h.svc.ResolveReauth(r.Context(), req, q.Get(internalas.ReauthParam))
 	user, _ := h.userFromCtx(r)
 	ctx := r.Context()
 	if user != nil && h.authContext != nil {
@@ -307,7 +308,15 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 					writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, "invalid or expired request_uri")
 					return
 				}
-				r = withRequestURI(r, resumed)
+				r = withQuery(r, "request_uri", resumed)
+			}
+			marker, merr := h.svc.MarkReauth(r.Context(), req)
+			if merr != nil {
+				writeOAuthError(w, http.StatusInternalServerError, oauthErrServerError, merr.Error())
+				return
+			}
+			if marker != "" {
+				r = withQuery(r, internalas.ReauthParam, marker)
 			}
 			http.Redirect(w, r, h.loginRedirect(r, req, internalas.IsReauthRequired(err)), http.StatusFound)
 			return
@@ -352,15 +361,6 @@ func parBody(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// withRequestURI returns a copy of r whose query carries uri.
-func withRequestURI(r *http.Request, uri string) *http.Request {
-	out := r.Clone(r.Context())
-	q := out.URL.Query()
-	q.Set("request_uri", uri)
-	out.URL.RawQuery = q.Encode()
-	return out
 }
 
 // authenticatePAR authenticates the pushing client and writes the error response when it cannot.

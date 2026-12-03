@@ -109,6 +109,9 @@ type Service struct {
 	// Users resolves local users for userinfo and logout tokens. Nil disables userinfo.
 	Users UserLookup
 
+	// reauthCache holds the fresh sign-in demands of prompt=login and max_age=0.
+	reauthCache kv.Cache
+
 	// oidcCache holds session linkage state for OIDC logout.
 	oidcCache kv.Cache
 
@@ -218,6 +221,10 @@ func New(d Deps) *Service {
 		dc := *s.Cfg.DeviceTokens
 		applyDeviceTokenDefaults(&dc)
 		s.Cfg.DeviceTokens = &dc
+	}
+	s.reauthCache = d.Cfg.Stores.Cache
+	if s.reauthCache == nil {
+		s.reauthCache = kv.NewMemory()
 	}
 	if s.Cfg.OIDC != nil {
 		oc := *s.Cfg.OIDC

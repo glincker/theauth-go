@@ -59,6 +59,10 @@ type Config struct {
 	// AuthorizationCodeTTL caps authorization code lifetime (default 60 seconds, per OAuth 2.1).
 	AuthorizationCodeTTL time.Duration
 
+	// ReauthTTL is how long a prompt=login or max_age=0 demand stays open for the user to sign in
+	// again (default 10 minutes).
+	ReauthTTL time.Duration
+
 	// RegistrationAccessTokenTTL caps registration access tokens minted by POST /oauth/register
 	// (default 365 days).
 	RegistrationAccessTokenTTL time.Duration
@@ -268,6 +272,9 @@ func Validate(cfg *Config, encryptionKey []byte) error {
 	}
 	if cfg.AuthorizationCodeTTL <= 0 {
 		cfg.AuthorizationCodeTTL = 60 * time.Second
+	}
+	if cfg.ReauthTTL <= 0 {
+		cfg.ReauthTTL = 10 * time.Minute
 	}
 	if cfg.RegistrationAccessTokenTTL <= 0 {
 		cfg.RegistrationAccessTokenTTL = 365 * 24 * time.Hour

@@ -34,8 +34,8 @@ type AuthorizeRequest struct {
 	MaxAge *int64
 	// ACRValues is the acr_values parameter. A session satisfies it when its acr equals one of them.
 	ACRValues []string
-	// Prompt is the OIDC prompt parameter. Only "none" is interpreted: it answers login_required
-	// instead of redirecting.
+	// Prompt is the OIDC prompt parameter. "none" answers login_required instead of redirecting and
+	// "login" demands a sign-in made after the request.
 	Prompt string
 
 	// AuthorizationDetails is the raw RFC 9396 JSON array, empty when absent.
@@ -50,6 +50,8 @@ type AuthorizeRequest struct {
 
 	// pushedAt is set only on a request read back from the PAR store.
 	pushedAt time.Time
+	// reauthSince is when the fresh sign-in behind prompt=login or max_age=0 was first demanded.
+	reauthSince time.Time
 }
 
 // Pushed reports whether the request came from a consumed request_uri.

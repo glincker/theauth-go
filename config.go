@@ -352,6 +352,10 @@ type AuthorizationServerConfig struct {
 	// AuthorizationCodeTTL caps authorization code lifetime (default 60 seconds, per OAuth 2.1).
 	AuthorizationCodeTTL time.Duration
 
+	// ReauthTTL is how long a prompt=login or max_age=0 demand stays open for the user to sign in
+	// again (default 10 minutes).
+	ReauthTTL time.Duration
+
 	// RegistrationAccessTokenTTL caps registration access tokens minted by POST /oauth/register
 	// (default 365 days).
 	RegistrationAccessTokenTTL time.Duration
@@ -797,6 +801,7 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 		AccessTokenTTL:                 cfg.AccessTokenTTL,
 		RefreshTokenTTL:                cfg.RefreshTokenTTL,
 		AuthorizationCodeTTL:           cfg.AuthorizationCodeTTL,
+		ReauthTTL:                      cfg.ReauthTTL,
 		RegistrationAccessTokenTTL:     cfg.RegistrationAccessTokenTTL,
 		AllowAnonymousRegistration:     cfg.AllowAnonymousRegistration,
 		RegistrationRateLimitPerMinute: cfg.RegistrationRateLimitPerMinute,
@@ -840,6 +845,7 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 	cfg.AccessTokenTTL = internal.AccessTokenTTL
 	cfg.RefreshTokenTTL = internal.RefreshTokenTTL
 	cfg.AuthorizationCodeTTL = internal.AuthorizationCodeTTL
+	cfg.ReauthTTL = internal.ReauthTTL
 	cfg.RegistrationAccessTokenTTL = internal.RegistrationAccessTokenTTL
 	cfg.RegistrationRateLimitPerMinute = internal.RegistrationRateLimitPerMinute
 	cfg.IntrospectionCacheTTL = internal.IntrospectionCacheTTL
