@@ -161,7 +161,7 @@ Stable means SemVer applies. Beta means the API is covered by SemVer but there a
 | Cosign signatures, SBOM and build provenance on v2.8.0 and v2.9.0. **v2.10.0 to v2.13.0 have no signed assets** because the release workflow failed | [Verify releases](docs/INSTALL.md#verify-releases) |
 | MIT license, governance and maintainers | [License](LICENSE), [Governance](GOVERNANCE.md), [Maintainers](MAINTAINERS.md) |
 
-Know before you adopt: the first commit is dated 2026-06-20, the team is small, and there is no independent security audit or OpenID certification. Parts of the code were written with AI assistance and reviewed by the maintainer. Levelrail, a product from the same maintainer, imports the library. More in [docs/ABOUT.md](docs/ABOUT.md).
+Know before you adopt: the first commit is dated 2026-06-20, the team is small, and there is no independent security audit or OpenID certification. Levelrail, a product from the same maintainer, imports the library. More in [docs/ABOUT.md](docs/ABOUT.md).
 
 ## Docs
 

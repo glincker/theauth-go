@@ -26,7 +26,6 @@ You want the authorization server inside your own Go process and database, for M
 - Maintainers: two contributors on GitHub, one of them Dependabot.
 - Coverage: Codecov reported 45.69 percent on 2026-10-31.
 - No OpenID certification and no independent security audit.
-- Parts of the code were built with AI assistance. See [About](./ABOUT.md#ai-assistance).
 - Postgres and MySQL storage are Beta. MySQL 8.4 runs the full shared contract suite in CI; the Postgres full suite is opt-in. See [Storage](./STORAGE.md).
 - Several areas are Experimental. See the status table in the [README](../README.md#status).
 
