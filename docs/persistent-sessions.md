@@ -273,7 +273,7 @@ Calling `SetPersistentSessionLimits(idle, absolute)` changes the defaults at run
 - Token reuse.
 - The idle timeout or the absolute lifetime.
 
-A refresh never switches accounts: when the request also carries a live session of another user, it answers `remember_invalid` and clears the remember cookie; a live session of the same user makes the refresh a no-op.
+A refresh never switches accounts: when the request also carries a live session of another user, it answers `remember_invalid` and clears the remember cookie; a live session of the same user makes the refresh a no-op. If the device was revoked, forgotten or has expired, a refresh beside a live session also answers `remember_invalid` and clears the cookie.
 
 ## What a refreshed session is
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -676,5 +677,60 @@ func TestPersistentIdleMustExceedSessionTTL(t *testing.T) {
 	f := newPSFixture(t, nil)
 	if err := f.a.SetPersistentSessionLimits(time.Hour, 24*time.Hour); err == nil {
 		t.Fatal("runtime limits accepted an idle timeout equal to the session TTL")
+	}
+}
+
+func TestPersistentDeadFamilyBesideLiveSessionIsInvalid(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]func(*testing.T, psFixture, theauth.ULID){
+		"revoked": func(t *testing.T, f psFixture, id theauth.ULID) {
+			if err := f.a.RevokeSessionFamily(ctx, f.user.ID, id); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"forgotten": func(t *testing.T, f psFixture, id theauth.ULID) {
+			if err := f.a.ForgetSessionFamily(ctx, f.user.ID, id); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"expired": func(_ *testing.T, f psFixture, _ theauth.ULID) { f.clock.advance(31 * 24 * time.Hour) },
+	}
+	for name, kill := range cases {
+		for _, own := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/own=%v", name, own), func(t *testing.T) {
+				f := newPSFixture(t, nil)
+				sc, rem := f.signinRemember(t)
+				fams, _ := f.store.ListUserSessionFamilies(ctx, f.user.ID)
+				if len(fams) != 1 {
+					t.Fatalf("families = %d", len(fams))
+				}
+				if !own {
+					resp := f.req(t, http.MethodPost, "/auth/email-password/signin", `{"email":"ps@example.test","password":"`+psPassword+`"}`, sameOrigin)
+					sc = cookieNamed(resp, "theauth_session")
+				}
+				kill(t, f, fams[0].ID)
+				// A fresh session keeps the request's side alive after the clock moved or a revocation.
+				if own && name != "forgotten" || name == "expired" {
+					now := f.clock.Now()
+					row := theauth.Session{ID: fams[0].SessionID, UserID: f.user.ID, TokenHash: crypto.HashToken("live"), CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
+					if !own {
+						row.ID = newULIDForTest()
+					}
+					if _, err := f.store.CreateSession(ctx, row); err != nil {
+						t.Fatal(err)
+					}
+					sc = &http.Cookie{Name: "theauth_session", Value: "live"}
+				}
+				resp := f.req(t, http.MethodPost, "/auth/session/refresh", "", sameOrigin, sc, rem)
+				var buf bytes.Buffer
+				_, _ = buf.ReadFrom(resp.Body)
+				if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(buf.String(), theauth.CodeRememberInvalid) {
+					t.Fatalf("refresh = %d %s", resp.StatusCode, buf.String())
+				}
+				if c := cookieNamed(resp, "theauth_remember"); c == nil || c.MaxAge >= 0 {
+					t.Fatal("the dead remember cookie was not cleared")
+				}
+			})
+		}
 	}
 }

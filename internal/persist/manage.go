@@ -29,6 +29,12 @@ func (s *Service) Verify(ctx context.Context, token string) (*models.SessionFami
 	return fam, nil
 }
 
+// Usable reports whether fam can still refresh: not revoked, forgotten or past a deadline.
+func (s *Service) Usable(f models.SessionFamily) bool {
+	now := s.clock()
+	return f.RevokedAt == nil && f.ForgottenAt == nil && now.Before(f.ExpiresAt) && now.Before(IdleDeadline(f))
+}
+
 // RevokeFamily ends a family and its current session.
 func (s *Service) RevokeFamily(ctx context.Context, id models.ULID, reason string) error {
 	_, err := s.revoke(ctx, id, reason)
@@ -110,7 +116,7 @@ func (s *Service) List(ctx context.Context, userID models.ULID) ([]models.Sessio
 	now := s.clock()
 	out := rows[:0]
 	for _, f := range rows {
-		if f.RevokedAt != nil || !now.Before(f.ExpiresAt) || !now.Before(lastActivity(f).Add(f.IdleTimeout)) {
+		if f.RevokedAt != nil || !now.Before(f.ExpiresAt) || !now.Before(IdleDeadline(f)) {
 			continue
 		}
 		out = append(out, f)

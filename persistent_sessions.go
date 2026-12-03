@@ -452,7 +452,8 @@ func (a *TheAuth) RefreshSession(ctx context.Context, in RefreshInput) (RefreshR
 			if err != nil {
 				return RefreshResult{}, err
 			}
-			if fam.UserID != sess.UserID {
+			// A dead device is reported as invalid even beside a live session, so its cookie goes.
+			if fam.UserID != sess.UserID || !a.persist.svc.Usable(*fam) {
 				return RefreshResult{}, ErrRememberInvalid
 			}
 			if fam.SessionID != sess.ID {
