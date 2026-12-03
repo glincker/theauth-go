@@ -10,6 +10,7 @@ import (
 
 	accounthandlers "github.com/glincker/theauth-go/v2/internal/account"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/trusteddevice"
 	"github.com/go-chi/chi/v5"
@@ -163,6 +164,9 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 		return fmt.Errorf("theauth: set must change password: %w", err)
 	}
 	if required {
+		if err := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword); err != nil {
+			return fmt.Errorf("theauth: set must change password: end remembered devices: %w", err)
+		}
 		if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
 			return fmt.Errorf("theauth: set must change password: revoke sessions: %w", err)
 		}
@@ -180,6 +184,9 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	now := time.Now()
 	if err := a.acct.state.SetUserDisabledAt(ctx, userID, &now); err != nil {
 		return fmt.Errorf("theauth: disable user: %w", err)
+	}
+	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonAccount); err != nil {
+		return fmt.Errorf("theauth: disable user: end remembered devices: %w", err)
 	}
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
 		return fmt.Errorf("theauth: disable user: revoke sessions: %w", err)
@@ -228,6 +235,9 @@ func (a *TheAuth) deleteUser(ctx context.Context, userID ULID, reason string) er
 	}
 	if err := a.guardLastOwner(ctx, userID); err != nil {
 		return err
+	}
+	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonUserDeleted); err != nil {
+		return fmt.Errorf("theauth: delete user: end remembered devices: %w", err)
 	}
 	if err := del.DeleteUserCascade(ctx, userID); err != nil {
 		return fmt.Errorf("theauth: delete user: %w", err)

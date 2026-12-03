@@ -19,6 +19,7 @@ import (
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
 	oauthhandlers "github.com/glincker/theauth-go/v2/internal/oauth/handlers"
 	passwordhandlers "github.com/glincker/theauth-go/v2/internal/password/handlers"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	totphandlers "github.com/glincker/theauth-go/v2/internal/totp/handlers"
 	webauthnhandlers "github.com/glincker/theauth-go/v2/internal/webauthn/handlers"
 	"github.com/go-chi/chi/v5"
@@ -62,27 +63,29 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 	r.Route(a.pathPrefix, func(r chi.Router) {
 		// magic-link requests are rate limited too, so registered addresses cannot be enumerated
 		// (security re-audit L1).
-		r.With(ipLimit, emailLimit).Post("/magic-link", a.handleMagicLinkRequest)
+		a.mountRemembered(r, "magic_link", func(r chi.Router) {
+			r.With(ipLimit, emailLimit).Post("/magic-link", a.handleMagicLinkRequest)
+			r.Get("/magic-link/verify", a.handleMagicLinkVerify)
+		})
 		if a.bootstrap != nil {
 			r.Get("/bootstrap/status", a.handleBootstrapStatus)
 		}
-		r.Get("/magic-link/verify", a.handleMagicLinkVerify)
 
 		r.Route("/email-password", func(r chi.Router) {
-			a.mountPasswordHandlers(r, ipLimit, emailLimit)
+			a.mountRemembered(r, "password", func(r chi.Router) { a.mountPasswordHandlers(r, ipLimit, emailLimit) })
 		})
 
 		// OAuth routes mount only when at least one provider is registered.
 		if a.oauthSvc != nil {
-			a.mountOAuth(r, ipLimit)
+			a.mountRemembered(r, "oauth", func(r chi.Router) { a.mountOAuth(r, ipLimit) })
 		}
 
 		if a.webauthnCfg != nil {
-			a.mountWebAuthn(r, ipLimit)
+			a.mountRemembered(r, "passkey", func(r chi.Router) { a.mountWebAuthn(r, ipLimit) })
 		}
 
 		if a.totpCfg != nil {
-			a.mountTOTP(r, ipLimit)
+			a.mountRemembered(r, "mfa", func(r chi.Router) { a.mountTOTP(r, ipLimit) })
 		}
 
 		// Organization routes mount only when Config.Organizations is set. SAML and SCIM token subroutes
@@ -93,7 +96,7 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 		// SAML flow endpoints mount only when Config.SAML is set. Connection CRUD lives under
 		// /auth/orgs/{orgId}/saml/connections.
 		if a.samlCfg != nil {
-			a.mountSAML(r)
+			a.mountRemembered(r, "saml", a.mountSAML)
 		}
 
 		if a.apiTokens != nil {
@@ -105,7 +108,12 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 		}
 
 		a.mountSessionManagement(r, ipLimit)
-		r.With(a.RequireAuth()).Delete("/sessions/current", a.handleSessionDelete)
+		a.mountPersistentSessions(r)
+		if a.persist != nil {
+			r.With(a.logoutRemember, a.RequireAuth()).Delete("/sessions/current", a.handleSessionDelete)
+		} else {
+			r.With(a.RequireAuth()).Delete("/sessions/current", a.handleSessionDelete)
+		}
 		r.With(a.RequireAuth()).Get("/me", a.handleMe)
 	})
 
@@ -186,10 +194,16 @@ func (a *TheAuth) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	// The device ends before the session, so a refresh racing with this logout cannot outlive it.
+	if err := a.endFamilyForSession(r.Context(), sess.ID, persist.ReasonLogout); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	if err := a.storage.RevokeSession(r.Context(), sess.ID); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	a.clearRememberCookie(w)
 	a.EmitAudit(r.Context(), "user.logout", TargetRef{Type: "session", ID: sess.ID.String()}, nil)
 	slog.Info("theauth: session revoked", "user_id", sess.UserID.String(), "session_id", sess.ID.String())
 	a.clearSessionCookie(w)
@@ -367,6 +381,10 @@ func (s totpServiceAdapter) Delete(ctx context.Context, userID ULID) error {
 	if err := s.a.totpSvc.Delete(ctx, userID); err != nil {
 		return err
 	}
+	// Removing the second factor is a 2FA reset: remembered devices must sign in again.
+	if err := s.a.endFamiliesForUser(ctx, userID, persist.ReasonMFAReset); err != nil {
+		slog.Error("theauth: end remembered devices after totp removal failed", "user_id", userID.String(), "err", err.Error())
+	}
 	if s.a.devices != nil {
 		if _, err := s.a.devices.RevokeAll(ctx, userID); err != nil {
 			slog.Warn("theauth: revoke trusted devices after totp removal failed", "user_id", userID.String(), "err", err.Error())
@@ -510,9 +528,13 @@ func (a *TheAuth) asAuthContext(r *http.Request) (internalas.AuthContext, bool) 
 // end_session.
 func (a *TheAuth) asEndSession(w http.ResponseWriter, r *http.Request) {
 	if sess, ok := SessionFromContext(r.Context()); ok && sess != nil {
+		if err := a.endFamilyForSession(r.Context(), sess.ID, persist.ReasonLogout); err != nil {
+			slog.Error("theauth: end remembered device at end_session failed", "err", err.Error())
+		}
 		if err := a.storage.RevokeSession(r.Context(), sess.ID); err == nil {
 			a.EmitAudit(r.Context(), "session.revoked", TargetRef{Type: "session", ID: sess.ID.String()}, map[string]any{"via": "oidc_end_session"})
 		}
 	}
 	a.clearSessionCookie(w)
+	a.clearRememberCookie(w)
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/models"
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
 	"github.com/glincker/theauth-go/v2/internal/password"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	internalsaml "github.com/glincker/theauth-go/v2/internal/saml"
 	"github.com/glincker/theauth-go/v2/internal/totp"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
@@ -294,6 +295,9 @@ func (a *TheAuth) resetPassword(ctx context.Context, token, newPassword string) 
 	if err != nil {
 		return err
 	}
+	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword); err != nil {
+		return fmt.Errorf("theauth: reset password: end remembered devices: %w", err)
+	}
 	if user, uerr := a.storage.UserByID(ctx, userID); uerr == nil {
 		a.fireOnPasswordChange(ctx, user)
 	}
@@ -391,6 +395,7 @@ func (a *TheAuth) EmitAudit(ctx context.Context, action string, target TargetRef
 	a.dispatchAuthEvent(ctx, action, target, metadata)
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
+	a.persistFromAudit(ctx, action, target)
 	if a.auditSvc == nil {
 		return
 	}
@@ -427,6 +432,7 @@ func (a *TheAuth) EmitDecision(ctx context.Context, action string, target Target
 	a.dispatchAuthEvent(ctx, action, target, metadata)
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
+	a.persistFromAudit(ctx, action, target)
 	if a.auditSvc == nil {
 		return nil
 	}
@@ -467,6 +473,9 @@ func (a *TheAuth) QueryAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, s
 
 // RevokeSession revokes one session by id. It does no ownership check; callers must authorize first.
 func (a *TheAuth) RevokeSession(ctx context.Context, id ULID) error {
+	if err := a.endFamilyForSession(ctx, id, persist.ReasonRevoked); err != nil {
+		return err
+	}
 	if err := a.storage.RevokeSession(ctx, id); err != nil {
 		return err
 	}
@@ -477,6 +486,9 @@ func (a *TheAuth) RevokeSession(ctx context.Context, id ULID) error {
 // RevokeUserSessions revokes every session of userID, unconditionally. To keep one session,
 // re-issue or exclude it yourself.
 func (a *TheAuth) RevokeUserSessions(ctx context.Context, userID ULID) error {
+	if err := a.endFamiliesForUser(ctx, userID, persist.ReasonRevoked); err != nil {
+		return err
+	}
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
 		return err
 	}

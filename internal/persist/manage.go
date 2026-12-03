@@ -47,6 +47,9 @@ func (s *Service) RevokeBySession(ctx context.Context, sessionID models.ULID, re
 	if err != nil {
 		return fmt.Errorf("theauth: load session family: %w", err)
 	}
+	if fam.RevokedAt != nil {
+		return nil
+	}
 	return s.RevokeFamily(ctx, fam.ID, reason)
 }
 

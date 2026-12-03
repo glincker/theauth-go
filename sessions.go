@@ -15,6 +15,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/password"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 	"github.com/go-chi/chi/v5"
@@ -183,6 +184,9 @@ func (a *TheAuth) RevokeOwnedSession(ctx context.Context, userID, sessionID ULID
 	if s.UserID != userID {
 		return fmt.Errorf("theauth: load session: %w", ErrStorageNotFound)
 	}
+	if err := a.endFamilyForSession(ctx, sessionID, persist.ReasonRevoked); err != nil {
+		return fmt.Errorf("theauth: end remembered device: %w", err)
+	}
 	if err := a.storage.RevokeSession(ctx, sessionID); err != nil {
 		return fmt.Errorf("theauth: revoke session: %w", err)
 	}
@@ -194,6 +198,11 @@ func (a *TheAuth) RevokeOwnedSession(ctx context.Context, userID, sessionID ULID
 func (a *TheAuth) RevokeOtherSessions(ctx context.Context, userID, keep ULID) (int, error) {
 	if a.sx.mgmt == nil {
 		return 0, missingCapability("SessionManagementStorage")
+	}
+	if a.persist != nil {
+		if _, err := a.persist.svc.RevokeUser(ctx, userID, keep, persist.ReasonRevoked); err != nil {
+			return 0, fmt.Errorf("theauth: end other remembered devices: %w", err)
+		}
 	}
 	n, err := a.sx.mgmt.RevokeOtherUserSessions(ctx, userID, keep)
 	if err != nil {
@@ -229,9 +238,23 @@ func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Sessi
 	if len(old.AuthMethods) > 0 {
 		rctx = models.WithAuthRecord(rctx, old.AuthTime, old.AuthMethods...)
 	}
+	// A remembered session keeps its device: the family moves to the replacement instead of a
+	// second family starting.
+	remembered := false
+	if a.persist != nil {
+		if _, ferr := a.persist.svc.BySession(ctx, old.ID); ferr == nil {
+			remembered, rctx = true, withoutRemember(rctx)
+		}
+	}
 	tok, ns, err := a.issueSession(rctx, *user, old.UserAgent, old.IP)
 	if err != nil {
 		return "", Session{}, fmt.Errorf("theauth: rotate session: issue: %w", err)
+	}
+	if remembered {
+		if err := a.persist.svc.Rebind(ctx, old.ID, ns.ID); err != nil {
+			_ = a.storage.RevokeSession(ctx, ns.ID)
+			return "", Session{}, fmt.Errorf("theauth: rotate session: %w", err)
+		}
 	}
 	if err := a.storage.RevokeSession(ctx, old.ID); err != nil {
 		_ = a.storage.RevokeSession(ctx, ns.ID)
@@ -267,6 +290,9 @@ func (a *TheAuth) ChangePassword(ctx context.Context, cur Session, currentPasswo
 		return "", fmt.Errorf("theauth: change password: store: %w", err)
 	}
 	a.passwordChanged(ctx, cur.UserID)
+	if err := a.endFamiliesForUser(ctx, cur.UserID, persist.ReasonPassword); err != nil {
+		return "", fmt.Errorf("theauth: change password: end remembered devices: %w", err)
+	}
 	if err := a.storage.RevokeUserSessions(ctx, cur.UserID); err != nil {
 		return "", fmt.Errorf("theauth: change password: revoke sessions: %w", err)
 	}
@@ -274,7 +300,8 @@ func (a *TheAuth) ChangePassword(ctx context.Context, cur Session, currentPasswo
 	if err != nil {
 		return "", fmt.Errorf("theauth: change password: load user: %w", err)
 	}
-	tok, _, err := a.issueSession(models.WithAuthMethods(ctx, AMRPassword), *user, cur.UserAgent, cur.IP)
+	// The replacement session is not remembered: a password change ends every device.
+	tok, _, err := a.issueSession(withoutRemember(models.WithAuthMethods(ctx, AMRPassword)), *user, cur.UserAgent, cur.IP)
 	if err != nil {
 		return "", fmt.Errorf("theauth: change password: issue session: %w", err)
 	}
@@ -697,6 +724,7 @@ func (a *TheAuth) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookie(w, tok)
+	a.clearRememberCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -64,8 +64,11 @@ type Config struct {
 	// SessionLinks enables programmatic session links when non-nil. Needs SessionLinkStorage and
 	// SessionManagementStorage.
 	SessionLinks *SessionLinksConfig
-	MagicLinkTTL time.Duration
-	CookieName   string
+	// PersistentSessions enables "keep me signed in" with rotating remember tokens when non-nil.
+	// Needs PersistentSessionStorage. See PersistentSessionsConfig.
+	PersistentSessions *PersistentSessionsConfig
+	MagicLinkTTL       time.Duration
+	CookieName         string
 	// SecureCookie forces the Secure attribute on session cookies. It defaults to true when BaseURL is
 	// https; otherwise Secure is still set per request when the connection is TLS or a trusted proxy
 	// sent X-Forwarded-Proto: https.
@@ -376,7 +379,9 @@ type TheAuth struct {
 	// sx holds the high-complexity services (password, totp, webauthn, saml, audit). Each owns its
 	// runtime state and GC goroutines and declares its own minimal Storage interface, so the public
 	// surface stays byte-stable.
-	sx          *sessionExt
+	sx *sessionExt
+	// persist is non-nil when Config.PersistentSessions is set.
+	persist     *persistExt
 	passwordSvc *password.Service
 	totpSvc     *internaltotp.Service
 	webauthnSvc *internalwebauthn.Service
@@ -591,4 +596,14 @@ func init() {
 		return a.(*TheAuth).identityLinkSvc.UnlinkOAuthProvider(ctx, sessionToken, provider)
 	}
 	testhooks.SetAPITokenClock = func(a any, now func() time.Time) { a.(*TheAuth).apiTokens.SetClock(now) }
+	testhooks.SetSessionClock = func(a any, now func() time.Time) {
+		t := a.(*TheAuth)
+		t.sessionSvc.SetClock(now)
+		if t.totpSvc != nil {
+			t.totpSvc.SetClock(now)
+		}
+		if t.persist != nil {
+			t.persist.svc.SetClock(now)
+		}
+	}
 }
