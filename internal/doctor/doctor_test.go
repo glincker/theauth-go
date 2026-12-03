@@ -38,6 +38,12 @@ func TestDoctorChecks(t *testing.T) {
 		{"cookie insecure", DoctorSecureCookie, SeverityHigh, func(i *Input) { i.BaseURL = "http://app.example.com"; i.SecureCookie = false }},
 		{"csrf off", DoctorCSRFDisabled, SeverityHigh, func(i *Input) { i.CSRFDisabled = true }},
 		{"throttle off", DoctorThrottleDisabled, SeverityHigh, func(i *Input) { i.ThrottleDisabled = true }},
+		{"remember lifetime long", DoctorPersistentLifetimeLong, SeverityMedium, func(i *Input) {
+			i.PersistentEnabled, i.PersistentIdle, i.PersistentAbsolute = true, 24*time.Hour, 400*24*time.Hour
+		}},
+		{"remember idle missing", DoctorPersistentIdleMissing, SeverityMedium, func(i *Input) {
+			i.PersistentEnabled, i.PersistentIdle, i.PersistentAbsolute = true, 10*24*time.Hour, 10*24*time.Hour
+		}},
 		{"throttle lax", DoctorThrottleLax, SeverityMedium, func(i *Input) { i.UserMaxFailures = 500 }},
 		{"min length", DoctorPasswordMinLength, SeverityMedium, func(i *Input) { i.PasswordMinLength = 8 }},
 		{"no breach checker", DoctorPasswordNoBreach, SeverityInfo, func(i *Input) { i.HasBreachChecker = false }},
@@ -157,5 +163,33 @@ func TestTallyTokens(t *testing.T) {
 	TallyTokens(&in, toks)
 	if in.TokensNoExpiry != 1 || in.TokensBeyondYear != 1 || in.TokensRoot != 1 || in.AgentTokensLong != 1 || in.TokensExpired != 1 {
 		t.Fatalf("tally wrong: %+v", in)
+	}
+}
+
+func TestCheckPersistentSessions(t *testing.T) {
+	day := 24 * time.Hour
+	cases := []struct {
+		name string
+		in   Input
+		want []string
+	}{
+		{"off", Input{}, nil},
+		{"defaults", Input{PersistentEnabled: true, PersistentIdle: 30 * day, PersistentAbsolute: 90 * day}, nil},
+		{"long absolute", Input{PersistentEnabled: true, PersistentIdle: 30 * day, PersistentAbsolute: 365 * day}, []string{DoctorPersistentLifetimeLong}},
+		{"idle equals absolute", Input{PersistentEnabled: true, PersistentIdle: 60 * day, PersistentAbsolute: 60 * day}, []string{DoctorPersistentLifetimeLong, DoctorPersistentIdleMissing}},
+		{"idle above absolute", Input{PersistentEnabled: true, PersistentIdle: 10 * day, PersistentAbsolute: 7 * day}, []string{DoctorPersistentIdleMissing}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkPersistentSessions(tc.in)
+			if len(got) != len(tc.want) {
+				t.Fatalf("findings = %+v, want %v", got, tc.want)
+			}
+			for i, f := range got {
+				if f.ID != tc.want[i] {
+					t.Fatalf("finding %d = %s, want %s", i, f.ID, tc.want[i])
+				}
+			}
+		})
 	}
 }

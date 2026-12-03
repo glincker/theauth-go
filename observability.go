@@ -334,6 +334,11 @@ func (a *TheAuth) gatherDoctorInput(ctx context.Context, now time.Time) doctor.I
 		CookiePartitioned: cfg.Cookies.Partitioned,
 		SecurityHeaders:   cfg.SecurityHeaders,
 	}
+	if cfg.PersistentSessions != nil {
+		ps := *cfg.PersistentSessions
+		applyPersistentDefaults(&ps)
+		in.PersistentEnabled, in.PersistentIdle, in.PersistentAbsolute = true, ps.IdleTimeout, ps.AbsoluteLifetime
+	}
 	if in.PasswordMinLength <= 0 {
 		in.PasswordMinLength = 12
 	}

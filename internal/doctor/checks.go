@@ -45,14 +45,14 @@ func DoctorFindingIDs() []string {
 		DoctorAgentTokenLong, DoctorTokensUnpruned, DoctorSessionsUnpruned, DoctorEncryptionKey,
 		DoctorAuditSink, DoctorWebAuthnRPID, DoctorRedirectAllowList,
 		DoctorSAMLTracker, DoctorCORSLoose,
-	}, cookieFindingIDs()...)
+	}, append(cookieFindingIDs(), persistentFindingIDs()...)...)
 }
 
 var doctorChecks = []func(Input) []Finding{
 	checkSignupOpen, checkBootstrap, checkTrustedProxies, checkSecureCookie, checkCSRF,
 	checkThrottle, checkPasswordPolicy, checkMFA, checkSessionLifetime, checkTokens,
 	checkUnpruned, checkEncryptionKey, checkAudit, checkWebAuthnRPID, checkRedirects,
-	checkSAMLTracker, checkCORS, checkCookies, checkSecurityHeaders,
+	checkSAMLTracker, checkCORS, checkCookies, checkSecurityHeaders, checkPersistentSessions,
 }
 
 func checkSignupOpen(in Input) []Finding {

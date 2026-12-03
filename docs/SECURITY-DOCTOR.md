@@ -47,6 +47,8 @@ Optional storage capabilities: `UserCountStorage`, `DoctorAdminLister`,
 | `mfa.none_enabled` | medium | No second factor enabled | Neither Config.TOTP nor Config.WebAuthn set |
 | `session.ttl_long` | medium | Session absolute TTL above 30 days | SessionTTL over 720h |
 | `session.no_idle_timeout` | low | No session idle timeout | SessionIdleTimeout is zero |
+| `persistent.lifetime_long` | medium | Remembered devices live very long | PersistentSessions IdleTimeout over 30 days or AbsoluteLifetime over 90 days |
+| `persistent.idle_missing` | medium | Remembered devices have no effective idle limit | PersistentSessions IdleTimeout not shorter than AbsoluteLifetime |
 | `token.no_expiry` | high | API tokens without expiry | Live tokens with nil ExpiresAt (needs Config.APITokens) |
 | `token.expiry_beyond_year` | medium | API tokens valid over a year | Live tokens with lifetime above 365 days |
 | `token.root_ability` | high | API tokens holding root | Live tokens whose abilities include root |
@@ -76,6 +78,8 @@ Optional storage capabilities: `UserCountStorage`, `DoctorAdminLister`,
 <a id="mfa-none_enabled"></a>
 <a id="session-ttl_long"></a>
 <a id="session-no_idle_timeout"></a>
+<a id="persistent-lifetime_long"></a>
+<a id="persistent-idle_missing"></a>
 <a id="token-no_expiry"></a>
 <a id="token-expiry_beyond_year"></a>
 <a id="token-root_ability"></a>
