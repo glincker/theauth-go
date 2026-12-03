@@ -113,3 +113,8 @@ func OAuthCodeChallengeForTest(verifier string) string { return crypto.CodeChall
 func SetAPITokenClockForTest(a *theauth.TheAuth, now func() time.Time) {
 	testhooks.SetAPITokenClock(a, now)
 }
+
+// SetSessionClockForTest replaces the clock of session validation and persistent sessions.
+func SetSessionClockForTest(a *theauth.TheAuth, now func() time.Time) {
+	testhooks.SetSessionClock(a, now)
+}

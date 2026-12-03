@@ -138,3 +138,16 @@ type originError struct{ raw string }
 func (e *originError) Error() string {
 	return "theauth: Config.TrustedOrigins entry " + e.raw + " is not an absolute origin URL"
 }
+
+// StrictOriginAllowed requires positive proof that r is same-origin: a trusted Origin or Referer, or
+// Sec-Fetch-Site: same-origin. Unlike OriginAllowed it refuses requests that send none of them, and
+// it is not switched off with the general CSRF check.
+func StrictOriginAllowed(r *http.Request, baseURL string, trusted []string) bool {
+	if o := r.Header.Get("Origin"); o != "" {
+		return originTrusted(baseURL, trusted, o)
+	}
+	if ref := r.Header.Get("Referer"); ref != "" {
+		return originTrusted(baseURL, trusted, ref)
+	}
+	return strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "same-origin")
+}
