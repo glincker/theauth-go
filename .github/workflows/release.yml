@@ -9,6 +9,7 @@ permissions:
   contents: write      # create GitHub Release and upload assets
   id-token: write      # Sigstore OIDC token for keyless cosign signing
   attestations: write  # SLSA provenance attestations
+  discussions: write   # goreleaser links an Announcements discussion on publish
 
 env:
   GOWORK: off
