@@ -4,7 +4,7 @@ The Go library documentation lives at <https://docs.theauth.dev/go>.
 
 Its source is in the [glincker/theauth](https://github.com/glincker/theauth) repository under `docs/go/`. To fix or add a page, open a pull request there, not here. The MkDocs site that used to be built from `docs-site/` has been retired.
 
-Files kept in this directory are internal or repo-level references that code, tests or release tooling use: `AGENTS.md`, `BENCHMARKS.md`, `RELEASING.md`, `REPO-LAYOUT.md`, `ROADMAP.md`, `SECURITY.md`, `SECURITY-DOCTOR.md` (read by `integration/doctor_test.go`), `positioning.md` and `release-notes-v2.6.0.md`.
+Files kept in this directory are internal or repo-level references that code, tests or release tooling use: `AGENTS.md`, `BENCHMARKS.md`, `RELEASING.md`, `REPO-LAYOUT.md`, `SECURITY.md`, `SECURITY-DOCTOR.md` (read by `integration/doctor_test.go`), `positioning.md` and `release-notes-v2.6.0.md`.
 
 Feature guides for the OAuth server, agents and shared state are kept here until they move to the docs site.
 
@@ -31,6 +31,8 @@ Agents and audit:
 - [agent-expiry.md](agent-expiry.md), [agent-policies.md](agent-policies.md) and [policy-shrink.md](policy-shrink.md).
 - [shared-signals.md](shared-signals.md).
 - [audit-query.md](audit-query.md) and [audit-provenance.md](audit-provenance.md) (input provenance, rotating pseudonyms).
+
+Evaluating: [COMPARISON.md](COMPARISON.md), [WHEN-NOT-TO-USE.md](WHEN-NOT-TO-USE.md), [PROOF.md](PROOF.md) and [THREAT-MODEL.md](THREAT-MODEL.md).
 
 Other guides: [otp.md](otp.md), [enumeration-safe-passwordless.md](enumeration-safe-passwordless.md), [passkey-attestation.md](passkey-attestation.md), [hooks.md](hooks.md), [create-user.md](create-user.md), [provider-catalog.md](provider-catalog.md), [cli.md](cli.md) and [MIGRATING-FROM-KEYCLOAK.md](MIGRATING-FROM-KEYCLOAK.md).
 
