@@ -132,11 +132,6 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 	if claims.Jti == "" {
 		return nil, models.ErrOAuthInvalidClient
 	}
-	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
-	if rerr := s.jtiReplayCheck(ctx, "client:"+claims.Jti, exp); rerr != nil {
-		return nil, models.ErrOAuthInvalidClient
-	}
-
 	switch client.TokenEndpointAuthMethod {
 	case models.ClientAuthPrivateKeyJWT:
 		if !allowedClientAssertionAlgs[header.Alg] {
@@ -159,6 +154,11 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 		// ErrOAuthInvalidClient.
 		return nil, models.ErrOAuthInvalidClient
 	default:
+		return nil, models.ErrOAuthInvalidClient
+	}
+	// Spent only after verification, so an unverified assertion cannot use up a client's jti.
+	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
+	if rerr := s.jtiReplayCheck(ctx, "client:"+claims.Jti, exp); rerr != nil {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	return client, nil
