@@ -246,6 +246,7 @@ func loginSubmit(api http.Handler, origin string) http.HandlerFunc {
 			return
 		}
 		for _, c := range rec.Result().Cookies() {
+			c.Secure = true // the harness only serves TLS
 			http.SetCookie(w, c)
 		}
 		http.Redirect(w, r, localPath(r.PostFormValue("next")), http.StatusSeeOther)
@@ -254,7 +255,7 @@ func loginSubmit(api http.Handler, origin string) http.HandlerFunc {
 
 // localPath keeps the post-login redirect on this origin.
 func localPath(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, `\`) {
+	if len(next) == 0 || next[0] != '/' || (len(next) > 1 && (next[1] == '/' || next[1] == '\\')) || strings.Contains(next, `\`) {
 		return "/"
 	}
 	return next
