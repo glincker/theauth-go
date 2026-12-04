@@ -75,10 +75,8 @@
       "result": "PASSED"
     },
     "oidcc-prompt-login": {
-      "conditions": [
-        "CheckSecondIdTokenAuthTimeIsLaterIfPresent"
-      ],
-      "result": "FAILED"
+      "conditions": [],
+      "result": "REVIEW"
     },
     "oidcc-prompt-none-logged-in": {
       "conditions": [],

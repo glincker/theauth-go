@@ -17,17 +17,19 @@ Needs Docker with about 4 GB free for containers, and network access to fetch th
 
 theauth requires PKCE S256 on every authorization code request (OAuth 2.1). The Basic OP modules send none, so without the shim the browser never reaches the callback and Basic OP cannot pass. `-pkce-shim` makes the example provider add PKCE for clients that send none. Results from a shimmed run show how the rest of the server behaves. They are not evidence that theauth meets the Basic OP profile.
 
-## Results, 2026-12-03, suite release-v5.3.5
+## Results, 2026-12-04, suite release-v5.3.5
+
+This is a self run, not a certification. Strict mode Basic OP was not run.
 
 | Plan | Mode | Modules | Passed | Warning | Review | Skipped | Failed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Config OP | library defaults | 1 | 1 | 0 | 0 | 0 | 0 |
-| Basic OP | PKCE shim | 35 | 25 | 2 | 3 | 4 | 1 |
+| Config OP | PKCE shim | 1 | 1 | 0 | 0 | 0 | 0 |
+| Basic OP | PKCE shim | 35 | 25 | 2 | 4 | 4 | 0 |
 
-- Failed: `oidcc-prompt-login`. Only `prompt=none` is implemented (see `AuthorizeRequest.Prompt`).
 - Warnings: userinfo returns a subset of the `profile` claims, and no `name` for a `claims` request (the `claims` parameter is not supported).
-- Review: the suite wants a person to look at a screenshot of the login or error page.
-- Skipped: `address` and `phone` scopes and unsigned request objects are not offered.
+- Review: a person must check a screenshot of the login or error page. Review is not a pass. Modules: `oidcc-prompt-login`, `oidcc-max-age-1`, `oidcc-ensure-registered-redirect-uri`, `oidcc-ensure-request-object-with-redirect-uri`.
+- Skipped: `address` and `phone` scopes, `oidcc-scope-all`, and unsigned request objects are not offered.
 
 ## Provider settings the suite depends on
 
