@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -158,7 +159,7 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 	}
 	// Spent only after verification, so an unverified assertion cannot use up a client's jti.
 	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
-	if rerr := s.jtiReplayCheck(ctx, "client:"+claims.Jti, exp); rerr != nil {
+	if rerr := s.jtiReplayCheck(ctx, replayKey("client", client.ClientID, claims.Jti), exp); rerr != nil {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	return client, nil
@@ -228,16 +229,10 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	}
 	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
 	spendAssertion := func() error {
-		if s.jtiReplayCheck(ctx, "grant:"+jtiKey, exp) != nil {
+		if s.jtiReplayCheck(ctx, replayKey("grant", issuer.Issuer, jtiKey), exp) != nil {
 			return models.ErrOAuthInvalidGrant
 		}
 		return nil
-	}
-	// An ID-JAG is spent only once its client and grant are accepted, so a refusal leaves it usable.
-	if header.Typ != jwt.TypeIDJAG {
-		if err := spendAssertion(); err != nil {
-			return TokenResponse{}, err
-		}
 	}
 	keys, kerr := s.trustedIssuerJWKS(issuer)
 	if kerr != nil {
@@ -252,6 +247,12 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 		if failed := failedClaims(issuer.RequiredClaims, claims.raw); len(failed) > 0 {
 			s.auditClaimsDenied(ctx, req, issuer.Issuer, failed)
 			return TokenResponse{}, models.ErrOAuthInvalidGrant
+		}
+	}
+	// Spent only once verified. An ID-JAG waits further, until its client and grant are accepted.
+	if header.Typ != jwt.TypeIDJAG {
+		if err := spendAssertion(); err != nil {
+			return TokenResponse{}, err
 		}
 	}
 	if issuer.SubjectMapper == nil {
@@ -370,6 +371,11 @@ func (s *Service) auditClaimsDenied(ctx context.Context, req TokenRequest, issue
 		}
 	}
 	s.Audit.EmitAudit(ctx, "jwt_bearer.claims_denied", models.TargetRef{Type: "jwt_issuer", ID: issuer}, meta)
+}
+
+// replayKey scopes a jti to the client or issuer that minted it. The length keeps owner and jti apart.
+func replayKey(kind, owner, jti string) string {
+	return kind + ":" + strconv.Itoa(len(owner)) + ":" + owner + ":" + jti
 }
 
 // jtiReplayCheck records a jti and errors if it was already seen in the replay window. It uses

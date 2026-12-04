@@ -97,7 +97,7 @@ type Service struct {
 	// jwks fetches and caches remote JWKS documents behind an SSRF guard.
 	jwks *jwksFetcher
 
-	// jtiCache is the in-process JTI replay fallback, keyed by "client:<jti>" or "grant:<jti>".
+	// jtiCache is the in-process JTI replay fallback, keyed by replayKey.
 	jtiCache sync.Map // map[string]time.Time
 
 	// Limiter backs the per-IP and per-client limits on AS endpoints. Never nil after New.

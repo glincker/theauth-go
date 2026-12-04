@@ -25,6 +25,7 @@ Upgrade is recommended. Details follow in a separate notice.
 - Tightened organization member, owner role, admin role and admin session routes to the organization in the path.
 - The pushed authorization request endpoint authenticates the client the way the token endpoint does.
 - Approval hashing requires valid UTF-8.
+- Tightened re-authentication on `/oauth/authorize` (`prompt=login`, `max_age`) and replay protection for JWT assertions.
 - Creating an OAuth client clears authorization codes and refresh tokens already stored under its client id. Import clients before their grants. New contract test `storagetest.RunClientIDReuse`.
 - The pushed authorization request endpoint applies the per IP rate limit ahead of reading the body.
 - Stricter request checks and data minimisation for user data export, sign-in notices, connected apps, client metadata lookups and the AuthZEN decision point.
