@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2/crypto"
-	"github.com/glincker/theauth-go/v2/internal/models"
 )
 
 // ReauthParam carries the marker id through the login page.
@@ -33,10 +32,13 @@ func needsFreshSignIn(req AuthorizeRequest) bool {
 }
 
 // MarkReauth records server side when a fresh sign-in was demanded and returns the marker id, empty
-// when req demands none.
+// when req demands none. A demand already recorded keeps its id, so it never has two markers.
 func (s *Service) MarkReauth(ctx context.Context, req AuthorizeRequest) (string, error) {
 	if !needsFreshSignIn(req) {
 		return "", nil
+	}
+	if req.reauthID != "" {
+		return req.reauthID, nil
 	}
 	id, err := crypto.NewToken()
 	if err != nil {
@@ -80,6 +82,18 @@ func (s *Service) ResolveReauth(ctx context.Context, req AuthorizeRequest, id st
 	return req
 }
 
+// RenewReauth drops a demand whose marker is used, so the next one starts afresh. A failed lookup
+// drops it too.
+func (s *Service) RenewReauth(ctx context.Context, req AuthorizeRequest) AuthorizeRequest {
+	if req.reauthID == "" {
+		return req
+	}
+	if _, spent, err := s.reauthCache.Get(ctx, reauthSpentPrefix+req.reauthID); err != nil || spent {
+		req.reauthID, req.reauthSince = "", time.Time{}
+	}
+	return req
+}
+
 // reauthBinding digests the request a demand belongs to, so its marker cannot satisfy another one.
 func reauthBinding(req AuthorizeRequest) (string, error) {
 	req.reauthSince = time.Time{}
@@ -101,7 +115,7 @@ func (s *Service) spendReauth(ctx context.Context, req AuthorizeRequest) error {
 		return fmt.Errorf("spend reauth marker: %w", err)
 	}
 	if !stored {
-		return fmt.Errorf("%w: sign-in marker already used", models.ErrOAuthInvalidRequest)
+		return errAuthorizeReauthRequired
 	}
 	// Best effort: the spent key above already refuses reuse.
 	_ = s.reauthCache.Delete(ctx, reauthKeyPrefix+req.reauthID)

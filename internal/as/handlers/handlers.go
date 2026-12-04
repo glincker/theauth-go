@@ -301,6 +301,8 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 				h.writeAuthorizeError(w, r, req, errLoginRequired)
 				return
 			}
+			// Ahead of the re-push, which stores the demand with the request.
+			req = h.svc.RenewReauth(r.Context(), req)
 			if req.Pushed() {
 				// The handle was spent above, so the way back from login needs a new one.
 				resumed, rerr := h.svc.ResumePushedRequest(r.Context(), req)
