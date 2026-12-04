@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -91,6 +90,8 @@ func TestContract(t *testing.T) {
 		{"TOTP", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunTOTP(t, s) }},
 		{"Audit", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunAudit(t, s) }},
 		{"AuditChain", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunAuditChain(t, s) }},
+		{"AuditProvenance", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunAuditProvenance(t, s) }},
+		{"AuditRotation", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunAuditRotation(t, s) }},
 	}
 	for _, tc := range suites {
 		t.Run(tc.name, func(t *testing.T) {
@@ -330,16 +331,29 @@ func TestSweepExpired(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	expired := theauth.SessionFamilyRecord{ID: newID(), UserID: u.ID, SessionID: newID(), VerifierHash: []byte("old"), ExpiresAt: now.Add(-time.Hour)}
+	live := theauth.SessionFamilyRecord{ID: newID(), UserID: u.ID, SessionID: newID(), VerifierHash: []byte("new"), ExpiresAt: now.Add(time.Hour)}
+	for _, f := range []theauth.SessionFamilyRecord{expired, live} {
+		if err := s.CreateSessionFamily(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err := s.SweepExpired(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (sqlitestore.SweepResult{Sessions: 1, MagicLinks: 1, PasswordResetTokens: 1}); got != want {
+	if want := (sqlitestore.SweepResult{Sessions: 1, MagicLinks: 1, PasswordResetTokens: 1, SessionFamilies: 1}); got != want {
 		t.Fatalf("sweep = %+v want %+v", got, want)
 	}
 	again, _ := s.SweepExpired(ctx, now)
 	if again != (sqlitestore.SweepResult{}) {
 		t.Fatalf("second sweep not empty: %+v", again)
+	}
+	if _, err := s.SessionFamilyTokenGeneration(ctx, expired.ID, expired.VerifierHash); !errors.Is(err, theauth.ErrStorageNotFound) {
+		t.Fatalf("expired family token survived sweep: %v", err)
+	}
+	if _, err := s.SessionFamilyByID(ctx, live.ID); err != nil {
+		t.Fatalf("live family swept: %v", err)
 	}
 }
 
@@ -427,8 +441,9 @@ func TestMigrate(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, m := range migs {
-			if want := fmt.Sprintf("%04d_", i+1); !strings.HasPrefix(m.Version, want) {
-				t.Fatalf("migration %d is %q, want prefix %s", i, m.Version, want)
+			n := 0
+			if _, err := fmt.Sscanf(m.Version, "%04d_", &n); err != nil || n != i+1 {
+				t.Fatalf("migration %d is %q, want the four digit prefix %04d", i, m.Version, i+1)
 			}
 		}
 	})

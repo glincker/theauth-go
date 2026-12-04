@@ -186,6 +186,13 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	if s.accessJTIRevoked(ctx, subjectClaims.Jti) {
 		return TokenResponse{}, models.ErrSubjectTokenInvalid
 	}
+	// A subject token from a grant the user revoked cannot seed a new token.
+	subjectGrant := func() error {
+		return s.checkTokenGrant(ctx, subjectClaims.Sub, subjectClaims.ClientID, subjectClaims.Jti, subjectClaims.Iat, models.ErrSubjectTokenInvalid)
+	}
+	if err := subjectGrant(); err != nil {
+		return TokenResponse{}, err
+	}
 	// RFC 9449: a DPoP-bound subject token may only be exchanged by the key holder. The new token
 	// keeps the binding, so an exchange can never turn a sender-constrained token into a bearer token.
 	subjectJKT := cnfJKT(subjectClaims.Extra)
@@ -327,6 +334,10 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	access, err := s.issueAccessToken(ctx, client.ClientID, claims)
 	if err != nil {
 		return TokenResponse{}, fmt.Errorf("sign exchanged token: %w", err)
+	}
+	if err := subjectGrant(); err != nil {
+		s.discardAccessToken(ctx, access, jti, policyExp)
+		return TokenResponse{}, err
 	}
 	s.touchAgentLastActive(ctx, requestingAgent.ID, now)
 	s.Audit.EmitAudit(ctx, "token.exchanged", models.TargetRef{Type: "delegation_grant", ID: grant.ID.String()}, exchangeMeta)

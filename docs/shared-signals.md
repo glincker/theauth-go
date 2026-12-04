@@ -62,6 +62,7 @@ Push URLs are validated at stream create or update and again before each deliver
 | CAEP credential-change | `caep/event-type/credential-change` | password change, passkey add or remove, TOTP enroll or disable |
 | RISC account-disabled | `risc/event-type/account-disabled` | `DisableUser` |
 | RISC account-enabled | `risc/event-type/account-enabled` | `EnableUser` |
+| RISC identifier-changed | `risc/event-type/identifier-changed` | a confirmed or undone [email change](email-change.md), advertised only with `Config.EmailChange` set and delivered only to streams whose `events_requested` names it |
 | CAEP token-claims-change, assurance-level-change, device-compliance-change; RISC credential-compromise | | host code only |
 
 Emit the host-driven events through the transmitter:

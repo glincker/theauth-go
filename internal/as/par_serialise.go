@@ -2,6 +2,7 @@ package as
 
 import (
 	"encoding/json"
+	"time"
 )
 
 // par_serialise.go holds JSON serialization for pushed request payloads, kept human readable in storage.
@@ -21,6 +22,9 @@ type serializedAuthorizeRequest struct {
 	Prompt              string   `json:"prompt,omitempty"`
 
 	AuthorizationDetails string `json:"authorization_details,omitempty"`
+
+	PushedAt    int64     `json:"pushed_at,omitempty"`
+	ReauthSince time.Time `json:"reauth_since,omitzero"`
 }
 
 func serializeAuthorizeRequest(req AuthorizeRequest) ([]byte, error) {
@@ -39,6 +43,8 @@ func serializeAuthorizeRequest(req AuthorizeRequest) ([]byte, error) {
 		Prompt:              req.Prompt,
 
 		AuthorizationDetails: req.AuthorizationDetails,
+		PushedAt:             req.pushedAt.UnixMilli(),
+		ReauthSince:          req.reauthSince,
 	})
 }
 
@@ -47,7 +53,13 @@ func deserializeAuthorizeRequest(payload []byte) (AuthorizeRequest, error) {
 	if err := json.Unmarshal(payload, &s); err != nil {
 		return AuthorizeRequest{}, err
 	}
+	// A row written before pushed_at existed counts as pushed just now.
+	pushedAt := time.Now()
+	if s.PushedAt > 0 {
+		pushedAt = time.UnixMilli(s.PushedAt)
+	}
 	return AuthorizeRequest{
+		pushedAt:            pushedAt,
 		ClientID:            s.ClientID,
 		RedirectURI:         s.RedirectURI,
 		ResponseType:        s.ResponseType,
@@ -62,5 +74,6 @@ func deserializeAuthorizeRequest(payload []byte) (AuthorizeRequest, error) {
 		Prompt:              s.Prompt,
 
 		AuthorizationDetails: s.AuthorizationDetails,
+		reauthSince:          s.ReauthSince,
 	}, nil
 }

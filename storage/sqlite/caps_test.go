@@ -20,9 +20,18 @@ func TestCapabilityContracts(t *testing.T) {
 	}{
 		{"APITokens", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunAPITokens(t, s) }},
 		{"ToolApprovals", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunToolApprovals(t, s) }},
+		{"ToolApprovalAdmin", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunToolApprovalAdmin(t, s) }},
+		{"ApprovalFlow", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunApprovalFlow(t, s) }},
+		{"ToolApprovalQuorum", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunToolApprovalQuorum(t, s) }},
 		{"DeviceCodes", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunDeviceCodes(t, s) }},
 		{"DeviceIdentity", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunDeviceIdentity(t, s) }},
 		{"SessionManagement", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunSessionManagement(t, s) }},
+		{"PersistentSessions", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunPersistentSessions(t, s) }},
+		{"ConnectedApps", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunConnectedApps(t, s) }},
+		{"KnownDevices", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunKnownDevices(t, s) }},
+		{"DataExport", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunDataExport(t, s) }},
+		{"SSODomains", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunSSODomains(t, s) }},
+		{"EmailChange", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunEmailChange(t, s) }},
 		{"MFACaps", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunMFACaps(t, s) }},
 		{"AccountLifecycle", func(t *testing.T, s *sqlitestore.Store) { storagetest.RunAccountLifecycle(t, s) }},
 	}

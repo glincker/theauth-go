@@ -854,3 +854,27 @@ func TestEventsFromAudit(t *testing.T) {
 		t.Errorf("session revoke subject: %+v", ev.Subject)
 	}
 }
+
+func TestExtraEventsAreOptIn(t *testing.T) {
+	for _, extra := range [][]string{nil, {EventIdentifierChanged}} {
+		tr, err := NewTransmitter(TransmitterConfig{
+			Issuer: "https://a.example", BaseURL: "https://a.example", ExtraEvents: extra,
+			Signer:       SignerFunc(func(map[string]any) (string, error) { return "x", nil }),
+			Authenticate: func(*http.Request) (string, bool) { return "r", true },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, requested := range [][]string{nil, {EventIdentifierChanged}} {
+			// An extra event reaches only a stream that named it.
+			want := extra != nil && requested != nil
+			if got := contains(tr.deliveredFor(requested), EventIdentifierChanged); got != want {
+				t.Errorf("extra=%v requested=%v delivered=%v", extra, requested, got)
+			}
+		}
+		view := tr.streamView(Stream{})["events_supported"].([]string)
+		if got := contains(view, EventIdentifierChanged); got != (extra != nil) {
+			t.Errorf("extra=%v advertised=%v", extra, got)
+		}
+	}
+}

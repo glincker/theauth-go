@@ -47,6 +47,20 @@ Optional storage capabilities: `UserCountStorage`, `DoctorAdminLister`,
 | `mfa.none_enabled` | medium | No second factor enabled | Neither Config.TOTP nor Config.WebAuthn set |
 | `session.ttl_long` | medium | Session absolute TTL above 30 days | SessionTTL over 720h |
 | `session.no_idle_timeout` | low | No session idle timeout | SessionIdleTimeout is zero |
+| `persistent.lifetime_long` | medium | Remembered devices live very long | PersistentSessions IdleTimeout over 30 days or AbsoluteLifetime over 90 days |
+| `persistent.idle_missing` | medium | Remembered devices have no effective idle limit | PersistentSessions IdleTimeout not shorter than AbsoluteLifetime |
+| `connected_apps.no_consent_handler` | medium | A revoked app can reconnect without asking the user | Config.ConnectedApps set and AuthorizationServer.ConsentHandler nil |
+| `connected_apps.access_tokens_expire` | low | Access tokens of a revoked app live until they expire | Config.ConnectedApps set and AccessTokenRevocation off or storage without the denylist |
+| `connected_apps.no_clock_skew` | low | A revocation allows for no clock difference | Config.ConnectedApps set and ClockSkew negative (zero means the 2s default) |
+| `signin_notices.no_delivery` | medium | Sign-in notices reach nobody | SigninNotices set with no Notify and no EmailSender |
+| `email_change.no_delivery` | high | Email change links reach nobody | EmailChange set with no EmailSender |
+| `email_change.no_forced_reset` | low | An undone email change keeps the old password | EmailChange with the old address notice on and AccountState off |
+| `sso_domains.unverified_routing` | high | SAML sign-in accepts email domains the connection has not proven | Config.SSODomains set and RequireVerified false |
+| `authzen.no_rate_limit` | medium | AuthZEN decision point has no rate limit | authzen.Mount with RateLimitPerIP and EntryBudgetPerCaller negative and no Config.RateLimit |
+| `authzen.no_authorize` | low | AuthZEN decision point has no Authorize hook | authzen.Mount without Config.Authorize |
+| `webauthn.unknown_signal_shared_rpid` | medium | Unknown passkeys are signalled on a shareable RP ID | WebAuthnConfig.SignalUnknownCredentials with an RPID that is a parent of the BaseURL host |
+| `captcha.fail_open` | medium | Captcha fails open | Config.Captcha with FailOpen true |
+| `captcha.no_hostname` | low | Captcha hostname is not checked | Config.Captcha with an empty CaptchaConfig.Hostname |
 | `token.no_expiry` | high | API tokens without expiry | Live tokens with nil ExpiresAt (needs Config.APITokens) |
 | `token.expiry_beyond_year` | medium | API tokens valid over a year | Live tokens with lifetime above 365 days |
 | `token.root_ability` | high | API tokens holding root | Live tokens whose abilities include root |
@@ -76,6 +90,20 @@ Optional storage capabilities: `UserCountStorage`, `DoctorAdminLister`,
 <a id="mfa-none_enabled"></a>
 <a id="session-ttl_long"></a>
 <a id="session-no_idle_timeout"></a>
+<a id="persistent-lifetime_long"></a>
+<a id="persistent-idle_missing"></a>
+<a id="connected_apps-no_consent_handler"></a>
+<a id="connected_apps-access_tokens_expire"></a>
+<a id="connected_apps-no_clock_skew"></a>
+<a id="signin_notices-no_delivery"></a>
+<a id="email_change-no_delivery"></a>
+<a id="email_change-no_forced_reset"></a>
+<a id="sso_domains-unverified_routing"></a>
+<a id="authzen-no_rate_limit"></a>
+<a id="authzen-no_authorize"></a>
+<a id="webauthn-unknown_signal_shared_rpid"></a>
+<a id="captcha-fail_open"></a>
+<a id="captcha-no_hostname"></a>
 <a id="token-no_expiry"></a>
 <a id="token-expiry_beyond_year"></a>
 <a id="token-root_ability"></a>

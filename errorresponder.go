@@ -18,6 +18,10 @@ func (a *TheAuth) problem(w http.ResponseWriter, r *http.Request, status int, co
 // unauthenticated writes a 401 with the WWW-Authenticate challenge, set before any custom responder
 // runs (RFC 7235).
 func (a *TheAuth) unauthenticated(w http.ResponseWriter, r *http.Request, code, detail string) {
+	// A client holding a remember cookie gets a distinct code, so it refreshes once and retries.
+	if code == "auth.unauthenticated" && a.requestRememberToken(r) != "" {
+		code, detail = CodeSessionExpired, "Session expired, POST "+a.pathPrefix+"/session/refresh"
+	}
 	if a.errorResponder != nil {
 		w.Header().Set("WWW-Authenticate", `Session realm="theauth", error="`+code+`"`)
 		a.errorResponder(w, r, http.StatusUnauthorized, code, detail)

@@ -33,6 +33,8 @@ type challenge struct {
 	session   *gowebauthn.SessionData
 	userID    *models.ULID
 	expiresAt time.Time
+	// conditionalSession is the session a conditional create ceremony is bound to, nil otherwise.
+	conditionalSession *models.ULID
 }
 
 // webauthnUser adapts our User row to the upstream webauthn.User interface.
@@ -123,6 +125,15 @@ type Config struct {
 	// AuthenticatorName is an optional lookup consulted before
 	// AuthenticatorNames.
 	AuthenticatorName func(aaguid string) string
+
+	// AllowConditionalCreate accepts registration without user presence for ceremonies begun
+	// conditionally, within ConditionalCreateWindow (default 5m) of a password sign-in.
+	AllowConditionalCreate bool
+	// SignalUnknownCredentials reports a login with a credential id that is not stored.
+	SignalUnknownCredentials bool
+	ConditionalCreateWindow  time.Duration
+	// Now is the session clock. Nil means time.Now.
+	Now func() time.Time
 }
 
 // ErrAAGUIDNotAllowed is returned by FinishRegistration when the
@@ -259,6 +270,9 @@ func NewService(storage Storage, sessions SessionIssuer, em audit.Emitter, cfg *
 	if cfg == nil {
 		return s, nil
 	}
+	if err := checkConditionalConfig(cfg); err != nil {
+		return nil, err
+	}
 	display := cfg.RPDisplayName
 	if display == "" {
 		display = cfg.RPID
@@ -362,9 +376,8 @@ func (s *Service) gcLoop(stop chan struct{}) {
 	}
 }
 
-// loadWebauthnUser builds a webauthnUser from storage, materialising the
-// existing credential list so the library's exclude-credentials behavior
-// prevents re-registering the same authenticator.
+// loadWebauthnUser builds a webauthnUser from storage with its credentials. The library does not
+// exclude them on its own, so registration does that with registrationOptions.
 func (s *Service) loadWebauthnUser(ctx context.Context, userID models.ULID) (*webauthnUser, error) {
 	u, err := s.storage.UserByID(ctx, userID)
 	if err != nil {
@@ -379,6 +392,15 @@ func (s *Service) loadWebauthnUser(ctx context.Context, userID models.ULID) (*we
 		wu.credentials = append(wu.credentials, dbToGoWebauthnCredential(c))
 	}
 	return wu, nil
+}
+
+// registrationOptions excludes the user's passkeys, so one authenticator cannot register twice.
+func registrationOptions(wu *webauthnUser) []gowebauthn.RegistrationOption {
+	exclude := make([]protocol.CredentialDescriptor, 0, len(wu.credentials))
+	for _, c := range wu.credentials {
+		exclude = append(exclude, c.Descriptor())
+	}
+	return []gowebauthn.RegistrationOption{gowebauthn.WithExclusions(exclude)}
 }
 
 // dbToGoWebauthnCredential converts our persistent shape into the upstream
@@ -423,6 +445,11 @@ func (s *Service) newChallengeToken() (string, error) {
 // to pass to navigator.credentials.create plus the opaque challenge token
 // the handler binds in a cookie.
 func (s *Service) BeginRegistration(ctx context.Context, userID models.ULID) (*protocol.CredentialCreation, string, error) {
+	return s.beginRegistration(ctx, userID, nil)
+}
+
+// beginRegistration starts a normal ceremony, or a conditional create bound to conditional.
+func (s *Service) beginRegistration(ctx context.Context, userID models.ULID, conditional *models.ULID) (*protocol.CredentialCreation, string, error) {
 	if s.wa == nil {
 		return nil, "", errors.New("theauth: WebAuthn not configured")
 	}
@@ -430,7 +457,13 @@ func (s *Service) BeginRegistration(ctx context.Context, userID models.ULID) (*p
 	if err != nil {
 		return nil, "", err
 	}
-	creation, session, err := s.wa.BeginRegistration(wu)
+	mediation, opts := protocol.MediationDefault, registrationOptions(wu)
+	if conditional != nil {
+		// Login is discoverable only, so an automatic passkey must be discoverable.
+		mediation = protocol.MediationConditional
+		opts = append(opts, gowebauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired))
+	}
+	creation, session, err := s.wa.BeginMediatedRegistration(wu, mediation, opts...)
 	if err != nil {
 		return nil, "", fmt.Errorf("theauth: BeginRegistration: %w", err)
 	}
@@ -440,9 +473,10 @@ func (s *Service) BeginRegistration(ctx context.Context, userID models.ULID) (*p
 	}
 	uid := userID
 	s.challenges.Store(tok, &challenge{
-		session:   session,
-		userID:    &uid,
-		expiresAt: time.Now().Add(s.cfg.ChallengeTTL),
+		session:            session,
+		userID:             &uid,
+		expiresAt:          time.Now().Add(s.cfg.ChallengeTTL),
+		conditionalSession: conditional,
 	})
 	return creation, tok, nil
 }
@@ -465,6 +499,18 @@ func (s *Service) FinishRegistration(
 	challengeToken, name string,
 	body io.Reader,
 ) (models.WebAuthnCredential, bool, error) {
+	return s.FinishRegistrationInSession(ctx, userID, nil, challengeToken, name, body)
+}
+
+// FinishRegistrationInSession is FinishRegistration for a caller that knows the session. A
+// conditional create ceremony needs it; a normal one ignores it.
+func (s *Service) FinishRegistrationInSession(
+	ctx context.Context,
+	userID models.ULID,
+	sess *models.Session,
+	challengeToken, name string,
+	body io.Reader,
+) (models.WebAuthnCredential, bool, error) {
 	if s.wa == nil {
 		return models.WebAuthnCredential{}, false, errors.New("theauth: WebAuthn not configured")
 	}
@@ -478,6 +524,9 @@ func (s *Service) FinishRegistration(
 	}
 	if time.Now().After(chal.expiresAt) {
 		return models.WebAuthnCredential{}, false, models.NewError(models.CodeWebAuthn, "challenge expired", nil)
+	}
+	if bound := chal.conditionalSession; bound != nil && (sess == nil || sess.ID != *bound || !s.freshPasswordSession(sess, userID)) {
+		return models.WebAuthnCredential{}, false, errConditionalNotAllowed()
 	}
 	wu, err := s.loadWebauthnUser(ctx, userID)
 	if err != nil {
@@ -525,10 +574,14 @@ func (s *Service) FinishRegistration(
 	if err != nil {
 		return models.WebAuthnCredential{}, false, fmt.Errorf("theauth: insert webauthn credential: %w", err)
 	}
-	s.auditEm.EmitAudit(ctx, "passkey.registered", models.TargetRef{Type: "webauthn_credential", ID: stored.ID.String()}, map[string]any{
+	registered := map[string]any{
 		"aaguid":  fmt.Sprintf("%x", stored.AAGUID),
 		"user_id": userID.String(),
-	})
+	}
+	if chal.conditionalSession != nil {
+		registered["conditional"] = true
+	}
+	s.auditEm.EmitAudit(ctx, "passkey.registered", models.TargetRef{Type: "webauthn_credential", ID: stored.ID.String()}, registered)
 	slog.Info("theauth: webauthn registered", "user_id", userID.String(), "credential_id_len", len(stored.CredentialID))
 	return stored, isFirstCredential, nil
 }
@@ -637,6 +690,9 @@ func (s *Service) FinishLogin(ctx context.Context, challengeToken string, body i
 			"auth_method": "passkey",
 			"reason":      "assertion_invalid",
 		})
+		if unknown := s.unknownCredential(ctx, parsed.RawID); unknown != nil {
+			err = unknown
+		}
 		return "", models.Session{}, models.NewError(models.CodeWebAuthn, "validate assertion failed", err)
 	}
 	// Persist the asserted backup flags for a reconciled legacy credential.

@@ -143,9 +143,10 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (id, email, name, avatar_url, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, email, email_verified_at, name, avatar_url, created_at, updated_at, password_hash
+INSERT INTO users (id, email, name, avatar_url, created_at, updated_at,
+	external_id, given_name, family_name, display_name)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, email, email_verified_at, name, avatar_url, created_at, updated_at, password_hash, external_id, given_name, family_name, display_name
 `
 
 type CreateUserParams struct {
@@ -155,6 +156,11 @@ type CreateUserParams struct {
 	AvatarUrl string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+	// SCIM and SAML directory fields, empty for other users.
+	ExternalID  string
+	GivenName   string
+	FamilyName  string
+	DisplayName string
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -165,6 +171,10 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		arg.AvatarUrl,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.ExternalID,
+		arg.GivenName,
+		arg.FamilyName,
+		arg.DisplayName,
 	)
 	var i User
 	err := row.Scan(
@@ -176,6 +186,10 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PasswordHash,
+		&i.ExternalID,
+		&i.GivenName,
+		&i.FamilyName,
+		&i.DisplayName,
 	)
 	return i, err
 }
@@ -266,7 +280,7 @@ func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams
 }
 
 const userByEmail = `-- name: UserByEmail :one
-SELECT id, email, email_verified_at, name, avatar_url, created_at, updated_at, password_hash FROM users WHERE email = $1
+SELECT id, email, email_verified_at, name, avatar_url, created_at, updated_at, password_hash, external_id, given_name, family_name, display_name FROM users WHERE email = $1
 `
 
 func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
@@ -281,13 +295,18 @@ func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PasswordHash,
+		&i.ExternalID,
+		&i.GivenName,
+		&i.FamilyName,
+		&i.DisplayName,
 	)
 	return i, err
 }
 
 const userByEmailWithPassword = `-- name: UserByEmailWithPassword :one
 SELECT id, email, email_verified_at, name, avatar_url, created_at, updated_at,
-       COALESCE(password_hash, '') AS password_hash
+       COALESCE(password_hash, '') AS password_hash,
+       external_id, given_name, family_name, display_name
 FROM users WHERE email = $1
 `
 
@@ -300,6 +319,10 @@ type UserByEmailWithPasswordRow struct {
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	PasswordHash    string
+	ExternalID      string
+	GivenName       string
+	FamilyName      string
+	DisplayName     string
 }
 
 func (q *Queries) UserByEmailWithPassword(ctx context.Context, email string) (UserByEmailWithPasswordRow, error) {
@@ -314,12 +337,16 @@ func (q *Queries) UserByEmailWithPassword(ctx context.Context, email string) (Us
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PasswordHash,
+		&i.ExternalID,
+		&i.GivenName,
+		&i.FamilyName,
+		&i.DisplayName,
 	)
 	return i, err
 }
 
 const userByID = `-- name: UserByID :one
-SELECT id, email, email_verified_at, name, avatar_url, created_at, updated_at, password_hash FROM users WHERE id = $1
+SELECT id, email, email_verified_at, name, avatar_url, created_at, updated_at, password_hash, external_id, given_name, family_name, display_name FROM users WHERE id = $1
 `
 
 func (q *Queries) UserByID(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -334,6 +361,10 @@ func (q *Queries) UserByID(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PasswordHash,
+		&i.ExternalID,
+		&i.GivenName,
+		&i.FamilyName,
+		&i.DisplayName,
 	)
 	return i, err
 }

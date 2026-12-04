@@ -2,14 +2,7 @@
 
 ## Supported versions
 
-| Version | Supported |
-|---|---|
-| v2.x (current minor) | Yes -- active security fixes |
-| v2.x (previous minor) | Yes -- security fixes only |
-| v1.x | No |
-| v0.x | No |
-
-We support the current minor release and the previous minor release with security backports. Upgrade to the latest patch of the current minor to receive all fixes.
+Security fixes ship in a new release of the latest v2 minor, so run the newest version from the [releases page](https://github.com/glincker/theauth-go/releases). Older minors, v1.x and v0.x are not guaranteed patches.
 
 ## Reporting a vulnerability
 
@@ -28,13 +21,9 @@ Send a report to **support@glinr.com**. Include:
 - The version(s) affected
 - Any suggested mitigation you have already identified
 
-## Response SLA
+## What to expect
 
-| Severity | Acknowledgement | Triage + fix target |
-|---|---|---|
-| Critical / High | 48 hours | 14 days |
-| Moderate | 48 hours | 30 days |
-| Low / Informational | 5 business days | Next scheduled release |
+There is no dedicated security team and no formal SLA. Reports are handled on a best effort basis. If you have not heard back in a reasonable time, follow up on the same advisory or email thread.
 
 ## Disclosure policy
 
@@ -45,6 +34,10 @@ We follow responsible disclosure. Once a fix is available we will:
 3. Credit the reporter in the advisory (unless you prefer to remain anonymous).
 
 We will coordinate a disclosure timeline with you before publishing.
+
+## Checking a deployment
+
+See the [threat model](../docs/THREAT-MODEL.md), the [security doctor](../docs/SECURITY-DOCTOR.md) and [release verification](../docs/INSTALL.md#verify-releases). There has been no independent security audit.
 
 ## Scope
 
@@ -68,7 +61,7 @@ Out of scope:
 
 ## Recent security fixes
 
-### 2026-06-20 audit
+### 2026-06-20 internal review
 
 - **H1**: DCR bearer gate now uses constant-time comparison against pre-hashed tokens
 - **H2**: POST `/oauth/register` is now rate-limited per source IP

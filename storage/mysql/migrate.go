@@ -23,42 +23,59 @@ const (
 // order, under a GET_LOCK advisory lock so replicas do not race on first boot. Call it
 // before constructing a Store.
 func Migrate(ctx context.Context, db *sql.DB) error {
+	return migrateBefore(ctx, db, "")
+}
+
+// migrateBefore is Migrate that stops before the migration whose version equals stopBefore (an empty
+// stopBefore applies everything). Tests use it to build a database as an older release left it and
+// then run the real upgrade over existing data.
+func migrateBefore(ctx context.Context, db *sql.DB, stopBefore string) error {
 	files, err := loadMigrationFiles()
 	if err != nil {
 		return fmt.Errorf("theauth mysql migrate: load embedded migrations: %w", err)
 	}
 
+	// One connection throughout: the lock and the session variables a migration prepares live there.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("theauth mysql migrate: connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
 	lockName := advisoryLockName("theauth-go-mysql.migrate")
-	if err := acquireMySQLLock(ctx, db, lockName); err != nil {
+	if err := acquireMySQLLock(ctx, conn, lockName); err != nil {
 		return err
 	}
-	defer func() { _ = releaseMySQLLock(ctx, db, lockName) }()
+	defer func() { _ = releaseMySQLLock(context.WithoutCancel(ctx), conn, lockName) }()
 
 	ensureSQL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 		version    VARCHAR(255) PRIMARY KEY,
 		applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 	)`, migrationsLedger)
-	if _, err := db.ExecContext(ctx, ensureSQL); err != nil {
+	if _, err := conn.ExecContext(ctx, ensureSQL); err != nil {
 		return fmt.Errorf("ensure ledger table: %w", err)
 	}
 
-	applied, err := loadApplied(ctx, db)
+	applied, err := loadApplied(ctx, conn)
 	if err != nil {
 		return fmt.Errorf("load applied versions: %w", err)
 	}
 
 	for _, f := range files {
+		if stopBefore != "" && strings.HasPrefix(f.version, stopBefore) {
+			break
+		}
 		if _, ok := applied[f.version]; ok {
 			continue
 		}
 		// Some MySQL drivers reject multi-statement exec, so split on semicolons first.
 		stmts := splitStatements(f.body)
 		for _, stmt := range stmts {
-			if _, err := db.ExecContext(ctx, stmt); err != nil {
+			if _, err := conn.ExecContext(ctx, stmt); err != nil {
 				return fmt.Errorf("apply migration %s: %w", f.version, err)
 			}
 		}
-		if _, err := db.ExecContext(ctx,
+		if _, err := conn.ExecContext(ctx,
 			fmt.Sprintf(`INSERT IGNORE INTO %s (version) VALUES (?)`, migrationsLedger),
 			f.version,
 		); err != nil {
@@ -118,7 +135,7 @@ func loadMigrationFiles() ([]migrationFile, error) {
 	return out, nil
 }
 
-func loadApplied(ctx context.Context, db *sql.DB) (map[string]struct{}, error) {
+func loadApplied(ctx context.Context, db *sql.Conn) (map[string]struct{}, error) {
 	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT version FROM %s`, migrationsLedger))
 	if err != nil {
 		return nil, err
@@ -143,7 +160,7 @@ func advisoryLockName(name string) string {
 	return fmt.Sprintf("theauth_%d", h.Sum64())
 }
 
-func acquireMySQLLock(ctx context.Context, db *sql.DB, name string) error {
+func acquireMySQLLock(ctx context.Context, db *sql.Conn, name string) error {
 	var result sql.NullInt64
 	if err := db.QueryRowContext(ctx, `SELECT GET_LOCK(?, 30)`, name).Scan(&result); err != nil {
 		return fmt.Errorf("GET_LOCK(%s): %w", name, err)
@@ -154,7 +171,7 @@ func acquireMySQLLock(ctx context.Context, db *sql.DB, name string) error {
 	return nil
 }
 
-func releaseMySQLLock(ctx context.Context, db *sql.DB, name string) error {
+func releaseMySQLLock(ctx context.Context, db *sql.Conn, name string) error {
 	_, err := db.ExecContext(ctx, `SELECT RELEASE_LOCK(?)`, name)
 	return err
 }

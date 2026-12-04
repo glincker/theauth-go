@@ -22,6 +22,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/models"
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
 	"github.com/glincker/theauth-go/v2/internal/password"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	internalsaml "github.com/glincker/theauth-go/v2/internal/saml"
 	"github.com/glincker/theauth-go/v2/internal/totp"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
@@ -232,7 +233,9 @@ func (a *TheAuth) consumeMagicLink(ctx context.Context, token string) (sessionTo
 		a.autoProvisionPersonalOrg(ctx, user, sessionToken)
 		a.fireOnSignup(ctx, user, SignupMethodMagicLink)
 	}
-	if sess := a.sessionFromToken(ctx, sessionToken); sess != nil {
+	sess := a.sessionFromToken(ctx, sessionToken)
+	a.noticeSignin(ctx, user.ID, sess, created)
+	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
 	}
 	return sessionToken, user, nil
@@ -251,6 +254,7 @@ func (a *TheAuth) signupWithPassword(ctx context.Context, emailAddr, pw string) 
 		return user, token, err
 	}
 	a.autoProvisionPersonalOrg(ctx, user, token)
+	a.noticeSignin(ctx, user.ID, nil, true)
 	a.fireOnSignup(ctx, user, SignupMethodPassword)
 	return user, token, nil
 }
@@ -263,7 +267,9 @@ func (a *TheAuth) signinWithPassword(ctx context.Context, emailAddr, pw, userAge
 	if err != nil || step != SigninStepFull || user == nil {
 		return token, user, step, err
 	}
-	if sess := a.sessionFromToken(ctx, token); sess != nil {
+	sess := a.sessionFromToken(ctx, token)
+	a.noticeSignin(ctx, user.ID, sess, false)
+	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
 	}
 	return token, user, step, nil
@@ -294,8 +300,13 @@ func (a *TheAuth) resetPassword(ctx context.Context, token, newPassword string) 
 	if err != nil {
 		return err
 	}
+	a.dropPendingAfterPassword(ctx, userID)
+	ferr := a.endFamiliesForUser(ctx, userID, persist.ReasonPassword)
 	if user, uerr := a.storage.UserByID(ctx, userID); uerr == nil {
 		a.fireOnPasswordChange(ctx, user)
+	}
+	if ferr != nil {
+		return fmt.Errorf("theauth: reset password: end remembered devices: %w", ferr)
 	}
 	return nil
 }
@@ -330,6 +341,7 @@ func (a *TheAuth) VerifyTOTP(ctx context.Context, pendingSessionToken, code stri
 	if err != nil {
 		return token, sess, err
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, false)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -341,6 +353,7 @@ func (a *TheAuth) ConsumeRecoveryCode(ctx context.Context, pendingSessionToken, 
 	if err != nil {
 		return token, sess, err
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, false)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -355,7 +368,12 @@ func (a *TheAuth) BeginPasskeyRegistration(ctx context.Context, userID ULID) (*p
 // it is the user's first credential; registration needs an authenticated user, so the first passkey
 // is the closest equivalent of an account-creation moment.
 func (a *TheAuth) FinishPasskeyRegistration(ctx context.Context, userID ULID, challengeToken, name string, body io.Reader) (WebAuthnCredential, error) {
-	cred, isFirst, err := a.webauthnSvc.FinishRegistration(ctx, userID, challengeToken, name, body)
+	sess, _ := SessionFromContext(ctx)
+	return a.finishPasskeyRegistration(ctx, userID, sess, challengeToken, name, body)
+}
+
+func (a *TheAuth) finishPasskeyRegistration(ctx context.Context, userID ULID, sess *Session, challengeToken, name string, body io.Reader) (WebAuthnCredential, error) {
+	cred, isFirst, err := a.webauthnSvc.FinishRegistrationInSession(ctx, userID, sess, challengeToken, name, body)
 	if err != nil {
 		return cred, err
 	}
@@ -379,6 +397,7 @@ func (a *TheAuth) FinishPasskeyLogin(ctx context.Context, challengeToken string,
 	if err != nil {
 		return token, sess, err
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, false)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -391,6 +410,8 @@ func (a *TheAuth) EmitAudit(ctx context.Context, action string, target TargetRef
 	a.dispatchAuthEvent(ctx, action, target, metadata)
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
+	a.persistFromAudit(ctx, action, target, metadata)
+	a.noticeFromAudit(ctx, action, target, metadata)
 	if a.auditSvc == nil {
 		return
 	}
@@ -427,6 +448,7 @@ func (a *TheAuth) EmitDecision(ctx context.Context, action string, target Target
 	a.dispatchAuthEvent(ctx, action, target, metadata)
 	a.sharedSignalsTap(ctx, action, target, metadata)
 	a.revocationFromAudit(ctx, action, target, metadata)
+	a.persistFromAudit(ctx, action, target, metadata)
 	if a.auditSvc == nil {
 		return nil
 	}
@@ -450,6 +472,26 @@ func (a *TheAuth) VerifyAuditChain(ctx context.Context) (AuditChainResult, error
 	return audit.VerifyChain(ctx, a.storage)
 }
 
+// AuditInputHash returns the hash the audit log records for input content, using
+// Config.Audit.InputHashKey when set. Use it to build an AuditQuery.Provenance filter for a
+// message or document you still hold:
+//
+//	q := theauth.AuditQuery{Provenance: &theauth.AuditProvenanceFilter{
+//		Kind: audit.InputRetrievedDocument, Hash: a.AuditInputHash(doc)}}
+func (a *TheAuth) AuditInputHash(content string) string { return a.auditHasher.Hash(content) }
+
+// ShredAuditPseudonyms deletes the audit pseudonym period secrets that fell out of the retention
+// window and returns the periods removed. Rotation does this by itself on the first write of each
+// new period; call it to do so on demand. It needs Config.Audit.PseudonymRotation, otherwise it
+// returns an error.
+func (a *TheAuth) ShredAuditPseudonyms(ctx context.Context) ([]int64, error) {
+	r, ok := a.storageRaw.(AuditPseudonymRotator)
+	if !ok {
+		return nil, errors.New("theauth: storage backend does not rotate audit pseudonyms")
+	}
+	return r.ShredAuditPseudonyms(ctx)
+}
+
 // QueryAudit returns up to q.Limit events and a cursor for the next page. It performs no
 // authorization; callers check. q.Order is "desc" (default) or "asc" and q.Event filters by shared
 // event name; both, and "c1." cursors, need a backend that declares AuditOrderSupported() true,
@@ -467,21 +509,23 @@ func (a *TheAuth) QueryAudit(ctx context.Context, q AuditQuery) ([]AuditEvent, s
 
 // RevokeSession revokes one session by id. It does no ownership check; callers must authorize first.
 func (a *TheAuth) RevokeSession(ctx context.Context, id ULID) error {
+	ferr := a.endFamilyForSession(ctx, id, persist.ReasonRevoked)
 	if err := a.storage.RevokeSession(ctx, id); err != nil {
-		return err
+		return errors.Join(ferr, err)
 	}
 	a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "session", ID: id.String()}, nil)
-	return nil
+	return ferr
 }
 
 // RevokeUserSessions revokes every session of userID, unconditionally. To keep one session,
 // re-issue or exclude it yourself.
 func (a *TheAuth) RevokeUserSessions(ctx context.Context, userID ULID) error {
+	ferr := errors.Join(a.dropPendingEmailChange(ctx, userID), a.endFamiliesForUser(ctx, userID, persist.ReasonRevoked))
 	if err := a.storage.RevokeUserSessions(ctx, userID); err != nil {
-		return err
+		return errors.Join(ferr, err)
 	}
 	a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "user", ID: userID.String()}, map[string]any{"scope": "all"})
-	return nil
+	return ferr
 }
 
 // SessionByID returns a session's current state (RevokedAt, ExpiresAt) by id. It lets callers
@@ -666,6 +710,7 @@ func (a *TheAuth) ResetPasswordAdmin(ctx context.Context, emailAddr, newPassword
 	if err != nil {
 		return err
 	}
+	a.dropPendingAfterPassword(ctx, userID)
 	if user, uerr := a.storage.UserByID(ctx, userID); uerr == nil {
 		a.fireOnPasswordChange(ctx, user)
 	}
@@ -815,7 +860,9 @@ func (a *TheAuth) callbackOAuth(ctx context.Context, providerName, code, state, 
 		a.autoProvisionPersonalOrg(ctx, user, sessionToken)
 		a.fireOnSignup(ctx, user, SignupMethodOAuth)
 	}
-	if sess := a.sessionFromToken(ctx, sessionToken); sess != nil {
+	sess := a.sessionFromToken(ctx, sessionToken)
+	a.noticeSignin(ctx, user.ID, sess, created)
+	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
 	}
 	return res, user, nil
@@ -887,6 +934,7 @@ func (a *TheAuth) FinishSAMLLogin(ctx context.Context, connectionID ULID, samlRe
 			a.fireOnSignup(ctx, user, SignupMethodSAML)
 		}
 	}
+	a.noticeSignin(ctx, sess.UserID, &sess, isNew)
 	a.fireOnSigninForUserID(ctx, sess.UserID, &sess)
 	return token, sess, nil
 }
@@ -978,13 +1026,49 @@ func (a *TheAuth) RevokeRegistrationToken(ctx context.Context, id ULID) error {
 	return a.as.RevokeRegistrationToken(ctx, id, nil, nil)
 }
 
-// CreateDeviceJoinToken mints a single-use join token for one constrained device. The plaintext is
-// shown once; the token fixes the device's name, SPIFFE ID and scopes.
+// CreateDeviceJoinToken mints an enrollment token: a single use join token, a claim code or a bulk
+// token (see CreateDeviceJoinTokenInput.Kind). The plaintext is shown once; the token fixes the
+// device's name, SPIFFE ID and scopes.
 func (a *TheAuth) CreateDeviceJoinToken(ctx context.Context, in CreateDeviceJoinTokenInput) (DeviceJoinToken, string, error) {
 	if a.as == nil {
 		return DeviceJoinToken{}, "", ErrDevicesDisabled
 	}
 	return a.as.CreateDeviceJoinToken(ctx, in)
+}
+
+// DeviceCertTokenRequest asks for an RFC 8705 certificate bound token for a device.
+type DeviceCertTokenRequest = internalas.DeviceCertTokenRequest
+
+// IssueDeviceCertToken mints a short lived access token for a device that the caller already
+// authenticated with an X.509-SVID (iot/spiffe Bridge.IssueToken is the usual caller). The token
+// carries cnf x5t#S256, so mcpresource accepts it only on a connection that presents that
+// certificate. It needs Config.AuthorizationServer.DeviceTokens and issues no refresh token.
+func (a *TheAuth) IssueDeviceCertToken(ctx context.Context, req DeviceCertTokenRequest) (TokenResponse, error) {
+	if a.as == nil {
+		return TokenResponse{}, ErrDevicesDisabled
+	}
+	return a.as.IssueDeviceCertToken(ctx, req)
+}
+
+// DeviceAppAssertionRequest is one Apple App Attest assertion from a device.
+type DeviceAppAssertionRequest = internalas.DeviceAppAssertionRequest
+
+// DeviceAppAssertionError is the refusal of an App Attest assertion (see its Code).
+type DeviceAppAssertionError = internalas.DeviceAppAssertionError
+
+// ErrDeviceAppAssertion matches every *DeviceAppAssertionError with errors.Is.
+var ErrDeviceAppAssertion = internalas.ErrDeviceAppAssertion
+
+// VerifyDeviceAppAssertion checks an Apple App Attest assertion from an enrolled device against the
+// key attested at enrollment (the attestedPublicKey claim) and advances the device's replay counter
+// with one conditional update, so the same assertion works once. It needs a store that implements
+// DeviceAppAttestStorage (the built in stores do). Put a server challenge into ClientData and check
+// it yourself, the counter is the only replay protection kept here.
+func (a *TheAuth) VerifyDeviceAppAssertion(ctx context.Context, deviceID ULID, req DeviceAppAssertionRequest) (Device, error) {
+	if a.as == nil {
+		return Device{}, ErrDevicesDisabled
+	}
+	return a.as.VerifyDeviceAppAssertion(ctx, deviceID, req)
 }
 
 // ListDevices lists registered devices, newest first.
@@ -1002,6 +1086,23 @@ func (a *TheAuth) RevokeDevice(ctx context.Context, id ULID) error {
 		return ErrDevicesDisabled
 	}
 	return a.as.RevokeDevice(ctx, id, nil, nil)
+}
+
+// SuspendDevice puts an active device on hold: it gets no tokens until ResumeDevice. A revoked
+// device returns ErrDeviceRevoked. Suspending twice succeeds.
+func (a *TheAuth) SuspendDevice(ctx context.Context, id ULID) error {
+	if a.as == nil {
+		return ErrDevicesDisabled
+	}
+	return a.as.SuspendDevice(ctx, id, nil, nil)
+}
+
+// ResumeDevice lifts a suspension. A revoked device stays revoked and returns ErrDeviceRevoked.
+func (a *TheAuth) ResumeDevice(ctx context.Context, id ULID) error {
+	if a.as == nil {
+		return ErrDevicesDisabled
+	}
+	return a.as.ResumeDevice(ctx, id, nil, nil)
 }
 
 // RevokeDeviceJoinToken revokes an unspent device join token.
@@ -1079,7 +1180,7 @@ var createUserMu sync.Mutex
 // sends no email and creates no credential or session. A new user emits a "user.created" audit
 // event. Errors match ErrUserInvalidInput, ErrUserEmailConflict and ErrUserIDConflict via
 // errors.Is; the loser of a concurrent call with the same email gets the winner's user, not an
-// error.
+// error. With Config.EmailChange, an address held for a pending undo is an ErrUserEmailConflict.
 func (a *TheAuth) CreateUser(ctx context.Context, in CreateUserInput) (User, error) {
 	emailAddr, name, err := a.validateCreateUser(in)
 	if err != nil {
@@ -1093,6 +1194,15 @@ func (a *TheAuth) CreateUser(ctx context.Context, in CreateUserInput) (User, err
 			return User{}, err
 		}
 		return *u, nil
+	}
+	if a.emailChange != nil {
+		held, err := a.emailReserved(ctx, emailAddr)
+		if err != nil {
+			return User{}, fmt.Errorf("theauth: create user: check reserved email: %w", err)
+		}
+		if held {
+			return User{}, &UserError{Code: ErrUserEmailConflict.Code, Message: "email is held for a pending email change undo"}
+		}
 	}
 	id := in.ID
 	if id == (ULID{}) {

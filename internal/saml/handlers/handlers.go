@@ -124,7 +124,8 @@ func (h *Handler) handleACS(w http.ResponseWriter, r *http.Request) {
 	token, err := h.svc.FinishLogin(r.Context(), id, samlResponse, r.UserAgent(), clientIP(r))
 	if err != nil {
 		switch {
-		case errors.Is(err, saml.ErrSAMLUnsignedAssertion), errors.Is(err, saml.ErrSAMLMissingEmail):
+		case errors.Is(err, saml.ErrSAMLUnsignedAssertion), errors.Is(err, saml.ErrSAMLMissingEmail),
+			errors.Is(err, models.ErrSSODomainUnverified):
 			httpx.Error(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, saml.ErrSAMLInvalidAssertion):
 			httpx.Error(w, http.StatusForbidden, "invalid saml assertion")

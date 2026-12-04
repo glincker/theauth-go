@@ -12,8 +12,8 @@ there.
 - Provide auth building blocks for Go services: sessions, OAuth 2.1 and MCP
   authorization, passkeys, SAML, SCIM and agent identity.
 - Keep the public API stable under Semantic Versioning.
-- Be plain about what is and is not covered. Known gaps are listed in
-  [docs/ROADMAP.md](docs/ROADMAP.md), and the
+- Be plain about what is and is not covered. Known limits are listed in
+  [docs/WHEN-NOT-TO-USE.md](docs/WHEN-NOT-TO-USE.md), and the
   [threat model](https://docs.theauth.dev/go/security/threat-model) and
   compliance pages say what they do not claim.
 
@@ -45,15 +45,13 @@ Larger changes need more up front:
 3. A maintainer agrees to the direction, then the pull request is reviewed like
    any other. New behavior needs tests.
 
-Planned work is tracked in [docs/ROADMAP.md](docs/ROADMAP.md). It lists no
-dates and commits to nothing beyond what it says.
-
 ## Releases
 
 How a release is cut is written down in [docs/RELEASING.md](docs/RELEASING.md):
 a dated CHANGELOG section with upgrade notes first, a signed annotated tag, the
-release workflow (tests, SBOM, cosign signatures, provenance attestation), and
-sub-module tags afterward. This project does not publish a release schedule.
+release workflow (tests, SBOM, cosign signatures, provenance attestation; see
+[signing status](docs/RELEASING.md#signing-status)), and sub-module tags
+afterward. This project does not publish a release schedule.
 Behavior changes and upgrade notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security and conduct

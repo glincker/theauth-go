@@ -118,7 +118,9 @@ func TestSAMLFindOrCreate_EmailFallback(t *testing.T) {
 	org, conn := seedSAMLConnection(t, a, store)
 	// Pre-seed a user with the same email but no SAML identity row.
 	preexisting := theauthtest.NewUser(t, store, "fallback@samltest.local")
-	_ = org
+	if err := a.AddOrganizationMember(context.Background(), org.ID, preexisting.ID, theauth.OrgRoleMember); err != nil {
+		t.Fatal(err)
+	}
 
 	a1 := samltest.Default(conn.SPEntityID, conn.SPACSURL)
 	a1.Email = "fallback@samltest.local"
@@ -140,10 +142,6 @@ func TestSAMLFindOrCreate_EmailFallback(t *testing.T) {
 	}
 	if ident.UserID != preexisting.ID {
 		t.Fatalf("identity not linked to preexisting user: %+v", ident)
-	}
-	// User is now a member of the connection's org
-	if _, err := store.OrganizationMemberRole(context.Background(), conn.OrganizationID, preexisting.ID); err != nil {
-		t.Fatal("preexisting user not added to org")
 	}
 }
 

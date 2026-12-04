@@ -113,3 +113,18 @@ func OAuthCodeChallengeForTest(verifier string) string { return crypto.CodeChall
 func SetAPITokenClockForTest(a *theauth.TheAuth, now func() time.Time) {
 	testhooks.SetAPITokenClock(a, now)
 }
+
+// FlushSigninNoticesForTest waits for pending notice deliveries.
+func FlushSigninNoticesForTest(a *theauth.TheAuth) { testhooks.FlushSigninNotices(a) }
+
+// FlushEmailChangeForTest waits for pending email change deliveries.
+func FlushEmailChangeForTest(a *theauth.TheAuth) {
+	if a != nil {
+		testhooks.FlushEmailChange(a)
+	}
+}
+
+// SetSessionClockForTest replaces the clock of session validation and persistent sessions.
+func SetSessionClockForTest(a *theauth.TheAuth, now func() time.Time) {
+	testhooks.SetSessionClock(a, now)
+}

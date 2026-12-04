@@ -95,6 +95,10 @@ type jarClaims struct {
 	Prompt              string `json:"prompt,omitempty"`
 
 	AuthorizationDetails json.RawMessage `json:"authorization_details,omitempty"`
+
+	// Present only so a nested reference can be refused (RFC 9101 section 4).
+	Request    json.RawMessage `json:"request,omitempty"`
+	RequestURI json.RawMessage `json:"request_uri,omitempty"`
 }
 
 // ParseRequestObject validates and decodes a JAR request object and returns the authorize request it carries.
@@ -178,6 +182,14 @@ func (s *Service) ParseRequestObject(ctx interface{ Done() <-chan struct{} }, ra
 
 	if claims.Aud != issuer {
 		return AuthorizeRequest{}, fmt.Errorf("%w: request object aud %q must equal issuer %q", models.ErrOAuthInvalidRequest, claims.Aud, issuer)
+	}
+
+	if claims.Request != nil || claims.RequestURI != nil {
+		return AuthorizeRequest{}, fmt.Errorf("%w: request object must not carry request or request_uri", models.ErrOAuthInvalidRequest)
+	}
+	// The signer may only ask for itself.
+	if claims.ClientID != "" && claims.ClientID != clientID {
+		return AuthorizeRequest{}, fmt.Errorf("%w: request object client_id does not match", models.ErrOAuthInvalidRequest)
 	}
 
 	return AuthorizeRequest{

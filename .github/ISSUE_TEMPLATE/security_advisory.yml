@@ -25,11 +25,9 @@ body:
         - The version(s) affected
         - Any suggested mitigation you have already identified
 
-        ## Response SLA
+        ## What to expect
 
-        - Acknowledgement: within 48 hours
-        - High-severity triage and fix: within 14 days
-        - Moderate-severity triage and fix: within 30 days
+        Reports are handled on a best effort basis. There is no formal SLA.
 
         ## Disclosure policy
 

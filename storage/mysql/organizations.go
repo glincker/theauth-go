@@ -20,8 +20,8 @@ VALUES (?, ?, ?, ?, ?)`,
 		ulidToBytes(o.ID),
 		o.Name,
 		strings.ToLower(o.Slug),
-		timeUTC(o.CreatedAt),
-		timeUTC(o.UpdatedAt),
+		timeUTCOrNow(o.CreatedAt),
+		timeUTCOrNow(o.UpdatedAt),
 	)
 	if err != nil {
 		if isMySQL1062(err) {
@@ -83,10 +83,17 @@ UPDATE organizations SET name = ?, slug = ?, updated_at = ? WHERE id = ?`,
 }
 
 func (s *Store) DeleteOrganization(ctx context.Context, id theauth.ULID) error {
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM organizations WHERE id = ?`,
-		ulidToBytes(id),
-	)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	oid := ulidToBytes(id)
+	if err := deleteClientGrants(ctx, tx,
+		`c.owner_organization_id = ? OR c.owner_agent_id IN (SELECT a.id FROM agents a WHERE a.organization_id = ?)`, oid, oid); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM organizations WHERE id = ?`, oid)
 	if err != nil {
 		return err
 	}
@@ -94,7 +101,7 @@ func (s *Store) DeleteOrganization(ctx context.Context, id theauth.ULID) error {
 	if n == 0 {
 		return storage.ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func scanOrg(row interface{ Scan(...interface{}) error }) (theauth.Organization, error) {

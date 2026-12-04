@@ -119,6 +119,39 @@ type Input struct {
 	SessionTTL  time.Duration
 	IdleTimeout time.Duration
 
+	// PersistentEnabled reports Config.PersistentSessions; the durations have defaults applied.
+	PersistentEnabled  bool
+	PersistentIdle     time.Duration
+	PersistentAbsolute time.Duration
+
+	// ConnectedAppsEnabled reports Config.ConnectedApps; the others describe what revocation can reach.
+	ConnectedAppsEnabled  bool
+	ConnectedAppsConsent  bool
+	ConnectedAppsDenylist bool
+	ConnectedAppsNoSkew   bool
+	// SigninNoticesUndeliverable is true when SigninNotices has neither Notify nor a real sender.
+	SigninNoticesUndeliverable bool
+	// EmailChangeEnabled reports Config.EmailChange; the others describe what its links can do.
+	EmailChangeEnabled       bool
+	EmailChangeUndeliverable bool
+	EmailChangeNoForcedReset bool
+	// SSODomainsEnabled reports Config.SSODomains.
+	SSODomainsEnabled         bool
+	SSODomainsRequireVerified bool
+
+	// WebAuthnSignalUnknown reports WebAuthnConfig.SignalUnknownCredentials.
+	WebAuthnSignalUnknown bool
+
+	// CaptchaFailOpen is true when Config.Captcha lets requests through during a provider outage.
+	CaptchaFailOpen bool
+	// CaptchaNoHostname is true when Config.Captcha does not pin the solving hostname.
+	CaptchaNoHostname bool
+
+	// AuthZENUnlimited is true when an AuthZEN decision point was mounted with no rate limit.
+	AuthZENUnlimited bool
+	// AuthZENNoAuthorize is true when one was mounted without an Authorize hook.
+	AuthZENNoAuthorize bool
+
 	TokensKnown        bool
 	TokensNoExpiry     int
 	TokensBeyondYear   int

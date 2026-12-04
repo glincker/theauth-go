@@ -14,4 +14,6 @@
 //
 // The package never logs a token and never puts one in an error, an audit
 // event or a String method.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package tokenvault

@@ -112,7 +112,6 @@ specs:
 - RFC 6750 Bearer Token Usage (WWW-Authenticate, error codes).
 - RFC 7517 JSON Web Key.
 - RFC 7591 OAuth 2.0 Dynamic Client Registration.
-- RFC 7592 OAuth 2.0 Dynamic Client Registration Management.
 - RFC 7636 PKCE (S256 only, mandatory).
 - RFC 7662 OAuth 2.0 Token Introspection.
 - RFC 7807 Problem Details for HTTP APIs (admin surface).

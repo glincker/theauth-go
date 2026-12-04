@@ -15,6 +15,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/password"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 	"github.com/go-chi/chi/v5"
@@ -183,10 +184,14 @@ func (a *TheAuth) RevokeOwnedSession(ctx context.Context, userID, sessionID ULID
 	if s.UserID != userID {
 		return fmt.Errorf("theauth: load session: %w", ErrStorageNotFound)
 	}
+	ferr := a.endFamilyForSession(ctx, sessionID, persist.ReasonRevoked)
 	if err := a.storage.RevokeSession(ctx, sessionID); err != nil {
-		return fmt.Errorf("theauth: revoke session: %w", err)
+		return errors.Join(ferr, fmt.Errorf("theauth: revoke session: %w", err))
 	}
 	a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "session", ID: sessionID.String()}, nil)
+	if ferr != nil {
+		return fmt.Errorf("theauth: end remembered device: %w", ferr)
+	}
 	return nil
 }
 
@@ -195,11 +200,18 @@ func (a *TheAuth) RevokeOtherSessions(ctx context.Context, userID, keep ULID) (i
 	if a.sx.mgmt == nil {
 		return 0, missingCapability("SessionManagementStorage")
 	}
+	var ferr error
+	if a.persist != nil {
+		_, ferr = a.persist.svc.RevokeUser(ctx, userID, keep, persist.ReasonRevoked)
+	}
 	n, err := a.sx.mgmt.RevokeOtherUserSessions(ctx, userID, keep)
 	if err != nil {
-		return 0, fmt.Errorf("theauth: revoke other sessions: %w", err)
+		return 0, errors.Join(ferr, fmt.Errorf("theauth: revoke other sessions: %w", err))
 	}
 	a.EmitAudit(ctx, "session.revoked_others", TargetRef{Type: "user", ID: userID.String()}, map[string]any{"count": n})
+	if ferr != nil {
+		return n, fmt.Errorf("theauth: end other remembered devices: %w", ferr)
+	}
 	return n, nil
 }
 
@@ -229,9 +241,23 @@ func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Sessi
 	if len(old.AuthMethods) > 0 {
 		rctx = models.WithAuthRecord(rctx, old.AuthTime, old.AuthMethods...)
 	}
+	// A remembered session keeps its device: the family moves to the replacement instead of a
+	// second family starting.
+	remembered := false
+	if a.persist != nil {
+		if _, ferr := a.persist.svc.BySession(ctx, old.ID); ferr == nil {
+			remembered, rctx = true, withoutRemember(rctx)
+		}
+	}
 	tok, ns, err := a.issueSession(rctx, *user, old.UserAgent, old.IP)
 	if err != nil {
 		return "", Session{}, fmt.Errorf("theauth: rotate session: issue: %w", err)
+	}
+	if remembered {
+		if err := a.persist.svc.Rebind(ctx, old.ID, ns.ID); err != nil {
+			_ = a.storage.RevokeSession(ctx, ns.ID)
+			return "", Session{}, fmt.Errorf("theauth: rotate session: %w", err)
+		}
 	}
 	if err := a.storage.RevokeSession(ctx, old.ID); err != nil {
 		_ = a.storage.RevokeSession(ctx, ns.ID)
@@ -267,14 +293,23 @@ func (a *TheAuth) ChangePassword(ctx context.Context, cur Session, currentPasswo
 		return "", fmt.Errorf("theauth: change password: store: %w", err)
 	}
 	a.passwordChanged(ctx, cur.UserID)
+	a.dropPendingAfterPassword(ctx, cur.UserID)
+	ferr := a.endFamiliesForUser(ctx, cur.UserID, persist.ReasonPassword)
 	if err := a.storage.RevokeUserSessions(ctx, cur.UserID); err != nil {
-		return "", fmt.Errorf("theauth: change password: revoke sessions: %w", err)
+		return "", errors.Join(ferr, fmt.Errorf("theauth: change password: revoke sessions: %w", err))
 	}
 	user, err := a.storage.UserByID(ctx, cur.UserID)
 	if err != nil {
-		return "", fmt.Errorf("theauth: change password: load user: %w", err)
+		return "", errors.Join(ferr, fmt.Errorf("theauth: change password: load user: %w", err))
 	}
-	tok, _, err := a.issueSession(models.WithAuthMethods(ctx, AMRPassword), *user, cur.UserAgent, cur.IP)
+	if ferr != nil {
+		// The password did change, so its events still fire; no replacement session is issued.
+		a.EmitAudit(ctx, "password.changed", TargetRef{Type: "user", ID: cur.UserID.String()}, nil)
+		a.fireOnPasswordChange(ctx, user)
+		return "", fmt.Errorf("theauth: change password: end remembered devices: %w", ferr)
+	}
+	// The replacement session is not remembered: a password change ends every device.
+	tok, _, err := a.issueSession(withoutRemember(models.WithAuthMethods(ctx, AMRPassword)), *user, cur.UserAgent, cur.IP)
 	if err != nil {
 		return "", fmt.Errorf("theauth: change password: issue session: %w", err)
 	}
@@ -418,6 +453,27 @@ func (a *TheAuth) lastAuthAt(s *Session) time.Time {
 	return t
 }
 
+// recentSession reloads the caller's session and requires it to be live, fully authenticated and
+// authenticated no longer than maxAge ago.
+func (a *TheAuth) recentSession(ctx context.Context, sess Session, maxAge time.Duration) (*Session, error) {
+	cur, err := a.storage.SessionByID(ctx, sess.ID)
+	if errors.Is(err, ErrStorageNotFound) {
+		return nil, ErrSessionExpired
+	}
+	if err != nil {
+		return nil, fmt.Errorf("theauth: load session: %w", err)
+	}
+	now := a.sessionSvc.Now()
+	if cur.UserID != sess.UserID || cur.RevokedAt != nil || !cur.ExpiresAt.After(now) ||
+		(cur.AuthLevel != "" && cur.AuthLevel != AuthLevelFull) {
+		return nil, ErrSessionExpired
+	}
+	if now.Sub(a.lastAuthAt(cur)) > maxAge {
+		return nil, NewError(CodeReauthRequired, "recent authentication required", nil)
+	}
+	return cur, nil
+}
+
 // RequireRecentAuth rejects with 403 auth.recent_auth_required unless the session logged in or
 // stepped up within maxAge.
 func (a *TheAuth) RequireRecentAuth(maxAge time.Duration) func(http.Handler) http.Handler {
@@ -552,7 +608,8 @@ func (a *TheAuth) ConsumeSessionLink(ctx context.Context, token, userAgent, ip s
 		return "", Session{}, ErrSessionLinkInvalid
 	}
 	// Session links are not interactive sign-ins, so no auth record or AuthTime is written.
-	tok, sess, err := a.sessionSvc.IssueWith(models.WithAuthRecord(ctx, time.Time{}), *user, session.IssueOptions{
+	// Token-minted sessions are never remembered, whatever the caller's context says.
+	tok, sess, err := a.sessionSvc.IssueWith(withoutRemember(models.WithAuthRecord(ctx, time.Time{})), *user, session.IssueOptions{
 		UserAgent: userAgent, IP: ip, CredentialID: link.CredentialID, TTL: link.SessionTTL,
 	})
 	if err != nil {
@@ -697,6 +754,7 @@ func (a *TheAuth) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookie(w, tok)
+	a.clearRememberCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 

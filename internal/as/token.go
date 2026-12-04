@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/crypto"
@@ -126,7 +127,11 @@ func (s *Service) ExchangeAuthorizationCode(ctx context.Context, req TokenReques
 	if err != nil {
 		return TokenResponse{}, err
 	}
+	if err := s.checkGrant(ctx, &codeRow.UserID, client.ClientID, codeRow.CreatedAt, models.ErrOAuthInvalidGrant); err != nil {
+		return TokenResponse{}, err
+	}
 	return s.mintAccessAndRefresh(ctx, mintInput{
+		Evidence:             codeRow.CreatedAt,
 		ClientID:             client.ClientID,
 		UserID:               &codeRow.UserID,
 		Scope:                scope,
@@ -175,6 +180,10 @@ func (s *Service) RefreshAccessToken(ctx context.Context, req TokenRequest) (res
 	if !rt.ExpiresAt.After(time.Now()) {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
+	// Checked before the token is consumed, so a failed watermark read does not burn it.
+	if err := s.checkGrant(ctx, rt.UserID, rt.ClientID, rt.IssuedAt, models.ErrOAuthInvalidGrant); err != nil {
+		return TokenResponse{}, err
+	}
 	resource := rt.Resource
 	if req.Resource != "" && !s.resourceMatchesGrant(req.Resource, resource) {
 		return TokenResponse{}, models.ErrOAuthInvalidResource
@@ -214,6 +223,7 @@ func (s *Service) RefreshAccessToken(ctx context.Context, req TokenRequest) (res
 		return TokenResponse{}, fmt.Errorf("revoke prior refresh: %w", err)
 	}
 	return s.mintAccessAndRefresh(ctx, mintInput{
+		Evidence:             rt.IssuedAt,
 		ClientID:             client.ClientID,
 		UserID:               rt.UserID,
 		Scope:                scope,
@@ -253,6 +263,9 @@ type mintInput struct {
 	// Nonce and SessionID feed the ID token: the authorize nonce and the browser session the grant came from.
 	Nonce     string
 	SessionID string
+	// Evidence is when the authorization behind a user grant was given, compared with the
+	// connected apps watermark.
+	Evidence time.Time
 }
 
 // mintAccessAndRefresh signs a fresh access token and stores a hashed refresh token in the same
@@ -346,6 +359,14 @@ func (s *Service) mintAccessAndRefresh(ctx context.Context, in mintInput) (Token
 	if err := s.Storage.InsertRefreshToken(ctx, rt); err != nil {
 		return TokenResponse{}, fmt.Errorf("insert refresh token: %w", err)
 	}
+	// Rechecked after the rows exist: a revocation racing this mint either sees them or is seen here.
+	if err := s.checkGrant(ctx, in.UserID, in.ClientID, in.Evidence, models.ErrOAuthInvalidGrant); err != nil {
+		if rerr := s.Storage.RevokeRefreshTokenFamily(context.WithoutCancel(ctx), familyID, connectedRevokeNote); rerr != nil {
+			slog.Warn("theauth: revoke of a discarded refresh family failed", "err", rerr.Error())
+		}
+		s.discardAccessToken(ctx, access, jti, accessExp)
+		return TokenResponse{}, err
+	}
 	resp := TokenResponse{
 		AccessToken:          access,
 		TokenType:            tokenType,
@@ -395,6 +416,8 @@ func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret
 		}
 		s.observeCacheMiss("oauth_client")
 	}
+	// Taken before the lookup: a rotation that invalidates the entry meanwhile makes PutAt a no-op.
+	tok := s.clientAuthCache.Begin(clientID)
 	client, err := s.ResolveClient(ctx, clientID)
 	if err != nil {
 		return nil, models.ErrOAuthInvalidClient
@@ -418,7 +441,7 @@ func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret
 			// throttle them, and a rotated secret cannot be poisoned by an old entry.
 			return nil, models.ErrOAuthInvalidClient
 		}
-		s.clientAuthCache.Put(clientID, clientSecret, client)
+		s.clientAuthCache.PutAt(clientID, clientSecret, client, tok)
 		s.updateCacheSizeGauge()
 		return client, nil
 	case models.ClientAuthPrivateKeyJWT, models.ClientAuthClientSecretJWT:
@@ -432,9 +455,9 @@ func (s *Service) AuthenticateClient(ctx context.Context, clientID, clientSecret
 
 // AuthenticateClientFromRequest routes to AuthenticateClientJWT when the request carries a
 // client_assertion_type, and to AuthenticateClient otherwise.
-func (s *Service) AuthenticateClientFromRequest(ctx context.Context, req TokenRequest, tokenEndpointURL string) (*models.OAuthClient, error) {
+func (s *Service) AuthenticateClientFromRequest(ctx context.Context, req TokenRequest, audiences ...string) (*models.OAuthClient, error) {
 	if req.ClientAssertionType == models.ClientAssertionTypeJWTBearer && req.ClientAssertion != "" {
-		return s.AuthenticateClientJWT(ctx, req.ClientID, req.ClientAssertion, tokenEndpointURL)
+		return s.AuthenticateClientJWT(ctx, req.ClientID, req.ClientAssertion, audiences...)
 	}
 	return s.AuthenticateClient(ctx, req.ClientID, req.ClientSecret)
 }

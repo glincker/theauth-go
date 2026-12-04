@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -264,6 +265,19 @@ func parseSAMLConfig(cfg *SAMLConfig) (samlParsed, error) {
 func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp samlParsed) error {
 	// Audit is wired first so constructors taking an audit.Emitter receive the live writer.
 	if cfg.Audit != nil {
+		hasher, err := internalaudit.NewInputHasher(cfg.Audit.InputHashKey)
+		if err != nil {
+			return fmt.Errorf("theauth: Config.Audit.InputHashKey: %w", err)
+		}
+		if r := cfg.Audit.PseudonymRotation; r != nil {
+			rot, ok := cfg.storageRaw.(AuditPseudonymRotator)
+			if !ok {
+				return errors.New("theauth: Config.Audit.PseudonymRotation needs a storage backend that implements AuditPseudonymRotator")
+			}
+			if err := rot.SetAuditPseudonymRotation(*r); err != nil {
+				return fmt.Errorf("theauth: Config.Audit.PseudonymRotation: %w", err)
+			}
+		}
 		internalSinks := make([]internalaudit.Sink, len(cfg.Audit.Sinks))
 		for i, s := range cfg.Audit.Sinks {
 			internalSinks[i] = auditSinkAdapter{s}
@@ -276,13 +290,19 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 			DefaultRedactor: internalaudit.Redactor(DefaultRedactor),
 			DrainTimeout:    cfg.Audit.DrainTimeout,
 			Sinks:           internalSinks,
+			InputHasher:     hasher,
 
 			FailClosed:             cfg.Audit.FailClosed,
 			DecisionActionPrefixes: cfg.Audit.DecisionActionPrefixes,
 		})
+		a.auditHasher = hasher
 		a.auditSvc.SetHooks(a.hooks)
 	}
 
+	connectedCfg, err := a.connectedAppsASConfig(&cfg)
+	if err != nil {
+		return err
+	}
 	if cfg.AuthorizationServer != nil {
 		oss := cfg.storageRaw.(OAuthServerStorage)
 		var policy *internalas.AgentPolicy
@@ -303,6 +323,7 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 		}
 		asCfg := asConfigFromRoot(cfg.AuthorizationServer)
 		asCfg.Stores = cfg.Stores
+		asCfg.ConnectedApps = connectedCfg
 		if asCfg.LoginURL == "" {
 			asCfg.LoginURL = a.pathPrefix + "/login"
 		}
@@ -360,8 +381,14 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	permCatalog, permIndex, defaultSeeds := a.permCatalog, a.permIndex, a.defaultRoleSeeds
 	a.sessionSvc = session.New(cfg.Storage, cfg.SessionTTL)
 	a.sx.install(a.sessionSvc)
+	if err := a.setupEmailChange(&cfg); err != nil {
+		return err
+	}
 	a.magicSvc = magiclink.New(cfg.Storage, cfg.EmailSender, cfg.BaseURL, cfg.MagicLinkTTL, a.sessionSvc, a)
 	a.magicSvc.SetPathPrefix(a.pathPrefix)
+	if a.emailChange != nil {
+		a.magicSvc.SetReserved(a.emailReserved)
+	}
 	a.scimSvc = internalscim.NewService(cfg.Storage, scimConfigFromRoot(cfg.SCIM))
 	a.orgsSvc = organizations.New(cfg.Storage, orgsConfigFromRoot(cfg.Organizations))
 	a.rbacSvc = rbac.New(cfg.Storage, rbacConfigFromValidated(cfg.RBAC, permCatalog, permIndex, defaultSeeds), a)
@@ -393,6 +420,20 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	if err := a.setupLifecycle(&cfg); err != nil {
 		return err
 	}
+	if err := a.setupPersistentSessions(&cfg); err != nil {
+		return err
+	}
+	if err := a.setupSigninNotices(&cfg); err != nil {
+		return err
+	}
+	if err := a.setupDataExport(&cfg); err != nil {
+		return err
+	}
+	captchaExt, err := newCaptchaExt(cfg.Captcha)
+	if err != nil {
+		return err
+	}
+	a.captcha = captchaExt
 	if err := a.setupSharedSignals(&cfg); err != nil {
 		return err
 	}
@@ -421,12 +462,19 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	if a.devices != nil {
 		pwCfg.Devices = a.devices
 	}
+	if a.emailChange != nil {
+		pwCfg.Reserved, pwCfg.RecheckResetAddress = a.emailReserved, true
+	}
 	pwSvc, err := password.NewService(cfg.Storage, cfg.EmailSender, a.sessionSvc, a.magicSvc, a.totpSvc, a, pwCfg)
 	if err != nil {
 		return err
 	}
 	a.passwordSvc = pwSvc
-	waSvc, err := internalwebauthn.NewService(cfg.Storage, a.sessionSvc, a, webauthnConfigFromRoot(cfg.WebAuthn))
+	waCfg := webauthnConfigFromRoot(cfg.WebAuthn)
+	if waCfg != nil {
+		waCfg.Now = a.sessionSvc.Now
+	}
+	waSvc, err := internalwebauthn.NewService(cfg.Storage, a.sessionSvc, a, waCfg)
 	if err != nil {
 		return err
 	}
@@ -441,7 +489,16 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 			samlCfg.Tracker = internalsaml.NewKVTracker(cfg.Stores.Cache)
 		}
 	}
+	if err := a.setupSSODomains(&cfg); err != nil {
+		return err
+	}
+	if samlCfg != nil && a.ssoDomains != nil && a.ssoDomains.cfg.RequireVerified {
+		samlCfg.EmailGate = a.ssoDomains.svc.RequireVerifiedEmail
+	}
 	a.samlSvc = internalsaml.NewService(cfg.Storage, a.sessionSvc, a, samlCfg)
+	if a.emailChange != nil {
+		a.samlSvc.SetReserved(a.emailReserved)
+	}
 
 	// The OAuth GC goroutine starts inside internal/oauth, so no separate Start call is needed.
 	if len(providers) > 0 || cfg.ProviderResolver != nil {
@@ -475,6 +532,9 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 		)
 		a.providerReg = internaloauth.NewRegistry(providers, cfg.ProviderResolver, cfg.ProviderResolverFirst, cfg.ProviderResolverTTL)
 		a.oauthSvc.SetLookup(a.providerReg)
+		if a.emailChange != nil {
+			a.oauthSvc.SetReserved(a.emailReserved)
+		}
 	}
 
 	// Identity linking is always constructed; mountAccount decides whether its HTTP endpoints are exposed.
@@ -548,6 +608,10 @@ func webauthnConfigFromRoot(c *WebAuthnConfig) *internalwebauthn.Config {
 		AAGUIDDenylist:              append([]string(nil), c.AAGUIDDenylist...),
 		AuthenticatorNames:          c.AuthenticatorNames,
 		AuthenticatorName:           c.AuthenticatorName,
+
+		AllowConditionalCreate:   c.AllowConditionalCreate,
+		SignalUnknownCredentials: c.SignalUnknownCredentials,
+		ConditionalCreateWindow:  c.ConditionalCreateWindow,
 	}
 }
 
@@ -603,6 +667,7 @@ func asConfigFromRoot(c *AuthorizationServerConfig) internalas.Config {
 		RegistrationTokens:             append([]string(nil), c.RegistrationTokens...),
 		RegistrationRateLimitPerMinute: c.RegistrationRateLimitPerMinute,
 		IntrospectionCacheTTL:          c.IntrospectionCacheTTL,
+		IntrospectionCacheMaxEntries:   c.IntrospectionCacheMaxEntries,
 		SubjectActiveCacheTTL:          c.SubjectActiveCacheTTL,
 		Clock:                          c.Clock,
 		LoginURL:                       c.LoginURL,

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/jwt"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/signals"
 	oklogulid "github.com/oklog/ulid/v2"
 )
@@ -108,7 +109,7 @@ func (a *TheAuth) setupSharedSignals(cfg *Config) error {
 		Signer: signer, Store: c.Store, Authenticate: c.Authenticate,
 		AllowPrivateNetworks: c.AllowPrivateNetworks, AllowInsecureHTTP: c.AllowInsecureHTTP,
 		MaxAttempts: c.MaxAttempts, BackoffBase: c.BackoffBase, BackoffMax: c.BackoffMax,
-		Logger: slog.Default(),
+		Logger: slog.Default(), ExtraEvents: extraSignalEvents(cfg),
 	})
 	if err != nil {
 		return err
@@ -134,12 +135,13 @@ func (a *TheAuth) setupSharedSignals(cfg *Config) error {
 					if err != nil {
 						return err
 					}
+					ferr := a.endFamiliesForUser(ctx, id, persist.ReasonRevoked)
 					if err := a.storage.RevokeUserSessions(ctx, id); err != nil {
-						return err
+						return errors.Join(ferr, err)
 					}
 					a.EmitAudit(ctx, "session.revoked", TargetRef{Type: "user", ID: userID},
 						map[string]any{"scope": "all", "via": sharedSignalsVia})
-					return nil
+					return ferr
 				},
 			}))
 		}
@@ -156,6 +158,13 @@ func (a *TheAuth) setupSharedSignals(cfg *Config) error {
 	}
 	a.signalsSvc = ss
 	return nil
+}
+
+func extraSignalEvents(cfg *Config) []string {
+	if cfg.EmailChange == nil {
+		return nil
+	}
+	return []string{signals.EventIdentifierChanged}
 }
 
 func (a *TheAuth) resolveSignalUser(ctx context.Context, r *SharedSignalsReceiverConfig, sub signals.Subject) (ULID, bool, error) {

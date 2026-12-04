@@ -13,6 +13,8 @@
 // You can also implement any of the interfaces yourself. The memory adapter
 // keeps today's single-process behavior; with more than one replica pick a
 // shared adapter so limits and replay protection hold across instances.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package kv
 
 import (

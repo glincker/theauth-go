@@ -3,6 +3,8 @@ package memory
 import (
 	"bytes"
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,7 +14,11 @@ import (
 )
 
 type Store struct {
-	mu             sync.RWMutex
+	mu sync.RWMutex
+	// notices backs KnownDeviceStorage under its own lock.
+	notices signinNotices
+	// families backs PersistentSessionStorage under its own lock.
+	families       families
 	users          map[theauth.ULID]theauth.User
 	sessions       map[theauth.ULID]theauth.Session
 	magicLinks     map[theauth.ULID]theauth.MagicLink
@@ -49,13 +55,19 @@ type Store struct {
 	devauth devAuthState
 	iotdev  iotDeviceState
 	opaque  opaqueState
+	// Connected app revocation watermarks; see memory_connected_apps.go.
+	grants grantState
 	// Account lifecycle state; see memory_lifecycle.go.
 	acctState map[theauth.ULID]theauth.AccountState
 	trusted   map[theauth.ULID]theauth.TrustedDevice
+	// ssoDomains backs SSODomainStorage; see memory_sso_domains.go.
+	ssoDomains map[theauth.ULID]theauth.SSODomain
+	// emailChanges backs EmailChangeStorage, keyed by token hash; see memory_email_change.go.
+	emailChanges map[string]theauth.EmailChangeRecord
 }
 
 func New() *Store {
-	return &Store{
+	s := &Store{
 		users:          map[theauth.ULID]theauth.User{},
 		sessions:       map[theauth.ULID]theauth.Session{},
 		magicLinks:     map[theauth.ULID]theauth.MagicLink{},
@@ -67,11 +79,24 @@ func New() *Store {
 		recoveryCodes:  map[theauth.ULID]theauth.RecoveryCode{},
 		totpSteps:      map[theauth.ULID]int64{},
 	}
+	// Built here because reads reach these under a read lock or none, where lazy setup races.
+	s.ensureV07()
+	s.ensureV10()
+	s.ensureV20()
+	s.ensureCIBA()
+	return s
 }
 
 func (s *Store) CreateUser(_ context.Context, u theauth.User) (theauth.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The SQL backends hold a unique index on the lower cased email. Enforce the same here so two
+	// concurrent sign ups cannot both create the account.
+	for id, existing := range s.users {
+		if id != u.ID && strings.EqualFold(existing.Email, u.Email) {
+			return theauth.User{}, errors.New("memory: email already registered")
+		}
+	}
 	s.users[u.ID] = u
 	return u, nil
 }

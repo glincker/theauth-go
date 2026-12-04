@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -45,14 +46,15 @@ func DoctorFindingIDs() []string {
 		DoctorAgentTokenLong, DoctorTokensUnpruned, DoctorSessionsUnpruned, DoctorEncryptionKey,
 		DoctorAuditSink, DoctorWebAuthnRPID, DoctorRedirectAllowList,
 		DoctorSAMLTracker, DoctorCORSLoose,
-	}, cookieFindingIDs()...)
+	}, slices.Concat(cookieFindingIDs(), persistentFindingIDs(), connectedFindingIDs(), signinNoticeFindingIDs(), authzenFindingIDs(), captchaFindingIDs(), webauthnFindingIDs(), emailChangeFindingIDs(), ssoDomainsFindingIDs())...)
 }
 
 var doctorChecks = []func(Input) []Finding{
 	checkSignupOpen, checkBootstrap, checkTrustedProxies, checkSecureCookie, checkCSRF,
 	checkThrottle, checkPasswordPolicy, checkMFA, checkSessionLifetime, checkTokens,
 	checkUnpruned, checkEncryptionKey, checkAudit, checkWebAuthnRPID, checkRedirects,
-	checkSAMLTracker, checkCORS, checkCookies, checkSecurityHeaders,
+	checkSAMLTracker, checkCORS, checkCookies, checkSecurityHeaders, checkPersistentSessions,
+	checkConnectedApps, checkSigninNotices, checkAuthZEN, checkCaptcha, checkWebAuthnUnknownSignal, checkEmailChange, checkSSODomains,
 }
 
 func checkSignupOpen(in Input) []Finding {

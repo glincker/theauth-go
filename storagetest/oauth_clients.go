@@ -102,6 +102,8 @@ func testOAuthClients(t *testing.T, store theauth.OAuthServerStorage) {
 			BackchannelLogoutURI:             "https://rp.example.com/bc-logout",
 			BackchannelLogoutSessionRequired: true,
 			CreatedAt:                        time.Now(),
+
+			RequirePushedAuthorizationRequests: true,
 		})
 		if err != nil {
 			t.Fatalf("InsertOAuthClient: %v", err)
@@ -111,7 +113,7 @@ func testOAuthClients(t *testing.T, store theauth.OAuthServerStorage) {
 			t.Fatal(err)
 		}
 		if got.SubjectType != theauth.SubjectTypePairwise || got.BackchannelLogoutURI != "https://rp.example.com/bc-logout" ||
-			!got.BackchannelLogoutSessionRequired || len(got.PostLogoutRedirectURIs) != 1 {
+			!got.BackchannelLogoutSessionRequired || len(got.PostLogoutRedirectURIs) != 1 || !got.RequirePushedAuthorizationRequests {
 			t.Fatalf("oidc metadata lost: %+v", got)
 		}
 		got.SubjectType = ""

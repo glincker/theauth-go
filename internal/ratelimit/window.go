@@ -71,23 +71,29 @@ func NewWindowLimiter(w Window, maxKeys int, now func() time.Time) *WindowLimite
 
 // Allow spends one unit for key under the default budget.
 func (l *WindowLimiter) Allow(key string) (bool, time.Duration) {
-	return l.take(key, l.win, false)
+	return l.take(key, l.win, false, 1)
+}
+
+// AllowN spends n units for key under the default budget, all or nothing. n over
+// the burst is always refused.
+func (l *WindowLimiter) AllowN(key string, n int) (bool, time.Duration) {
+	return l.take(key, l.win, false, n)
 }
 
 // AllowWith spends one unit for key under w, replacing the key's bucket when w
 // differs from the one it was built with.
 func (l *WindowLimiter) AllowWith(key string, w Window) (bool, time.Duration) {
-	return l.take(key, w.normalized(), false)
+	return l.take(key, w.normalized(), false, 1)
 }
 
 // AllowCurrent spends one unit for key under the budget the key last used,
 // or the default budget for a key not seen yet. Callers that cannot resolve a
 // per key override use it so they never reset an overridden bucket.
 func (l *WindowLimiter) AllowCurrent(key string) (bool, time.Duration) {
-	return l.take(key, l.win, true)
+	return l.take(key, l.win, true, 1)
 }
 
-func (l *WindowLimiter) take(key string, w Window, keepExisting bool) (bool, time.Duration) {
+func (l *WindowLimiter) take(key string, w Window, keepExisting bool, n int) (bool, time.Duration) {
 	if l == nil || key == "" || !w.Enabled() {
 		if !keepExisting || l == nil || key == "" {
 			return true, 0
@@ -116,7 +122,7 @@ func (l *WindowLimiter) take(key string, w Window, keepExisting bool) (bool, tim
 	}
 	e.last = now
 	l.mu.Unlock()
-	r := e.lim.ReserveN(now, 1)
+	r := e.lim.ReserveN(now, n)
 	if !r.OK() {
 		return false, w.Per
 	}

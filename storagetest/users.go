@@ -38,6 +38,8 @@ func testUsers(t *testing.T, store theauth.UserStorage) {
 		}
 	})
 
+	t.Run("DirectoryFieldsRoundTrip", func(t *testing.T) { testUserDirectoryFields(t, store) })
+
 	t.Run("FetchByEmail", func(t *testing.T) {
 		u := theauth.User{
 			ID:        newID(),
@@ -100,4 +102,51 @@ func testUsers(t *testing.T, store theauth.UserStorage) {
 			t.Fatalf("want ErrNotFound for unknown user, got %v", err)
 		}
 	})
+}
+
+// testUserDirectoryFields checks that the fields SCIM and SAML set on create come back from every
+// way of reading the user.
+func testUserDirectoryFields(t *testing.T, store theauth.UserStorage) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	want := theauth.User{
+		ID: newID(), Email: "user-directory@storagetest.example", Name: "Dir User",
+		ExternalID: "ext-directory", GivenName: "Given", FamilyName: "Family", DisplayName: "Given Family",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	check := func(label string, got *theauth.User, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if got.ExternalID != want.ExternalID || got.GivenName != want.GivenName ||
+			got.FamilyName != want.FamilyName || got.DisplayName != want.DisplayName {
+			t.Fatalf("%s directory fields = %q %q %q %q", label, got.ExternalID, got.GivenName, got.FamilyName, got.DisplayName)
+		}
+	}
+	created, err := store.CreateUser(ctx, want)
+	check("CreateUser", &created, err)
+	byID, err := store.UserByID(ctx, want.ID)
+	check("UserByID", byID, err)
+	byEmail, err := store.UserByEmail(ctx, want.Email)
+	check("UserByEmail", byEmail, err)
+	if ps, ok := store.(theauth.PasswordStorage); ok {
+		u, _, err := ps.UserByEmailWithPassword(ctx, want.Email)
+		check("UserByEmailWithPassword", u, err)
+	}
+	joined, ok := store.(interface {
+		theauth.SessionStorage
+		SessionAndUserByTokenHash(ctx context.Context, hash []byte) (*theauth.Session, *theauth.User, error)
+	})
+	if !ok {
+		return
+	}
+	hash := sha256Hash([]byte("user-directory-session"))
+	if _, err := joined.CreateSession(ctx, theauth.Session{
+		ID: newID(), UserID: want.ID, TokenHash: hash, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	_, u, err := joined.SessionAndUserByTokenHash(ctx, hash)
+	check("SessionAndUserByTokenHash", u, err)
 }

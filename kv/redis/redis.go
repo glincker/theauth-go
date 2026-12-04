@@ -3,6 +3,8 @@
 // The package needs one method from your client: Eval. Wrapping go-redis takes
 // about ten lines (see the Client doc comment). All operations are single Lua
 // scripts, so they are atomic and need no extra round trips.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 package redis
 
 import (

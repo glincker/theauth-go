@@ -10,6 +10,7 @@ import (
 
 	"github.com/glincker/theauth-go/v2"
 	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/storage"
 	sqlcgen "github.com/glincker/theauth-go/v2/storage/postgres/sqlc"
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,8 @@ var _ storage.Storage = (*Store)(nil)
 type Store struct {
 	pool *pgxpool.Pool
 	q    *sqlcgen.Queries
+	// rot is the audit pseudonym rotation policy, off by default.
+	rot audit.RotationState
 }
 
 // New constructs a Store using the given pgxpool.Pool.
@@ -84,6 +87,10 @@ func rowToUser(r sqlcgen.User) theauth.User {
 		AvatarURL:       r.AvatarUrl,
 		CreatedAt:       tsToTime(r.CreatedAt),
 		UpdatedAt:       tsToTime(r.UpdatedAt),
+		ExternalID:      r.ExternalID,
+		GivenName:       r.GivenName,
+		FamilyName:      r.FamilyName,
+		DisplayName:     r.DisplayName,
 	}
 }
 
@@ -140,6 +147,11 @@ func (s *Store) CreateUser(ctx context.Context, u theauth.User) (theauth.User, e
 		AvatarUrl: u.AvatarURL,
 		CreatedAt: timeToTs(u.CreatedAt),
 		UpdatedAt: timeToTs(u.UpdatedAt),
+
+		ExternalID:  u.ExternalID,
+		GivenName:   u.GivenName,
+		FamilyName:  u.FamilyName,
+		DisplayName: u.DisplayName,
 	})
 	if err != nil {
 		return theauth.User{}, err
@@ -257,6 +269,10 @@ func (s *Store) UserByEmailWithPassword(ctx context.Context, email string) (*the
 		AvatarURL:       row.AvatarUrl,
 		CreatedAt:       tsToTime(row.CreatedAt),
 		UpdatedAt:       tsToTime(row.UpdatedAt),
+		ExternalID:      row.ExternalID,
+		GivenName:       row.GivenName,
+		FamilyName:      row.FamilyName,
+		DisplayName:     row.DisplayName,
 	}
 	return &u, row.PasswordHash, nil
 }

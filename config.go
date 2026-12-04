@@ -6,6 +6,7 @@ import (
 	"time"
 
 	internalas "github.com/glincker/theauth-go/v2/internal/as"
+	internalaudit "github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/bootstrap"
 	internaldpop "github.com/glincker/theauth-go/v2/internal/dpop"
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
@@ -98,6 +99,33 @@ type AuditConfig struct {
 
 	// DecisionActionPrefixes overrides the audit action prefixes treated as decision-class for FailClosed.
 	DecisionActionPrefixes []string
+
+	// InputHashKey keys the hashes of input content declared with audit.WithInputs (HMAC-SHA256 under
+	// a subkey derived from this key). Without it the hash is plain SHA-256, which anyone can compute
+	// for a guessable input such as a one word message. At least 16 bytes. Keep it apart from other
+	// secrets, and keep it stable: changing it changes the hash of the same content, so older rows
+	// no longer match a filter built with the new key.
+	InputHashKey []byte
+
+	// PseudonymRotation turns on rotating pseudonyms for the personal ids in the audit chain. The
+	// storage backend must implement AuditPseudonymRotator (memory, sqlite, postgres and mysql do),
+	// otherwise New fails. Rows written before it was turned on keep their stable pseudonym and still
+	// verify.
+	PseudonymRotation *PseudonymRotation
+}
+
+// PseudonymRotation is the rotation policy for audit pseudonyms. PeriodDays is the length of one
+// period in days (at least 1). RetainPeriods is how many older periods keep their secret: 0 means
+// the default of 1, a negative value keeps only the current period.
+type PseudonymRotation = internalaudit.Rotation
+
+// AuditPseudonymRotator is implemented by storage backends that can rotate audit pseudonyms.
+type AuditPseudonymRotator interface {
+	// SetAuditPseudonymRotation turns rotation on with r.
+	SetAuditPseudonymRotation(r PseudonymRotation) error
+	// ShredAuditPseudonyms deletes the period secrets outside the retention window now and returns
+	// the periods shredded. After it nobody can link those periods to any other.
+	ShredAuditPseudonyms(ctx context.Context) ([]int64, error)
 }
 
 // AdminConfig mounts /admin/v1/* on the router passed to Mount when non-nil.
@@ -106,9 +134,21 @@ type AdminConfig struct {
 	PathPrefix string
 }
 
-// OrganizationsConfig is empty for now; a non-nil value turns multi-tenancy on. Future tunables land
-// here without breaking zero-value wiring.
-type OrganizationsConfig struct{}
+// OrganizationsConfig turns multi-tenancy on when non-nil. The zero value is safe.
+type OrganizationsConfig struct {
+	// AuthorizeMemberAttach approves an HTTP request that attaches an existing account to an
+	// organization. Nil refuses, since membership lets the organization's SAML and SCIM manage the
+	// account. Return true only with proof that the account holder agreed. Go calls are not gated.
+	AuthorizeMemberAttach func(ctx context.Context, req MemberAttachRequest) (bool, error)
+}
+
+// MemberAttachRequest describes an HTTP request to attach an existing account to an organization.
+type MemberAttachRequest struct {
+	OrganizationID ULID
+	ActorID        ULID
+	UserID         ULID
+	Role           string
+}
 
 // SAMLConfig wires the Service Provider keypair and base behavior. Per-IdP
 // configuration lives in saml_connections rows, not here.
@@ -179,6 +219,26 @@ type WebAuthnConfig struct {
 	// AuthenticatorName is an optional lookup consulted before
 	// AuthenticatorNames, receiving a lowercase hyphenated AAGUID.
 	AuthenticatorName func(aaguid string) string
+
+	// AllowConditionalCreate lets a conditional create (automatic passkey upgrade, begun with
+	// mediation "conditional") register without user presence, shortly after a password sign-in in
+	// the same session. Every other ceremony still requires it. Default false. It cannot be combined
+	// with RequireUserVerification. See docs/passkey-signals.md.
+	AllowConditionalCreate bool
+
+	// ConditionalCreateWindow is how long after the password sign-in a conditional create is
+	// accepted (default 5 minutes).
+	ConditionalCreateWindow time.Duration
+
+	// SignalsInResponses makes deleting and renaming a passkey answer 200 with {"signals": ...}
+	// (see PasskeySignals) instead of 204 with no body. Default false.
+	SignalsInResponses bool
+
+	// SignalUnknownCredentials answers a passkey login with a credential id the server does not
+	// store with passkey_unknown, so the page can have the provider delete it. Turn it on only when
+	// this server holds every passkey of RPID: another deployment sharing the RP ID may rely on one
+	// it does not know. Default false.
+	SignalUnknownCredentials bool
 }
 
 // CloneWarningPolicy selects the response to a sign count regression.
@@ -206,7 +266,7 @@ type OAuthConflictPayload struct {
 
 // LifecycleHooks lets consumers react to authentication lifecycle events without forking handlers.
 // All fields are optional and run after the underlying operation succeeds, before the response is
-// written. OnSignup, OnSignin, OnPasswordChange, OnMFAEnabled and OnOrgSwitch are observe-only:
+// written. OnSignup, OnSignin, OnPasswordChange, OnMFAEnabled, OnOrgSwitch and OnReportedNotMe are observe-only:
 // errors and panics are logged (and reported to OnHookError) but never fail the request. Gate a
 // signup at the route instead. OnTokenIssued is the only hook that may mutate state: it returns the
 // claims to sign, and an error fails issuance.
@@ -217,6 +277,9 @@ type LifecycleHooks struct {
 	OnMFAEnabled     func(ctx context.Context, user *User, kind MFAKind) error
 	OnTokenIssued    func(ctx context.Context, claims map[string]any) (map[string]any, error)
 	OnOrgSwitch      func(ctx context.Context, user *User, orgID string) error
+	// OnReportedNotMe runs after a user used a "this was not me" link and was signed out everywhere
+	// (Config.SigninNotices). Use it to force a password change or alert staff. Observe-only.
+	OnReportedNotMe func(ctx context.Context, user *User, report SigninReport) error
 	// OnAccountDeleted runs after the delete committed; user is the snapshot taken just before it. It is
 	// observe-only, so errors and panics are only logged.
 	OnAccountDeleted func(ctx context.Context, user *User) error
@@ -289,6 +352,10 @@ type AuthorizationServerConfig struct {
 	// AuthorizationCodeTTL caps authorization code lifetime (default 60 seconds, per OAuth 2.1).
 	AuthorizationCodeTTL time.Duration
 
+	// ReauthTTL is how long a prompt=login or max_age=0 demand stays open for the user to sign in
+	// again (default 10 minutes).
+	ReauthTTL time.Duration
+
 	// RegistrationAccessTokenTTL caps registration access tokens minted by POST /oauth/register
 	// (default 365 days).
 	RegistrationAccessTokenTTL time.Duration
@@ -312,6 +379,9 @@ type AuthorizationServerConfig struct {
 	// IntrospectionCacheTTL is the Cache-Control max-age emitted by the introspection endpoint
 	// (default 60 seconds).
 	IntrospectionCacheTTL time.Duration
+	// IntrospectionCacheMaxEntries bounds the cached active introspection answers, least recently
+	// used first out. Zero means 10000, negative disables the cache.
+	IntrospectionCacheMaxEntries int
 
 	// SubjectActiveCacheTTL bounds how long a positive subject-active lookup (agent status, user disabled state)
 	// is reused during introspection. Revocation events drop the entry at once; default 1 second, capped at 2,
@@ -471,6 +541,13 @@ type DeviceAuthorizationConfig = internalas.DeviceConfig
 // DeviceTokensConfig is the root alias for the device identity settings.
 type DeviceTokensConfig = internalas.DeviceTokensConfig
 
+// DeviceAttestationConfig is the root alias for the enrollment attestation hook.
+type DeviceAttestationConfig = internalas.DeviceAttestationConfig
+
+// DeviceAttestationError is the enrollment refusal for evidence the verifier rejected. It
+// matches ErrDeviceAttestationFailed with errors.Is.
+type DeviceAttestationError = internalas.DeviceAttestationError
+
 // DevicePage is the view model handed to DeviceAuthorizationConfig.Page.
 type DevicePage = internalas.DevicePage
 
@@ -479,6 +556,13 @@ type ASRateLimits = internalas.RateLimits
 
 // CreateDeviceJoinTokenInput describes a device join token to mint.
 type CreateDeviceJoinTokenInput = internalas.CreateDeviceJoinTokenInput
+
+// Kinds of device enrollment token for CreateDeviceJoinTokenInput.Kind.
+const (
+	DeviceJoinTokenSingle = internalas.JoinTokenKindSingle
+	DeviceJoinTokenClaim  = internalas.JoinTokenKindClaim
+	DeviceJoinTokenBulk   = internalas.JoinTokenKindBulk
+)
 
 // CreateRegistrationTokenInput describes an initial access token to mint.
 type CreateRegistrationTokenInput = internalas.CreateRegistrationTokenInput
@@ -717,10 +801,12 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 		AccessTokenTTL:                 cfg.AccessTokenTTL,
 		RefreshTokenTTL:                cfg.RefreshTokenTTL,
 		AuthorizationCodeTTL:           cfg.AuthorizationCodeTTL,
+		ReauthTTL:                      cfg.ReauthTTL,
 		RegistrationAccessTokenTTL:     cfg.RegistrationAccessTokenTTL,
 		AllowAnonymousRegistration:     cfg.AllowAnonymousRegistration,
 		RegistrationRateLimitPerMinute: cfg.RegistrationRateLimitPerMinute,
 		IntrospectionCacheTTL:          cfg.IntrospectionCacheTTL,
+		IntrospectionCacheMaxEntries:   cfg.IntrospectionCacheMaxEntries,
 		SubjectActiveCacheTTL:          cfg.SubjectActiveCacheTTL,
 		Clock:                          cfg.Clock,
 		LoginURL:                       cfg.LoginURL,
@@ -759,6 +845,7 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 	cfg.AccessTokenTTL = internal.AccessTokenTTL
 	cfg.RefreshTokenTTL = internal.RefreshTokenTTL
 	cfg.AuthorizationCodeTTL = internal.AuthorizationCodeTTL
+	cfg.ReauthTTL = internal.ReauthTTL
 	cfg.RegistrationAccessTokenTTL = internal.RegistrationAccessTokenTTL
 	cfg.RegistrationRateLimitPerMinute = internal.RegistrationRateLimitPerMinute
 	cfg.IntrospectionCacheTTL = internal.IntrospectionCacheTTL

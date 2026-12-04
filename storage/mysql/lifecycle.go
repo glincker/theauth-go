@@ -100,6 +100,11 @@ func (s *Store) DeleteUserCascade(ctx context.Context, userID theauth.ULID) (err
 		{`UPDATE audit_events SET approver_id = '' WHERE approver_id = ? AND chain_seq IS NOT NULL`, []any{userID.String()}},
 		{`DELETE FROM users WHERE id = ?`, []any{uid}},
 	}
+	// Clients the user or the user's agents own go with the user, and so must their grants.
+	if err := deleteClientGrants(ctx, tx,
+		`c.owner_user_id = ? OR c.owner_agent_id IN (SELECT a.id FROM agents a WHERE a.owner_user_id = ?)`, uid, uid); err != nil {
+		return fmt.Errorf("mysql: delete user cascade: %w", err)
+	}
 	for _, st := range stmts {
 		if _, err := tx.ExecContext(ctx, st.sql, st.args...); err != nil {
 			return fmt.Errorf("mysql: delete user cascade: %w", err)

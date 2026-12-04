@@ -106,6 +106,8 @@ type Config struct {
 
 // Service holds the dependencies needed for TOTP flows.
 type Service struct {
+	// now stamps pending sessions; nil means time.Now.
+	now           func() time.Time
 	storage       Storage
 	sessions      SessionValidator
 	auditEm       audit.Emitter
@@ -430,7 +432,7 @@ func (s *Service) IssuePending2FA(ctx context.Context, userID models.ULID, ua, i
 	if err != nil {
 		return "", models.Session{}, err
 	}
-	now := time.Now()
+	now := s.clock()
 	sess := models.Session{
 		ID:        ulid.New(),
 		UserID:    userID,
@@ -642,4 +644,14 @@ func (s *Service) recordSecondFactor(ctx context.Context, sess *models.Session) 
 	}
 	sess.AuthMethods = methods
 	sess.AuthTime = at
+}
+
+// SetClock replaces time.Now for the pending session lifetime, for tests that move a fake clock.
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
+
+func (s *Service) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }

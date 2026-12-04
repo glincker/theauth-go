@@ -120,6 +120,21 @@ func originOf(raw string) (string, bool) {
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), true
 }
 
+// DownloadAllowed guards a cookie-authenticated GET that has an effect, which SameSite=Lax lets another
+// site trigger by navigation. Sec-Fetch-Site decides; without it Origin or Referer must be trusted if sent.
+func DownloadAllowed(r *http.Request, baseURL string, trusted []string) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return strings.EqualFold(site, "same-origin") || strings.EqualFold(site, "none")
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		return originTrusted(baseURL, trusted, o)
+	}
+	if ref := r.Header.Get("Referer"); ref != "" {
+		return originTrusted(baseURL, trusted, ref)
+	}
+	return true
+}
+
 // NormalizeOrigins canonicalizes Config.TrustedOrigins entries.
 func NormalizeOrigins(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
@@ -137,4 +152,17 @@ type originError struct{ raw string }
 
 func (e *originError) Error() string {
 	return "theauth: Config.TrustedOrigins entry " + e.raw + " is not an absolute origin URL"
+}
+
+// StrictOriginAllowed requires positive proof that r is same-origin: a trusted Origin or Referer, or
+// Sec-Fetch-Site: same-origin. Unlike OriginAllowed it refuses requests that send none of them, and
+// it is not switched off with the general CSRF check.
+func StrictOriginAllowed(r *http.Request, baseURL string, trusted []string) bool {
+	if o := r.Header.Get("Origin"); o != "" {
+		return originTrusted(baseURL, trusted, o)
+	}
+	if ref := r.Header.Get("Referer"); ref != "" {
+		return originTrusted(baseURL, trusted, ref)
+	}
+	return strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "same-origin")
 }

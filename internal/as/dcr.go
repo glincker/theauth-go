@@ -47,6 +47,9 @@ type ClientRegistrationRequest struct {
 	PostLogoutRedirectURIs           []string `json:"post_logout_redirect_uris,omitempty"`
 	BackchannelLogoutURI             string   `json:"backchannel_logout_uri,omitempty"`
 	BackchannelLogoutSessionRequired bool     `json:"backchannel_logout_session_required,omitempty"`
+
+	// RequirePushedAuthorizationRequests is RFC 9126 section 6. It needs PAR to be enabled.
+	RequirePushedAuthorizationRequests bool `json:"require_pushed_authorization_requests,omitempty"`
 }
 
 // RegisterClient validates the request, mints a client_id (and a secret for confidential clients),
@@ -79,7 +82,10 @@ func (s *Service) RegisterClient(ctx context.Context, req ClientRegistrationRequ
 	if err := s.validateOIDCMetadata(req, anonymous); err != nil {
 		return models.RegisteredClient{}, err
 	}
-	clientID := "client-" + ulid.New().String()
+	if req.RequirePushedAuthorizationRequests && !s.IsPAREnabled() {
+		return models.RegisteredClient{}, wrapInvalidReg("pushed authorization requests are not enabled")
+	}
+	clientID := dcrClientIDPrefix + ulid.New().String()
 	now := time.Now().UTC()
 	client := models.OAuthClient{
 		ID:                           ulid.New(),
@@ -107,6 +113,8 @@ func (s *Service) RegisterClient(ctx context.Context, req ClientRegistrationRequ
 		PostLogoutRedirectURIs:           req.PostLogoutRedirectURIs,
 		BackchannelLogoutURI:             req.BackchannelLogoutURI,
 		BackchannelLogoutSessionRequired: req.BackchannelLogoutSessionRequired,
+
+		RequirePushedAuthorizationRequests: req.RequirePushedAuthorizationRequests,
 
 		AnonymousRegistered: anonymous,
 		CreatedAt:           now,
@@ -137,6 +145,8 @@ func (s *Service) RegisterClient(ctx context.Context, req ClientRegistrationRequ
 		PostLogoutRedirectURIs:           req.PostLogoutRedirectURIs,
 		BackchannelLogoutURI:             req.BackchannelLogoutURI,
 		BackchannelLogoutSessionRequired: req.BackchannelLogoutSessionRequired,
+
+		RequirePushedAuthorizationRequests: req.RequirePushedAuthorizationRequests,
 	}
 	if req.TokenEndpointAuthMethod != models.ClientAuthNone {
 		secret, err := crypto.NewToken()
@@ -161,6 +171,9 @@ func (s *Service) RegisterClient(ctx context.Context, req ClientRegistrationRequ
 	resp.ClientID = stored.ClientID
 	return resp, nil
 }
+
+// dcrClientIDPrefix starts every client id minted by dynamic registration.
+const dcrClientIDPrefix = "client-"
 
 // validateRegistrationRequest screens RFC 7591 metadata and applies the OAuth 2.1 and MCP profile defaults.
 func validateRegistrationRequest(req *ClientRegistrationRequest, anonymous bool) error {

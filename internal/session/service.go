@@ -47,6 +47,29 @@ type Service struct {
 	// acct vetoes issuing a session; cap bounds concurrent sessions. See limits.go.
 	acct AccountGate
 	cap  Cap
+	// now is the clock; onIssue and onUse are the persistent sessions hooks. All are optional.
+	now     func() time.Time
+	onIssue func(ctx context.Context, sess models.Session)
+	onUse   func(ctx context.Context, sess *models.Session)
+}
+
+// SetClock replaces time.Now, for tests.
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
+
+// SetHooks installs callbacks run after a full session is issued and after a session
+// authenticates a request. Call before the Service is shared.
+func (s *Service) SetHooks(onIssue func(context.Context, models.Session), onUse func(context.Context, *models.Session)) {
+	s.onIssue, s.onUse = onIssue, onUse
+}
+
+// Now is the service clock.
+func (s *Service) Now() time.Time { return s.clock() }
+
+func (s *Service) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // Toucher persists a session's last-seen time.
@@ -148,7 +171,7 @@ func (s *Service) IssueWith(ctx context.Context, user models.User, opts IssueOpt
 	if err != nil {
 		return "", models.Session{}, err
 	}
-	now := time.Now()
+	now := s.clock()
 	ttl := s.ttl
 	if opts.TTL > 0 {
 		ttl = opts.TTL
@@ -176,6 +199,9 @@ func (s *Service) IssueWith(ctx context.Context, user models.User, opts IssueOpt
 		return "", models.Session{}, err
 	}
 	slog.Info("theauth: session issued", "user_id", sess.UserID.String(), "session_id", sess.ID.String())
+	if s.onIssue != nil {
+		s.onIssue(ctx, sess)
+	}
 	return token, sess, nil
 }
 
@@ -216,7 +242,7 @@ func (s *Service) validate(ctx context.Context, token string, touch bool) (*mode
 		// reach the dereferences below.
 		return nil, nil, models.ErrInvalidToken
 	}
-	now := time.Now()
+	now := s.clock()
 	if sess.Expired(now) {
 		return nil, nil, models.ErrSessionExpired
 	}
@@ -245,6 +271,9 @@ func (s *Service) validate(ctx context.Context, token string, touch bool) (*mode
 		} else {
 			sess.LastSeenAt = now
 		}
+	}
+	if touch && s.onUse != nil {
+		s.onUse(ctx, sess)
 	}
 	return sess, user, nil
 }

@@ -59,6 +59,10 @@ type Config struct {
 	// AuthorizationCodeTTL caps authorization code lifetime (default 60 seconds, per OAuth 2.1).
 	AuthorizationCodeTTL time.Duration
 
+	// ReauthTTL is how long a prompt=login or max_age=0 demand stays open for the user to sign in
+	// again (default 10 minutes).
+	ReauthTTL time.Duration
+
 	// RegistrationAccessTokenTTL caps registration access tokens minted by POST /oauth/register
 	// (default 365 days).
 	RegistrationAccessTokenTTL time.Duration
@@ -75,6 +79,10 @@ type Config struct {
 
 	// IntrospectionCacheTTL is the Cache-Control max-age of introspection responses (default 60 seconds).
 	IntrospectionCacheTTL time.Duration
+
+	// IntrospectionCacheMaxEntries bounds the cached active introspection answers; the least recently
+	// used goes first. Zero means 10000, negative disables the cache.
+	IntrospectionCacheMaxEntries int
 
 	// SubjectActiveCacheTTL bounds reuse of a positive "subject still active" answer (agent status,
 	// disabled flag) on the introspection hit path. Revocation drops entries at once. Zero means the
@@ -105,6 +113,10 @@ type Config struct {
 
 	// ConsentTicketTTL is how long a consent_ticket stays valid (default 10m).
 	ConsentTicketTTL time.Duration
+
+	// ConnectedApps enables listing and revoking a user's grants when non-nil. Needs
+	// ConnectedAppStorage.
+	ConnectedApps *ConnectedAppsConfig
 
 	// LoginURL is where unauthenticated authorize requests redirect (default "/auth/login").
 	LoginURL string
@@ -260,6 +272,9 @@ func Validate(cfg *Config, encryptionKey []byte) error {
 	}
 	if cfg.AuthorizationCodeTTL <= 0 {
 		cfg.AuthorizationCodeTTL = 60 * time.Second
+	}
+	if cfg.ReauthTTL <= 0 {
+		cfg.ReauthTTL = 10 * time.Minute
 	}
 	if cfg.RegistrationAccessTokenTTL <= 0 {
 		cfg.RegistrationAccessTokenTTL = 365 * 24 * time.Hour

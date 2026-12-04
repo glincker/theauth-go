@@ -20,7 +20,7 @@ Thank you for taking the time to contribute. This document covers dev setup, tes
 
 **Requirements:**
 
-- Go 1.25 or later
+- Go 1.26 or later
 - Docker (for Postgres integration tests)
 - `golangci-lint` (optional, matches what CI runs)
 
@@ -45,7 +45,7 @@ docker run -d \
 Export the connection string:
 
 ```bash
-export THEAUTH_TEST_DB="postgres://theauth:theauth@localhost:5432/theauth_test?sslmode=disable"
+export POSTGRES_TEST_URL="postgres://theauth:theauth@localhost:5432/theauth_test?sslmode=disable"
 ```
 
 ---
@@ -77,7 +77,7 @@ go vet ./...
 golangci-lint run
 ```
 
-CI enforces `godot` (doc-comment punctuation) and `godox` (stray TODO markers) via `golangci.yml`.
+CI enforces `godot` (doc-comment punctuation) and `godox` (stray TODO markers) via `.golangci.yml`.
 
 ---
 
@@ -124,7 +124,7 @@ Examples: `feat/dpop-binding`, `fix/refresh-replay`, `docs/readme-overhaul`
 3. Write tests for any new behavior. No new features without tests.
 4. Run `go test -race ./...` and `go vet ./...` locally before pushing.
 5. Fill out the pull request template completely. Link to the relevant issue.
-6. A maintainer will review within a few business days. Be prepared to address feedback.
+6. A maintainer reviews on a best effort basis. Be prepared to address feedback.
 7. Squash noisy commits before merge is requested.
 
 ---
@@ -145,7 +145,7 @@ Examples: `feat/dpop-binding`, `fix/refresh-replay`, `docs/readme-overhaul`
 
 **No em dashes (--) or en dashes (-) anywhere.** Not in code, comments, commit messages, READMEs, docs, or PR bodies. Use commas, periods, parentheses, or colons instead. This is a project-wide convention.
 
-CI checks for em dashes and en dashes in all markdown files before merge.
+The tracked git hooks (`sh scripts/install-hooks.sh`) reject them in added lines.
 
 ---
 

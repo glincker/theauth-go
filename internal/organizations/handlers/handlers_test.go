@@ -107,7 +107,10 @@ func buildServer(svc handlers.Service, user *models.User, sess *models.Session, 
 		}
 		return sess, true
 	})
-	h := handlers.New(svc, requireRole, userFromCtx, sessFromCtx)
+	mayAttach := handlers.AttachGate(func(context.Context, models.ULID, models.ULID, models.ULID, string) (bool, error) {
+		return true, nil
+	})
+	h := handlers.New(svc, requireRole, userFromCtx, sessFromCtx, mayAttach)
 	r := chi.NewRouter()
 	// requireAuth passthrough for test: always pass through.
 	passthrough := func(next http.Handler) http.Handler { return next }

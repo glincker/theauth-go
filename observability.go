@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glincker/theauth-go/v2/email"
+	internalas "github.com/glincker/theauth-go/v2/internal/as"
 	"github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/authevents"
 	"github.com/glincker/theauth-go/v2/internal/doctor"
@@ -253,32 +255,37 @@ type Finding = doctor.Finding
 type Report = doctor.Report
 
 const (
-	DoctorSignupOpen         = doctor.DoctorSignupOpen
-	DoctorBootstrapOff       = doctor.DoctorBootstrapOff
-	DoctorTrustedProxies     = doctor.DoctorTrustedProxies
-	DoctorSecureCookie       = doctor.DoctorSecureCookie
-	DoctorCSRFDisabled       = doctor.DoctorCSRFDisabled
-	DoctorThrottleDisabled   = doctor.DoctorThrottleDisabled
-	DoctorThrottleLax        = doctor.DoctorThrottleLax
-	DoctorPasswordMinLength  = doctor.DoctorPasswordMinLength
-	DoctorPasswordNoBreach   = doctor.DoctorPasswordNoBreach
-	DoctorAdminNoTOTP        = doctor.DoctorAdminNoTOTP
-	DoctorNoSecondFactor     = doctor.DoctorNoSecondFactor
-	DoctorSessionTTLLong     = doctor.DoctorSessionTTLLong
-	DoctorSessionNoIdle      = doctor.DoctorSessionNoIdle
-	DoctorTokenNoExpiry      = doctor.DoctorTokenNoExpiry
-	DoctorTokenLongExpiry    = doctor.DoctorTokenLongExpiry
-	DoctorTokenRoot          = doctor.DoctorTokenRoot
-	DoctorAgentTokenLong     = doctor.DoctorAgentTokenLong
-	DoctorTokensUnpruned     = doctor.DoctorTokensUnpruned
-	DoctorSessionsUnpruned   = doctor.DoctorSessionsUnpruned
-	DoctorEncryptionKey      = doctor.DoctorEncryptionKey
-	DoctorAuditSink          = doctor.DoctorAuditSink
-	DoctorWebAuthnRPID       = doctor.DoctorWebAuthnRPID
-	DoctorRedirectAllowList  = doctor.DoctorRedirectAllowList
-	DoctorCookieDomain       = doctor.DoctorCookieDomain
-	DoctorCookieNoneOpen     = doctor.DoctorCookieNoneOpen
-	DoctorSecurityHeadersOff = doctor.DoctorSecurityHeadersOff
+	DoctorSignupOpen        = doctor.DoctorSignupOpen
+	DoctorBootstrapOff      = doctor.DoctorBootstrapOff
+	DoctorTrustedProxies    = doctor.DoctorTrustedProxies
+	DoctorSecureCookie      = doctor.DoctorSecureCookie
+	DoctorCSRFDisabled      = doctor.DoctorCSRFDisabled
+	DoctorThrottleDisabled  = doctor.DoctorThrottleDisabled
+	DoctorThrottleLax       = doctor.DoctorThrottleLax
+	DoctorPasswordMinLength = doctor.DoctorPasswordMinLength
+	DoctorPasswordNoBreach  = doctor.DoctorPasswordNoBreach
+	DoctorAdminNoTOTP       = doctor.DoctorAdminNoTOTP
+	DoctorNoSecondFactor    = doctor.DoctorNoSecondFactor
+	DoctorSessionTTLLong    = doctor.DoctorSessionTTLLong
+	DoctorSessionNoIdle     = doctor.DoctorSessionNoIdle
+	DoctorTokenNoExpiry     = doctor.DoctorTokenNoExpiry
+	DoctorTokenLongExpiry   = doctor.DoctorTokenLongExpiry
+	DoctorTokenRoot         = doctor.DoctorTokenRoot
+	DoctorAgentTokenLong    = doctor.DoctorAgentTokenLong
+	DoctorTokensUnpruned    = doctor.DoctorTokensUnpruned
+	DoctorSessionsUnpruned  = doctor.DoctorSessionsUnpruned
+	DoctorEncryptionKey     = doctor.DoctorEncryptionKey
+	DoctorAuditSink         = doctor.DoctorAuditSink
+	DoctorWebAuthnRPID      = doctor.DoctorWebAuthnRPID
+	// DoctorWebAuthnUnknownSignalShared reports passkey_unknown on an RP ID other hosts can share.
+	DoctorWebAuthnUnknownSignalShared = doctor.DoctorWebAuthnUnknownSignalShared
+	DoctorRedirectAllowList           = doctor.DoctorRedirectAllowList
+	DoctorCookieDomain                = doctor.DoctorCookieDomain
+	DoctorCookieNoneOpen              = doctor.DoctorCookieNoneOpen
+	DoctorSecurityHeadersOff          = doctor.DoctorSecurityHeadersOff
+	DoctorConnectedNoConsent          = doctor.DoctorConnectedNoConsent
+	DoctorConnectedNoDenylist         = doctor.DoctorConnectedNoDenylist
+	DoctorConnectedNoSkew             = doctor.DoctorConnectedNoSkew
 )
 
 // DoctorFindingIDs lists every finding ID a check can emit.
@@ -304,35 +311,62 @@ func (a *TheAuth) Doctor(ctx context.Context) Report {
 func (a *TheAuth) gatherDoctorInput(ctx context.Context, now time.Time) doctor.Input {
 	cfg := a.doctorCfg
 	in := doctor.Input{
-		Now:               now,
-		BaseURL:           cfg.BaseURL,
-		SecureCookie:      cfg.SecureCookie,
-		RateLimitPerIP:    cfg.RateLimitPerIP,
-		RateLimitPerEmail: cfg.RateLimitPerEmail,
-		TrustedProxies:    len(cfg.TrustedProxies),
-		CSRFDisabled:      cfg.DisableCSRFProtection,
-		PasswordMinLength: cfg.PasswordPolicy.MinLength,
-		HasBreachChecker:  cfg.PasswordPolicy.BreachChecker != nil,
-		BootstrapOn:       cfg.Bootstrap != nil,
-		UserCount:         doctor.UnknownCount,
-		HasProviders:      len(cfg.Providers) > 0,
-		HasSAML:           cfg.SAML != nil,
-		SAMLTrackerMemory: cfg.SAML != nil && cfg.Stores.Cache == nil,
-		TOTPEnabled:       cfg.TOTP != nil,
-		WebAuthnEnabled:   cfg.WebAuthn != nil,
-		AdminCount:        doctor.UnknownCount,
-		AdminsWithoutMF:   doctor.UnknownCount,
-		SessionTTL:        cfg.SessionTTL,
-		IdleTimeout:       cfg.SessionIdleTimeout,
-		SessionsExpired:   doctor.UnknownCount,
-		EncryptionKeyLen:  len(cfg.EncryptionKey),
-		EncryptionNeeded:  len(cfg.Providers) > 0 || cfg.TOTP != nil,
-		AuditConfigured:   cfg.Audit != nil,
-		CookieName:        cfg.CookieName,
-		CookieDomain:      cfg.Cookies.Domain,
-		CookieSameSite:    strings.ToLower(cfg.Cookies.SameSite),
-		CookiePartitioned: cfg.Cookies.Partitioned,
-		SecurityHeaders:   cfg.SecurityHeaders,
+		Now:                now,
+		BaseURL:            cfg.BaseURL,
+		SecureCookie:       cfg.SecureCookie,
+		RateLimitPerIP:     cfg.RateLimitPerIP,
+		RateLimitPerEmail:  cfg.RateLimitPerEmail,
+		TrustedProxies:     len(cfg.TrustedProxies),
+		CSRFDisabled:       cfg.DisableCSRFProtection,
+		PasswordMinLength:  cfg.PasswordPolicy.MinLength,
+		HasBreachChecker:   cfg.PasswordPolicy.BreachChecker != nil,
+		BootstrapOn:        cfg.Bootstrap != nil,
+		UserCount:          doctor.UnknownCount,
+		HasProviders:       len(cfg.Providers) > 0,
+		HasSAML:            cfg.SAML != nil,
+		SAMLTrackerMemory:  cfg.SAML != nil && cfg.Stores.Cache == nil,
+		TOTPEnabled:        cfg.TOTP != nil,
+		WebAuthnEnabled:    cfg.WebAuthn != nil,
+		AdminCount:         doctor.UnknownCount,
+		AdminsWithoutMF:    doctor.UnknownCount,
+		SessionTTL:         cfg.SessionTTL,
+		IdleTimeout:        cfg.SessionIdleTimeout,
+		SessionsExpired:    doctor.UnknownCount,
+		EncryptionKeyLen:   len(cfg.EncryptionKey),
+		EncryptionNeeded:   len(cfg.Providers) > 0 || cfg.TOTP != nil,
+		AuditConfigured:    cfg.Audit != nil,
+		CookieName:         cfg.CookieName,
+		CookieDomain:       cfg.Cookies.Domain,
+		CookieSameSite:     strings.ToLower(cfg.Cookies.SameSite),
+		CookiePartitioned:  cfg.Cookies.Partitioned,
+		SecurityHeaders:    cfg.SecurityHeaders,
+		AuthZENUnlimited:   a.authzenUnlimited.Load(),
+		AuthZENNoAuthorize: a.authzenNoAuthorize.Load(),
+	}
+	if cfg.Captcha != nil {
+		in.CaptchaFailOpen, in.CaptchaNoHostname = cfg.Captcha.FailOpen, cfg.Captcha.Hostname == ""
+	}
+	if cfg.PersistentSessions != nil {
+		ps := *cfg.PersistentSessions
+		applyPersistentDefaults(&ps)
+		in.PersistentEnabled, in.PersistentIdle, in.PersistentAbsolute = true, ps.IdleTimeout, ps.AbsoluteLifetime
+	}
+	if as := cfg.AuthorizationServer; cfg.ConnectedApps != nil && as != nil {
+		_, denylist := cfg.storageRaw.(internalas.AccessTokenDenylistStorage)
+		in.ConnectedAppsEnabled, in.ConnectedAppsConsent = true, as.ConsentHandler != nil
+		in.ConnectedAppsDenylist = as.AccessTokenRevocation && denylist
+		in.ConnectedAppsNoSkew = cfg.ConnectedApps.ClockSkew < 0
+	}
+	if n := cfg.SigninNotices; n != nil && n.Notify == nil {
+		_, in.SigninNoticesUndeliverable = cfg.EmailSender.(email.Noop)
+	}
+	if ec := cfg.EmailChange; ec != nil {
+		in.EmailChangeEnabled = true
+		_, in.EmailChangeUndeliverable = cfg.EmailSender.(email.Noop)
+		in.EmailChangeNoForcedReset = !ec.DisableOldAddressNotice && !cfg.AccountState
+	}
+	if sd := cfg.SSODomains; sd != nil {
+		in.SSODomainsEnabled, in.SSODomainsRequireVerified = true, sd.RequireVerified
 	}
 	if in.PasswordMinLength <= 0 {
 		in.PasswordMinLength = 12
@@ -368,6 +402,7 @@ func (a *TheAuth) gatherDoctorInput(ctx context.Context, now time.Time) doctor.I
 	if w := cfg.WebAuthn; w != nil {
 		in.WebAuthnConfigured = true
 		in.WebAuthnRPID = w.RPID
+		in.WebAuthnSignalUnknown = w.SignalUnknownCredentials
 		in.WebAuthnOrigins = append([]string(nil), w.RPOrigins...)
 	}
 	a.gatherStorageFacts(ctx, &in)

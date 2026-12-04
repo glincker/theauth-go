@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "files": {
+    "policies.json": "3f254b204df5caac1ea636b7761b7314fc72d82b230a92de55eb5e1d37eca74f",
+    "vectors.json": "08ebfc183dc453e3fed9baf00326072a04a7319b640ba5d0b8726a39dcb0e652"
+  },
+  "suiteDigest": "673774fcfc76c959cd3c79f8fb35e01df1ebf3fc261afa10cdabcfef0b476559"
+}

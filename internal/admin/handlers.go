@@ -32,6 +32,7 @@ type Storage interface {
 	RolesForUser(ctx context.Context, userID models.ULID, orgID *models.ULID) ([]models.Role, error)
 	RoleByID(ctx context.Context, id models.ULID) (*models.Role, error)
 	RolesByOrganization(ctx context.Context, orgID *models.ULID) ([]models.Role, error)
+	SessionByID(ctx context.Context, id models.ULID) (*models.Session, error)
 	RevokeSession(ctx context.Context, id models.ULID) error
 }
 
@@ -89,6 +90,15 @@ func (h *Handler) WithLifecycle(l Lifecycle) *Handler {
 	return h
 }
 
+// AttachGate reports whether userID may be added to orgID with role.
+type AttachGate func(ctx context.Context, orgID, actorID, userID models.ULID, role string) (bool, error)
+
+// WithAttachGate sets who may attach existing accounts. Without it only super_admin may. It returns h.
+func (h *Handler) WithAttachGate(g AttachGate) *Handler {
+	h.mayAttach = g
+	return h
+}
+
 // Handler owns the 12 /admin/v1 endpoints (plus the requireOrgMatch
 // middleware that gates the entire /organizations/{orgID} subtree).
 type Handler struct {
@@ -99,6 +109,7 @@ type Handler struct {
 	userFromCtx UserFromCtx
 	sessFromCtx SessionFromCtx
 	lifecycle   Lifecycle
+	mayAttach   AttachGate
 }
 
 // New constructs a Handler. pathPrefix is the operator-supplied
@@ -265,8 +276,29 @@ func (h *Handler) inviteUser(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "email required", "")
 		return
 	}
+	actor, _ := h.userFromCtx(r)
+	actorID := models.ULID{}
+	if actor != nil {
+		actorID = actor.ID
+	}
+	// Validate the role before any write: it must belong to the path organization.
+	var roleID models.ULID
+	if body.RoleID != "" {
+		parsed, err := ulid.Parse(body.RoleID)
+		if err != nil {
+			admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid roleId", "")
+			return
+		}
+		if _, ok := h.roleInOrg(w, r, orgID, parsed); !ok {
+			return
+		}
+		roleID = parsed
+	}
 	now := time.Now()
 	u, err := h.storage.UserByEmail(r.Context(), body.Email)
+	if err == nil && !h.isSuperAdmin(r) && !h.attachAllowed(w, r, orgID, actorID, u.ID) {
+		return
+	}
 	if err != nil {
 		if !errors.Is(err, models.ErrStorageNotFound) {
 			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
@@ -280,26 +312,22 @@ func (h *Handler) inviteUser(w http.ResponseWriter, r *http.Request) {
 		}
 		u = &created
 	}
-	if err := h.storage.UpsertOrganizationMember(r.Context(), models.OrganizationMember{
-		OrganizationID: orgID,
-		UserID:         u.ID,
-		Role:           models.OrgRoleMember,
-		JoinedAt:       now,
-	}); err != nil {
+	// Inviting an existing member keeps their membership role.
+	if _, err := h.storage.OrganizationMemberRole(r.Context(), orgID, u.ID); errors.Is(err, models.ErrStorageNotFound) {
+		if err := h.storage.UpsertOrganizationMember(r.Context(), models.OrganizationMember{
+			OrganizationID: orgID,
+			UserID:         u.ID,
+			Role:           models.OrgRoleMember,
+			JoinedAt:       now,
+		}); err != nil {
+			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+			return
+		}
+	} else if err != nil {
 		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
 		return
 	}
 	if body.RoleID != "" {
-		roleID, err := ulid.Parse(body.RoleID)
-		if err != nil {
-			admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid roleId", "")
-			return
-		}
-		actor, _ := h.userFromCtx(r)
-		actorID := models.ULID{}
-		if actor != nil {
-			actorID = actor.ID
-		}
 		if err := h.rbac.GrantRole(r.Context(), actorID, u.ID, roleID); err != nil {
 			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
 			return
@@ -311,6 +339,62 @@ func (h *Handler) inviteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	h.audit.EmitAudit(r.Context(), "user.invited", models.TargetRef{Type: "user", ID: u.ID.String()}, meta)
 	httpx.WriteJSON(w, http.StatusCreated, u)
+}
+
+// userInOrg passes for a member of the path organization, or any user for super_admin.
+func (h *Handler) userInOrg(w http.ResponseWriter, r *http.Request, userID models.ULID) bool {
+	if h.isSuperAdmin(r) {
+		return true
+	}
+	orgID, _ := httpx.ParseULIDPath(r, "orgID")
+	_, err := h.storage.OrganizationMemberRole(r.Context(), orgID, userID)
+	if errors.Is(err, models.ErrStorageNotFound) {
+		admin.Write(w, http.StatusNotFound, admin.CodeUserNotInOrg, "user is not a member of this organization", "")
+		return false
+	}
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+		return false
+	}
+	return true
+}
+
+// attachAllowed passes an existing member; others need the gate. It writes the refusal.
+func (h *Handler) attachAllowed(w http.ResponseWriter, r *http.Request, orgID, actorID, userID models.ULID) bool {
+	_, err := h.storage.OrganizationMemberRole(r.Context(), orgID, userID)
+	if err == nil {
+		return true
+	}
+	allowed := false
+	if errors.Is(err, models.ErrStorageNotFound) {
+		err = nil
+	}
+	if err == nil && h.mayAttach != nil {
+		allowed, err = h.mayAttach(r.Context(), orgID, actorID, userID, models.OrgRoleMember)
+	}
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+		return false
+	}
+	if !allowed {
+		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "adding this account needs the account holder's approval", "")
+		return false
+	}
+	return true
+}
+
+// roleInOrg loads a role the path organization owns; super_admin may reach any. It writes the error.
+func (h *Handler) roleInOrg(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID) (*models.Role, bool) {
+	role, err := h.storage.RoleByID(r.Context(), roleID)
+	if err != nil && !errors.Is(err, models.ErrStorageNotFound) {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+		return nil, false
+	}
+	if err != nil || role == nil || (!h.isSuperAdmin(r) && (role.OrganizationID == nil || *role.OrganizationID != orgID)) {
+		admin.Write(w, http.StatusNotFound, admin.CodeNotFound, "role not found", "")
+		return nil, false
+	}
+	return role, true
 }
 
 func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request) {
@@ -526,8 +610,12 @@ func (h *Handler) listSessions(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "user_id query param required", "")
 		return
 	}
-	if _, err := ulid.Parse(userIDStr); err != nil {
+	userID, err := ulid.Parse(userIDStr)
+	if err != nil {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid user_id", "")
+		return
+	}
+	if !h.userInOrg(w, r, userID) {
 		return
 	}
 	type response struct {
@@ -536,7 +624,6 @@ func (h *Handler) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions := []models.Session{}
 	if l, ok := h.storage.(sessionLister); ok {
-		userID, _ := ulid.Parse(userIDStr)
 		rows, err := l.ListUserSessions(r.Context(), userID)
 		if err != nil {
 			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
@@ -554,6 +641,20 @@ func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid sessionID", "")
 		return
+	}
+	if !h.isSuperAdmin(r) {
+		sess, err := h.storage.SessionByID(r.Context(), sessionID)
+		if errors.Is(err, models.ErrStorageNotFound) || (err == nil && sess == nil) {
+			admin.Write(w, http.StatusNotFound, admin.CodeNotFound, "session not found", "")
+			return
+		}
+		if err != nil {
+			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+			return
+		}
+		if !h.userInOrg(w, r, sess.UserID) {
+			return
+		}
 	}
 	if err := h.storage.RevokeSession(r.Context(), sessionID); err != nil {
 		if errors.Is(err, models.ErrStorageNotFound) {
@@ -617,6 +718,10 @@ func (h *Handler) updateRole(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid roleID", "")
 		return
 	}
+	orgID, _ := httpx.ParseULIDPath(r, "orgID")
+	if _, ok := h.roleInOrg(w, r, orgID, roleID); !ok {
+		return
+	}
 	var body struct {
 		Name        string   `json:"name,omitempty"`
 		Description string   `json:"description,omitempty"`
@@ -646,6 +751,10 @@ func (h *Handler) deleteRole(w http.ResponseWriter, r *http.Request) {
 	roleID, ok := httpx.ParseULIDPath(r, "roleID")
 	if !ok {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid roleID", "")
+		return
+	}
+	orgID, _ := httpx.ParseULIDPath(r, "orgID")
+	if _, ok := h.roleInOrg(w, r, orgID, roleID); !ok {
 		return
 	}
 	if err := h.rbac.DeleteRole(r.Context(), roleID); err != nil {
@@ -702,9 +811,16 @@ func (h *Handler) queryAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Until = &t
 	}
+	if kind, hash := r.URL.Query().Get("provenance_kind"), r.URL.Query().Get("provenance_hash"); kind != "" || hash != "" {
+		q.Provenance = &models.ProvenanceFilter{Kind: kind, Hash: hash}
+	}
 	events, next, err := h.audit.QueryAudit(r.Context(), q)
 	if err != nil {
 		switch {
+		case errors.Is(err, models.ErrBadProvenanceFilter):
+			admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid provenance filter: kind must be user_message, tool_output, retrieved_document or agent, and hash 64 lowercase hex characters", "")
+		case errors.Is(err, models.ErrAuditProvenanceUnsupported):
+			admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "this storage backend does not support the provenance filter", "")
 		case errors.Is(err, models.ErrBadCursor):
 			admin.Write(w, http.StatusBadRequest, admin.CodeBadCursor, err.Error(), "")
 		case errors.Is(err, models.ErrBadAuditOrder):
@@ -724,6 +840,7 @@ func (h *Handler) queryAudit(w http.ResponseWriter, r *http.Request) {
 			"target_id":   q.TargetID,
 			"event":       q.Event,
 			"order":       q.Order,
+			"provenance":  q.Provenance != nil,
 		},
 	})
 	type response struct {

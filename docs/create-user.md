@@ -32,7 +32,7 @@ The returned error is a `*UserError` with a `Code` using the TypeScript names. M
 | Sentinel | Code | When |
 | --- | --- | --- |
 | `ErrUserInvalidInput` | `USER_INVALID_INPUT` | Bad email, or name over 256 bytes. |
-| `ErrUserEmailConflict` | `USER_EMAIL_CONFLICT` | The email exists under a different ID than the one requested. |
+| `ErrUserEmailConflict` | `USER_EMAIL_CONFLICT` | The email exists under a different ID than the one requested, or, with [email change](email-change.md), is held for a pending undo. |
 | `ErrUserIDConflict` | `USER_ID_CONFLICT` | The requested ID belongs to a different email. |
 
 ```go

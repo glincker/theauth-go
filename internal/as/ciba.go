@@ -226,6 +226,9 @@ func (s *Service) PollBackchannelToken(ctx context.Context, req CIBATokenRequest
 		if row.AccessToken == "" {
 			return TokenResponse{}, models.ErrCIBAAuthorizationPending
 		}
+		if err := s.checkBackchannelGrant(ctx, row); err != nil {
+			return TokenResponse{}, err
+		}
 		// Only the winner of the approved to consumed transition gets tokens. Every other poll,
 		// concurrent or later, gets invalid_grant.
 		won, ok, err := redeemBackchannel(ctx, cibaStore, req.AuthReqID, now)
@@ -234,6 +237,10 @@ func (s *Service) PollBackchannelToken(ctx context.Context, req CIBATokenRequest
 		}
 		if !ok {
 			return TokenResponse{}, models.ErrOAuthInvalidGrant
+		}
+		// Rechecked after the claim, so a revocation racing this poll withholds the tokens.
+		if err := s.checkBackchannelGrant(ctx, won); err != nil {
+			return TokenResponse{}, err
 		}
 		return TokenResponse{
 			AccessToken:  won.AccessToken,

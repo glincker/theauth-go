@@ -28,7 +28,7 @@ It is **not** a SaaS, **not** a port of a TypeScript library, and **not** a host
 go get github.com/glincker/theauth-go/v2
 ```
 
-Requires Go 1.25+.
+Requires Go 1.26+.
 
 ## Minimal working example
 
@@ -61,7 +61,7 @@ func main() {
 }
 ```
 
-This compiles and runs as-is against `go 1.25`, `github.com/glincker/theauth-go/v2 v0.1.x`, `github.com/go-chi/chi/v5`.
+This compiles and runs as-is against `go 1.26`, `github.com/glincker/theauth-go/v2 v0.1.x`, `github.com/go-chi/chi/v5`.
 
 ## Common patterns
 
@@ -77,7 +77,7 @@ This compiles and runs as-is against `go 1.25`, `github.com/glincker/theauth-go/
 - **Handle v0.2 errors:** switch on the `code` field of the `{code, message}` JSON response body: `weak_password`, `email_taken`, `invalid_credentials`, `rate_limited`, `password_reset_invalid`, `password_reset_expired`
 - **Enable GitHub OAuth (v0.3)**: import `github.com/glincker/theauth-go/v2/provider/github`, pass `github.New(github.Config{ClientID, ClientSecret})` into `theauth.Config.Providers`, and set a 32-byte `Config.EncryptionKey` (AES-256). `a.Mount(r)` then adds `GET /auth/providers/github/start` and `/callback`. PKCE S256 is enforced; provider tokens are AES-GCM encrypted at rest
 - **Enable Google / Microsoft / Discord OAuth (v0.4)**: same pattern as GitHub. Import the relevant sub-package (`provider/google`, `provider/microsoft`, `provider/discord`), construct with `<pkg>.New(<pkg>.Config{ClientID, ClientSecret})`, and add to `Config.Providers`. Microsoft also accepts `Tenant` (defaults to `"common"`; pass a tenant GUID or verified domain for single tenant apps). Routes mount at `/auth/providers/{name}/start` and `/callback` per provider
-- **Enable WebAuthn passkeys (v0.5)**: set `Config.WebAuthn = &theauth.WebAuthnConfig{RPID: "yourapp.com", RPDisplayName: "Your App", RPOrigins: []string{"https://yourapp.com"}}`. Routes mount at `/auth/webauthn/register/{begin,finish}`, `/auth/webauthn/login/{begin,finish}`, and `/auth/webauthn/credentials`. Passkey login bypasses TOTP step-up by design (single-factor-strong per NIST SP 800-63B rev 4)
+- **Enable WebAuthn passkeys (v0.5)**: set `Config.WebAuthn = &theauth.WebAuthnConfig{RPID: "yourapp.com", RPDisplayName: "Your App", RPOrigins: []string{"https://yourapp.com"}}`. Routes mount at `/auth/webauthn/register/{begin,finish}`, `/auth/webauthn/login/{begin,finish}`, and `/auth/webauthn/credentials`, plus `GET /auth/webauthn/signals` for the WebAuthn Signal API (see [passkey-signals.md](./passkey-signals.md)). Passkey login bypasses TOTP step-up by design (single-factor-strong per NIST SP 800-63B rev 4)
 - **Enable TOTP 2FA (v0.5)**: set `Config.TOTP = &theauth.TOTPConfig{Issuer: "Your App"}` plus a 32 byte `Config.EncryptionKey`. Routes mount at `/auth/totp/enroll/{begin,finish}`, `/auth/totp/verify`, `/auth/totp/recovery`, and `DELETE /auth/totp`. Password signin returns `{"step":"totp_required"}` when the user has a confirmed secret; the cookie carries a `pending_2fa` session that only the verify routes accept
 - **Enable agents and delegation (v2.0 phase 3 + 4)**: set `Config.AgentIdentity = &theauth.AgentConfig{}` alongside `Config.AuthorizationServer`. The `/oauth/token` endpoint then accepts `grant_type=client_credentials` (agent self-tokens, `sub=agent:<id>`) and `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` (RFC 8693, with the actor chain capped at 3 and strict scope and duration narrowing on every mint). Provision agents with `a.CreateAgent(ctx, theauth.CreateAgentInput{...})`; record user approvals with `a.GrantDelegation(ctx, theauth.GrantDelegationInput{...})`. Revoking a delegation flips every derived token's introspection result to `active=false` inside `IntrospectionCacheTTL` (default 60s)
 - **Trust a reverse proxy for X-Forwarded-For (security audit H4, 2026-06-20)**: set `Config.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}` (or your LB's actual CIDR). Without this, XFF is ignored and the rate limiter keys off `r.RemoteAddr` only, which is the safe default for a direct public-internet bind. Multiple prefixes are supported; the allowlist applies to every middleware that consults the client IP
@@ -88,7 +88,7 @@ This compiles and runs as-is against `go 1.25`, `github.com/glincker/theauth-go/
 - **Do not hash tokens client-side:** pass the raw token from the cookie to the lib; it handles hashing
 - **Do not use `email.Noop` in production:** it logs to stdout and never sends mail. Wire `email.SMTP` (v0.2+) or a custom `email.Sender`
 - **Do not bypass `RequireAuth()` to check sessions manually** unless you are inside the library itself; the middleware enforces token shape, expiry, and revocation in one place
-- **Do not invent OAuth APIs beyond the four shipped providers:** GitHub, Google, Microsoft, and Discord ship today (v0.3 + v0.4) via `provider/<name>`. WebAuthn passkeys and TOTP 2FA ship in v0.5. Refresh-token rotation and the remaining 13 OAuth providers (Apple, Facebook, Twitter / X, LinkedIn, GitLab, Bitbucket, etc.) are NOT shipped yet. Check the [roadmap](./README.md#roadmap) before generating
+- **Do not invent provider packages:** check [`provider/`](../provider) and the [provider catalog](provider-catalog.md) before generating an import path
 - **Do not store the raw session token in any DB column:** only the `HttpOnly` cookie holds the raw token; the lib stores only a SHA-256 hash
 - **Do not assume the OAuth server is on by default:** the MCP OAuth 2.1 endpoints exist since v2.0 but mount when `Config.AuthorizationServer` is set, and not otherwise, and it needs a 32 byte `Config.EncryptionKey`. Check [storage-capabilities.md](storage-capabilities.md) before you pick a backend: for example MySQL has no CIBA or pushed authorization request storage
 
@@ -96,7 +96,7 @@ This compiles and runs as-is against `go 1.25`, `github.com/glincker/theauth-go/
 
 | Dependency | Minimum                                        |
 | ---------- | ---------------------------------------------- |
-| Go         | 1.25                                           |
+| Go         | 1.26                                           |
 | chi        | v5                                             |
 | pgx        | v5 (only required when using Postgres storage) |
 

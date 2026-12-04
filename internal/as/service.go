@@ -13,6 +13,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/cimd"
 	"github.com/glincker/theauth-go/v2/internal/clientauthcache"
 	"github.com/glincker/theauth-go/v2/internal/dpop"
+	"github.com/glincker/theauth-go/v2/internal/epoch"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	obs "github.com/glincker/theauth-go/v2/internal/observability"
 	"github.com/glincker/theauth-go/v2/kv"
@@ -59,8 +60,9 @@ type Service struct {
 	rotationStop chan struct{}
 	rotationDone chan struct{}
 
-	// introspectCache memoizes introspection responses by token hash, honoring IntrospectionCacheTTL.
-	introspectCache sync.Map // map[string]*introspectCacheEntry
+	// introspectCache memoizes active introspection responses by token hash, honoring
+	// IntrospectionCacheTTL and IntrospectionCacheMaxEntries.
+	introspectCache introspectLRU
 
 	// chainCache memoizes chainStillActive results by outermost agent ID. Entries expire after 5s and
 	// are dropped on suspend or revoke, so revocation is seen quickly.
@@ -68,6 +70,12 @@ type Service struct {
 
 	// subjectCache memoizes positive subjectActive answers for Cfg.SubjectActiveCacheTTL.
 	subjectCache sync.Map // map[string]time.Time
+
+	// subjectEpoch, chainEpoch and introspectEpoch stop a lookup that raced an invalidation from
+	// caching its stale answer (see internal/epoch). Reads of the caches never touch them.
+	subjectEpoch    epoch.Set
+	chainEpoch      epoch.Set
+	introspectEpoch epoch.Set
 
 	// clientAuthCache memoizes an Argon2id verify of client_secret_hash. Entries bind the verified
 	// client to the sha256 of the presented secret.
@@ -89,7 +97,7 @@ type Service struct {
 	// jwks fetches and caches remote JWKS documents behind an SSRF guard.
 	jwks *jwksFetcher
 
-	// jtiCache is the in-process JTI replay fallback, keyed by "client:<jti>" or "grant:<jti>".
+	// jtiCache is the in-process JTI replay fallback, keyed by replayKey.
 	jtiCache sync.Map // map[string]time.Time
 
 	// Limiter backs the per-IP and per-client limits on AS endpoints. Never nil after New.
@@ -100,6 +108,9 @@ type Service struct {
 
 	// Users resolves local users for userinfo and logout tokens. Nil disables userinfo.
 	Users UserLookup
+
+	// reauthCache holds the fresh sign-in demands of prompt=login and max_age=0.
+	reauthCache kv.Cache
 
 	// oidcCache holds session linkage state for OIDC logout.
 	oidcCache kv.Cache
@@ -114,13 +125,6 @@ type Service struct {
 	// fixed; label values are supplied at emit time.
 	mIntrospectLatency obs.Histogram
 	mCacheSizeGauge    obs.Gauge
-}
-
-// introspectCacheEntry is one cached introspection body and its expiry. It is replaced on miss,
-// never mutated.
-type introspectCacheEntry struct {
-	expiresAt time.Time
-	body      []byte
 }
 
 // chainCacheEntry is one chainStillActive result keyed by the outermost agent ID. It goes stale
@@ -218,6 +222,10 @@ func New(d Deps) *Service {
 		applyDeviceTokenDefaults(&dc)
 		s.Cfg.DeviceTokens = &dc
 	}
+	s.reauthCache = d.Cfg.Stores.Cache
+	if s.reauthCache == nil {
+		s.reauthCache = kv.NewMemory()
+	}
 	if s.Cfg.OIDC != nil {
 		oc := *s.Cfg.OIDC
 		applyOIDCDefaults(&oc, s.Cfg.AccessTokenTTL)
@@ -226,6 +234,11 @@ func New(d Deps) *Service {
 		if s.oidcCache == nil {
 			s.oidcCache = kv.NewMemory()
 		}
+	}
+	if s.Cfg.ConnectedApps != nil {
+		cc := *s.Cfg.ConnectedApps
+		applyConnectedAppsDefaults(&cc)
+		s.Cfg.ConnectedApps = &cc
 	}
 	if s.Cfg.ConsentHandler != nil {
 		s.consentReplay = d.Cfg.Stores.ReplayCache
@@ -335,7 +348,14 @@ func (s *Service) InvalidateChainCache(agentID string) {
 	if s == nil || agentID == "" {
 		return
 	}
-	s.chainCache.Delete(agentID)
+	// The cache key is the outermost actor subject ("agent:<id>"), but an entry also depends on every
+	// inner actor of its chain. A suspend is rare, so drop the whole cache and fence stores in flight.
+	s.chainEpoch.InvalidateAll(func() {
+		s.chainCache.Range(func(k, _ any) bool {
+			s.chainCache.Delete(k)
+			return true
+		})
+	})
 	s.InvalidateSubject(models.AgentSubjectPrefix + agentID)
 }
 
@@ -346,7 +366,7 @@ func (s *Service) ResolveClient(ctx context.Context, clientID string) (*models.O
 	if s == nil {
 		return nil, errors.New("theauth: authorization server not configured")
 	}
-	if clientID == "" {
+	if clientID == "" || (s.Cfg.ConnectedApps != nil && len(clientID) > s.Cfg.ConnectedApps.MaxClientIDLength) {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	if cimd.LooksLikeCIMD(clientID) {

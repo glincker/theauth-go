@@ -43,6 +43,13 @@ func testPool(t testing.TB) *pgxpool.Pool {
 		DROP TABLE IF EXISTS totp_last_steps CASCADE;
 		DROP TABLE IF EXISTS device_codes CASCADE;
 		DROP TABLE IF EXISTS api_tokens CASCADE;
+		DROP TABLE IF EXISTS oauth_grant_revocations CASCADE;
+		DROP TABLE IF EXISTS session_family_tokens CASCADE;
+		DROP TABLE IF EXISTS session_families CASCADE;
+		DROP TABLE IF EXISTS signin_reports CASCADE;
+		DROP TABLE IF EXISTS sso_domains CASCADE;
+		DROP TABLE IF EXISTS email_changes CASCADE;
+		DROP TABLE IF EXISTS known_devices CASCADE;
 		DROP TABLE IF EXISTS session_links CASCADE;
 		DROP TABLE IF EXISTS pushed_authorization_requests CASCADE;
 		DROP TABLE IF EXISTS backchannel_requests CASCADE;
@@ -60,6 +67,7 @@ func testPool(t testing.TB) *pgxpool.Pool {
 		DROP TABLE IF EXISTS audit_events CASCADE;
 		DROP TABLE IF EXISTS theauth_audit_chain_heads CASCADE;
 		DROP TABLE IF EXISTS theauth_audit_secrets CASCADE;
+		DROP TABLE IF EXISTS theauth_audit_period_secrets CASCADE;
 		DROP TABLE IF EXISTS group_members CASCADE;
 		DROP TABLE IF EXISTS groups CASCADE;
 		DROP TABLE IF EXISTS scim_tokens CASCADE;
@@ -326,7 +334,7 @@ func TestPostgresMagicLinkConsume(t *testing.T) {
 }
 
 // TestPostgresStoreContract runs the storagetest contract suite against Postgres (opt in with
-// THEAUTH_PG_CONTRACT=1 and THEAUTH_TEST_PG_DSN). Known constraint gaps are tracked in docs/ROADMAP.md.
+// THEAUTH_PG_CONTRACT=1 and THEAUTH_TEST_PG_DSN). It is opt-in and not enabled in CI.
 func TestPostgresStoreContract(t *testing.T) {
 	if os.Getenv("THEAUTH_PG_CONTRACT") != "1" {
 		t.Skip("THEAUTH_PG_CONTRACT=1 not set; Postgres contract test gated on opt-in until backend ErrNotFound divergences are fixed")
