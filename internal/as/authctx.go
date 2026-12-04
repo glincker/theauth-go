@@ -122,7 +122,8 @@ func (s *Service) reauthNeeded(req AuthorizeRequest, ac AuthContext, have bool, 
 	if wantsPromptLogin(req.Prompt) && !fresh {
 		return true
 	}
-	if req.MaxAge != nil && !fresh {
+	// A fresh sign-in answers max_age=0 only; a positive max_age is always measured.
+	if req.MaxAge != nil && (*req.MaxAge > 0 || !fresh) {
 		if !have || ac.AuthTime.IsZero() {
 			return true
 		}

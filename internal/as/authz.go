@@ -52,6 +52,8 @@ type AuthorizeRequest struct {
 	pushedAt time.Time
 	// reauthSince is when the fresh sign-in behind prompt=login or max_age=0 was first demanded.
 	reauthSince time.Time
+	// reauthID names the marker reauthSince came from, spent once the demand is met.
+	reauthID string
 }
 
 // Pushed reports whether the request came from a consumed request_uri.
@@ -131,6 +133,9 @@ func (s *Service) startAuthorize(ctx context.Context, req AuthorizeRequest, user
 	ac, haveAC := AuthContextFrom(ctx)
 	if s.reauthNeeded(req, ac, haveAC, now) {
 		return AuthorizeResult{}, errAuthorizeReauthRequired
+	}
+	if err := s.spendReauth(ctx, req); err != nil {
+		return AuthorizeResult{}, err
 	}
 	var grantExpiry time.Time
 	if s.Cfg.ConsentHandler != nil {

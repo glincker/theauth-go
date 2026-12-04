@@ -2,20 +2,25 @@ package as
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/internal/models"
 )
 
 // ReauthParam carries the marker id through the login page.
 const ReauthParam = "theauth_reauth"
 
 const (
-	reauthKeyPrefix = "oauth:reauth:"
-	promptLogin     = "login"
+	reauthKeyPrefix   = "oauth:reauth:"
+	reauthSpentPrefix = "oauth:reauth-spent:"
+	promptLogin       = "login"
 )
 
 func wantsPromptLogin(prompt string) bool {
@@ -41,7 +46,11 @@ func (s *Service) MarkReauth(ctx context.Context, req AuthorizeRequest) (string,
 	if since.IsZero() {
 		since = time.Now()
 	}
-	val := req.ClientID + "\n" + strconv.FormatInt(since.UnixNano(), 10)
+	binding, err := reauthBinding(req)
+	if err != nil {
+		return "", err
+	}
+	val := binding + "\n" + strconv.FormatInt(since.UnixNano(), 10)
 	if err := s.reauthCache.Set(ctx, reauthKeyPrefix+id, []byte(val), s.Cfg.ReauthTTL); err != nil {
 		return "", err
 	}
@@ -58,8 +67,8 @@ func (s *Service) ResolveReauth(ctx context.Context, req AuthorizeRequest, id st
 	if err != nil || !ok {
 		return req
 	}
-	clientID, nanos, found := strings.Cut(string(raw), "\n")
-	if !found || clientID != req.ClientID {
+	binding, nanos, found := strings.Cut(string(raw), "\n")
+	if want, err := reauthBinding(req); err != nil || !found || binding != want {
 		return req
 	}
 	n, err := strconv.ParseInt(nanos, 10, 64)
@@ -67,7 +76,36 @@ func (s *Service) ResolveReauth(ctx context.Context, req AuthorizeRequest, id st
 		return req
 	}
 	req.reauthSince = time.Unix(0, n)
+	req.reauthID = id
 	return req
+}
+
+// reauthBinding digests the request a demand belongs to, so its marker cannot satisfy another one.
+func reauthBinding(req AuthorizeRequest) (string, error) {
+	req.reauthSince = time.Time{}
+	payload, err := serializeAuthorizeRequest(req)
+	if err != nil {
+		return "", fmt.Errorf("reauth binding: %w", err)
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// spendReauth uses up the marker behind req. SetNX lets only one of concurrent callers through.
+func (s *Service) spendReauth(ctx context.Context, req AuthorizeRequest) error {
+	if req.reauthID == "" {
+		return nil
+	}
+	stored, err := s.reauthCache.SetNX(ctx, reauthSpentPrefix+req.reauthID, []byte{1}, s.Cfg.ReauthTTL)
+	if err != nil {
+		return fmt.Errorf("spend reauth marker: %w", err)
+	}
+	if !stored {
+		return fmt.Errorf("%w: sign-in marker already used", models.ErrOAuthInvalidRequest)
+	}
+	// Best effort: the spent key above already refuses reuse.
+	_ = s.reauthCache.Delete(ctx, reauthKeyPrefix+req.reauthID)
+	return nil
 }
 
 // signedInSince reports an authentication at or after the demand. Stores may keep milliseconds only.
