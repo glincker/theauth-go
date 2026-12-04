@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -28,7 +29,12 @@ func (s *Store) InsertOAuthClient(ctx context.Context, c theauth.OAuthClient) (t
 	contacts, _ := json.Marshal(nilToEmptySlice(c.Contacts))
 	detailTypes, _ := json.Marshal(nilToEmptySlice(c.AuthorizationDetailsTypes))
 
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return theauth.OAuthClient{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `
 INSERT INTO oauth_clients (
     id, client_id, client_secret_hash, client_name, redirect_uris,
     grant_types, response_types, scope, token_endpoint_auth_method,
@@ -71,6 +77,19 @@ INSERT INTO oauth_clients (
 		string(c.OIDCMetadataJSON()),
 	)
 	if err != nil {
+		return theauth.OAuthClient{}, err
+	}
+	// An insert racing an earlier delete of this client id may have left grants, which must not
+	// become live again. The binary compare keeps ids differing only in case apart.
+	for _, del := range []string{
+		`DELETE FROM oauth_authorization_codes WHERE client_id = ? AND CAST(client_id AS BINARY) = CAST(? AS BINARY)`,
+		`DELETE FROM oauth_refresh_tokens WHERE client_id = ? AND CAST(client_id AS BINARY) = CAST(? AS BINARY)`,
+	} {
+		if _, err := tx.ExecContext(ctx, del, c.ClientID, c.ClientID); err != nil {
+			return theauth.OAuthClient{}, fmt.Errorf("mysql: delete leftover grants: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return theauth.OAuthClient{}, err
 	}
 	got, err := s.OAuthClientByClientID(ctx, c.ClientID)
@@ -142,14 +161,35 @@ WHERE client_id = ?`,
 }
 
 func (s *Store) DeleteOAuthClient(ctx context.Context, clientID string) error {
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM oauth_clients WHERE client_id = ?`, clientID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := deleteClientGrants(ctx, tx, `c.client_id = ?`, clientID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM oauth_clients WHERE client_id = ?`, clientID)
 	if err != nil {
 		return err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return storage.ErrNotFound
+	}
+	return tx.Commit()
+}
+
+// deleteClientGrants removes the codes and refresh tokens of the stored clients matching where. No
+// foreign key does it, since CIMD clients have no row, and MySQL cascades fire no triggers.
+func deleteClientGrants(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
+	for _, table := range []string{"oauth_authorization_codes", "oauth_refresh_tokens"} {
+		// table and where are constants of this package, not input.
+		q := `DELETE t FROM ` + table + ` t JOIN oauth_clients c
+  ON t.client_id = c.client_id AND CAST(t.client_id AS BINARY) = CAST(c.client_id AS BINARY) WHERE ` + where
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return fmt.Errorf("mysql: delete client grants: %w", err)
+		}
 	}
 	return nil
 }

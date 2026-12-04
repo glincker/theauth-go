@@ -55,7 +55,7 @@ An assertion whose header `typ` is `oauth-id-jag+jwt` gets extra checks on top o
 - if the assertion has a `resource`, it must equal the request's `resource`;
 - the granted scope is the assertion's `scope`, narrowed by the request, and must fit the resource's catalog.
 
-Without `IDJAG` set, such an assertion is refused.
+A redemption refused for any of these leaves the assertion unused. Without `IDJAG` set, such an assertion is refused.
 
 ## Audit events
 

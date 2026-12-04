@@ -17,6 +17,9 @@ const (
 	EventAccountEnabled       = "https://schemas.openid.net/secevent/risc/event-type/account-enabled"
 	EventCredentialCompromise = "https://schemas.openid.net/secevent/risc/event-type/credential-compromise"
 	EventSessionsRevoked      = "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked"
+	// EventIdentifierChanged is not in SupportedEvents; list it in TransmitterConfig.ExtraEvents. A
+	// stream receives it only when its events_requested names it.
+	EventIdentifierChanged = "https://schemas.openid.net/secevent/risc/event-type/identifier-changed"
 )
 
 // SSF stream event type URIs (SSF 1.0 section 8.1.4).
@@ -122,4 +125,14 @@ func NewCredentialCompromise(subject Subject, at time.Time, credentialType, reas
 // NewSessionsRevoked builds a RISC sessions-revoked event.
 func NewSessionsRevoked(subject Subject) Event {
 	return Event{Type: EventSessionsRevoked, Subject: subject}
+}
+
+// NewIdentifierChanged builds a RISC identifier-changed event. The subject is the previous email or
+// phone number; newValue may be empty.
+func NewIdentifierChanged(subject Subject, newValue string) Event {
+	p := map[string]any{}
+	if newValue != "" {
+		p["new-value"] = newValue
+	}
+	return Event{Type: EventIdentifierChanged, Subject: subject, Properties: p}
 }

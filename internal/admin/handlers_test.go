@@ -86,6 +86,14 @@ func (s *stubAdminStorage) UserByEmail(_ context.Context, email string) (*models
 	return nil, models.ErrStorageNotFound
 }
 
+func (s *stubAdminStorage) SessionByID(_ context.Context, id models.ULID) (*models.Session, error) {
+	sess, ok := s.sessions[id]
+	if !ok {
+		return nil, models.ErrStorageNotFound
+	}
+	return sess, nil
+}
+
 func (s *stubAdminStorage) CreateUser(_ context.Context, u models.User) (models.User, error) {
 	s.users[u.ID] = &u
 	return u, nil
@@ -545,6 +553,7 @@ func TestListSessions_OK(t *testing.T) {
 	user := fakeAdminUser()
 	store := newStubStorage()
 	sess := fakeAdminSession(orgID)
+	store.addMember(orgID, user.ID, models.OrgRoleMember)
 	srv := buildAdminServer(store, &stubRBAC{}, &stubAudit{}, user, sess, true)
 	defer srv.Close()
 
@@ -619,7 +628,10 @@ func TestRevokeSession_OK(t *testing.T) {
 	sessID := ulid.New()
 	store := newStubStorage()
 	// Seed the session so RevokeSession succeeds.
-	store.sessions[sessID] = &models.Session{ID: sessID}
+	owner := ulid.New()
+	store.sessions[sessID] = &models.Session{ID: sessID, UserID: owner}
+
+	store.addMember(orgID, owner, models.OrgRoleMember)
 
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
@@ -719,6 +731,7 @@ func TestUpdateRole_OK(t *testing.T) {
 	orgID := ulid.New()
 	roleID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	rbac := &stubRBAC{role: models.Role{ID: roleID, Name: "editor"}}
@@ -759,6 +772,7 @@ func TestUpdateRole_UnknownPermission(t *testing.T) {
 	orgID := ulid.New()
 	roleID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	rbac := &stubRBAC{updateErr: models.ErrUnknownPermission}
@@ -778,6 +792,7 @@ func TestUpdateRole_BadJSON(t *testing.T) {
 	orgID := ulid.New()
 	roleID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	srv := buildAdminServer(store, &stubRBAC{}, &stubAudit{}, user, sess, true)
@@ -896,6 +911,7 @@ func TestInviteUser_ExistingUser(t *testing.T) {
 	existing := fakeAdminUser()
 	existing.Email = "existing@example.com"
 	store.addUser(existing)
+	store.addMember(orgID, existing.ID, models.OrgRoleMember)
 
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
@@ -965,6 +981,7 @@ func TestInviteUser_WithRoleID(t *testing.T) {
 	orgID := ulid.New()
 	roleID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	rbac := &stubRBAC{}
@@ -1167,6 +1184,7 @@ func TestDeleteRole_OK(t *testing.T) {
 	orgID := ulid.New()
 	roleID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	srv := buildAdminServer(store, &stubRBAC{}, &stubAudit{}, user, sess, true)
@@ -1204,6 +1222,7 @@ func TestDeleteRole_RoleInUse(t *testing.T) {
 	orgID := ulid.New()
 	roleID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	rbac := &stubRBAC{deleteErr: models.ErrRoleInUse}

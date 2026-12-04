@@ -1,6 +1,7 @@
 -- name: CreateUser :one
-INSERT INTO users (id, email, name, avatar_url, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO users (id, email, name, avatar_url, created_at, updated_at,
+	external_id, given_name, family_name, display_name)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
 -- name: UserByEmail :one
@@ -45,7 +46,8 @@ UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1;
 
 -- name: UserByEmailWithPassword :one
 SELECT id, email, email_verified_at, name, avatar_url, created_at, updated_at,
-       COALESCE(password_hash, '') AS password_hash
+       COALESCE(password_hash, '') AS password_hash,
+       external_id, given_name, family_name, display_name
 FROM users WHERE email = $1;
 
 -- name: CreatePasswordResetToken :exec

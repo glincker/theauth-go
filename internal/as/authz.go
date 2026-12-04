@@ -3,6 +3,7 @@ package as
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -33,8 +34,8 @@ type AuthorizeRequest struct {
 	MaxAge *int64
 	// ACRValues is the acr_values parameter. A session satisfies it when its acr equals one of them.
 	ACRValues []string
-	// Prompt is the OIDC prompt parameter. Only "none" is interpreted: it answers login_required
-	// instead of redirecting.
+	// Prompt is the OIDC prompt parameter. "none" answers login_required instead of redirecting and
+	// "login" demands a sign-in made after the request.
 	Prompt string
 
 	// AuthorizationDetails is the raw RFC 9396 JSON array, empty when absent.
@@ -46,7 +47,17 @@ type AuthorizeRequest struct {
 
 	// RequestObject is the raw JAR JWT (RFC 9101). The handler resolves it before StartAuthorize.
 	RequestObject string
+
+	// pushedAt is set only on a request read back from the PAR store.
+	pushedAt time.Time
+	// reauthSince is when the fresh sign-in behind prompt=login or max_age=0 was first demanded.
+	reauthSince time.Time
+	// reauthID names the marker reauthSince came from, spent once the demand is met.
+	reauthID string
 }
+
+// Pushed reports whether the request came from a consumed request_uri.
+func (r AuthorizeRequest) Pushed() bool { return !r.pushedAt.IsZero() }
 
 // AuthorizeResult is the redirect URL the handler sends the user agent to.
 type AuthorizeResult struct {
@@ -98,6 +109,10 @@ func (s *Service) startAuthorize(ctx context.Context, req AuthorizeRequest, user
 	if err != nil {
 		return AuthorizeResult{}, models.ErrOAuthInvalidClient
 	}
+	// A consent resume was checked when its ticket was issued.
+	if client.RequirePushedAuthorizationRequests && !req.Pushed() && resume == nil {
+		return AuthorizeResult{}, fmt.Errorf("%w: pushed_authorization_request_required", models.ErrOAuthInvalidRequest)
+	}
 	if !s.redirectURIRegistered(client.RedirectURIs, req.RedirectURI) {
 		return AuthorizeResult{}, models.ErrOAuthInvalidRequest
 	}
@@ -118,6 +133,9 @@ func (s *Service) startAuthorize(ctx context.Context, req AuthorizeRequest, user
 	ac, haveAC := AuthContextFrom(ctx)
 	if s.reauthNeeded(req, ac, haveAC, now) {
 		return AuthorizeResult{}, errAuthorizeReauthRequired
+	}
+	if err := s.spendReauth(ctx, req); err != nil {
+		return AuthorizeResult{}, err
 	}
 	var grantExpiry time.Time
 	if s.Cfg.ConsentHandler != nil {

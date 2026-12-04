@@ -36,10 +36,10 @@ func newAdminFixture(t *testing.T) adminFixture {
 
 // newAdminFixtureWithStorage is newAdminFixture with the storage handed to theauth.New chosen by
 // wrap, so a test can hide optional capabilities of the memory store.
-func newAdminFixtureWithStorage(t *testing.T, wrap func(*memory.Store) theauth.Storage) adminFixture {
+func newAdminFixtureWithStorage(t *testing.T, wrap func(*memory.Store) theauth.Storage, mutate ...func(*theauth.Config)) adminFixture {
 	t.Helper()
 	store := memory.New()
-	a, err := theauth.New(theauth.Config{
+	cfg := theauth.Config{
 		Storage:       wrap(store),
 		BaseURL:       "http://localhost",
 		SessionTTL:    time.Hour,
@@ -48,7 +48,11 @@ func newAdminFixtureWithStorage(t *testing.T, wrap func(*memory.Store) theauth.S
 		Audit:         &theauth.AuditConfig{BufferSize: 256, BatchSize: 16, FlushInterval: 20 * time.Millisecond},
 		Admin:         &theauth.AdminConfig{},
 		Organizations: &theauth.OrganizationsConfig{},
-	})
+	}
+	for _, m := range mutate {
+		m(&cfg)
+	}
+	a, err := theauth.New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

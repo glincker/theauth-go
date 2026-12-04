@@ -61,10 +61,14 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 	emailLimit := a.RateLimitByEmail(a.rateLimitPerEmail)
 
 	r.Route(a.pathPrefix, func(r chi.Router) {
+		if a.notices != nil {
+			r.Use(a.noticeRequests)
+		}
 		// magic-link requests are rate limited too, so registered addresses cannot be enumerated
 		// (security re-audit L1).
 		a.mountRemembered(r, "magic_link", func(r chi.Router) {
-			r.With(ipLimit, emailLimit).Post("/magic-link", a.handleMagicLinkRequest)
+			// Captcha runs before the email budget, so unsolved requests cannot use it up.
+			r.With(ipLimit, a.requireCaptcha(CaptchaMagicLink), emailLimit).Post("/magic-link", a.handleMagicLinkRequest)
 			r.Get("/magic-link/verify", a.handleMagicLinkVerify)
 		})
 		if a.bootstrap != nil {
@@ -109,6 +113,11 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 
 		a.mountSessionManagement(r, ipLimit)
 		a.mountPersistentSessions(r)
+		a.mountConnectedApps(r)
+		a.mountSigninNotices(r)
+		a.mountEmailChange(r)
+		a.mountDataExport(r)
+		a.mountSSODiscovery(r)
 		if a.persist != nil {
 			r.With(a.logoutRemember, a.RequireAuth()).Delete("/sessions/current", a.handleSessionDelete)
 		} else {
@@ -331,6 +340,11 @@ func (a *TheAuth) mountPasswordHandlers(r chi.Router, ipLimit, emailLimit func(h
 		DeviceCookieName: a.deviceCookie,
 	})
 	h.SetClientIP(a.clientIPOf)
+	h.SetGuards(passwordhandlers.Guards{
+		Signup: a.requireCaptcha(CaptchaSignUp),
+		Signin: a.requireCaptcha(CaptchaSignIn),
+		Forgot: a.requireCaptcha(CaptchaPasswordReset),
+	})
 	h.Mount(r, ipLimit, emailLimit)
 }
 
@@ -370,6 +384,7 @@ func (s totpServiceAdapter) rotateAndFireSignin(ctx context.Context, sess Sessio
 	if err != nil {
 		return "", Session{}, err
 	}
+	s.a.noticeSignin(ctx, ns.UserID, &ns, false)
 	s.a.fireOnSigninForUserID(ctx, ns.UserID, &ns)
 	return tok, ns, nil
 }
@@ -434,6 +449,14 @@ func (s webauthnServiceAdapter) FinishRegistration(ctx context.Context, userID U
 	return s.a.FinishPasskeyRegistration(ctx, userID, challengeToken, name, body)
 }
 
+func (s webauthnServiceAdapter) BeginConditionalRegistration(ctx context.Context, sess Session) (*protocol.CredentialCreation, string, error) {
+	return s.a.BeginConditionalPasskeyRegistration(ctx, &sess)
+}
+
+func (s webauthnServiceAdapter) PasskeySignals(ctx context.Context, userID ULID) (PasskeySignals, error) {
+	return s.a.PasskeySignals(ctx, userID)
+}
+
 func (s webauthnServiceAdapter) BeginLogin(ctx context.Context) (*protocol.CredentialAssertion, string, error) {
 	return s.a.BeginPasskeyLogin(ctx)
 }
@@ -474,6 +497,10 @@ func (a *TheAuth) mountWebAuthn(r chi.Router, ipLimit func(http.Handler) http.Ha
 		},
 	)
 	h.SetClientIP(a.clientIPOf)
+	h.SetSessionFromContext(func(r *http.Request) (*models.Session, bool) {
+		return SessionFromContext(r.Context())
+	})
+	h.SetSignalsInResponses(a.webauthnCfg.SignalsInResponses)
 	h.Mount(r, ipLimit, a.RequireAuth())
 }
 

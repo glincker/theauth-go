@@ -109,7 +109,7 @@ func (a *TheAuth) setupSharedSignals(cfg *Config) error {
 		Signer: signer, Store: c.Store, Authenticate: c.Authenticate,
 		AllowPrivateNetworks: c.AllowPrivateNetworks, AllowInsecureHTTP: c.AllowInsecureHTTP,
 		MaxAttempts: c.MaxAttempts, BackoffBase: c.BackoffBase, BackoffMax: c.BackoffMax,
-		Logger: slog.Default(),
+		Logger: slog.Default(), ExtraEvents: extraSignalEvents(cfg),
 	})
 	if err != nil {
 		return err
@@ -158,6 +158,13 @@ func (a *TheAuth) setupSharedSignals(cfg *Config) error {
 	}
 	a.signalsSvc = ss
 	return nil
+}
+
+func extraSignalEvents(cfg *Config) []string {
+	if cfg.EmailChange == nil {
+		return nil
+	}
+	return []string{signals.EventIdentifierChanged}
 }
 
 func (a *TheAuth) resolveSignalUser(ctx context.Context, r *SharedSignalsReceiverConfig, sub signals.Subject) (ULID, bool, error) {

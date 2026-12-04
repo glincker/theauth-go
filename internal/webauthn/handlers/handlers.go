@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 type Service interface {
 	BeginRegistration(ctx context.Context, userID models.ULID) (*protocol.CredentialCreation, string, error)
 	FinishRegistration(ctx context.Context, userID models.ULID, challengeToken, name string, body io.Reader) (models.WebAuthnCredential, error)
+	BeginConditionalRegistration(ctx context.Context, sess models.Session) (*protocol.CredentialCreation, string, error)
+	PasskeySignals(ctx context.Context, userID models.ULID) (models.PasskeySignals, error)
 	BeginLogin(ctx context.Context) (*protocol.CredentialAssertion, string, error)
 	FinishLogin(ctx context.Context, challengeToken string, body io.Reader, ua, ip string) (string, models.Session, error)
 	ListCredentials(ctx context.Context, userID models.ULID) ([]models.WebAuthnCredential, error)
@@ -67,9 +70,11 @@ type ChallengeCookieConfig struct {
 	Policy httpsec.CookiePolicy
 }
 
-// Handler owns the six WebAuthn HTTP endpoints.
+// Handler owns the WebAuthn HTTP endpoints.
 type Handler struct {
 	svc           Service
+	sessionFrom   func(r *http.Request) (*models.Session, bool)
+	signalsInBody bool
 	sessionCookie SessionCookieConfig
 	challengeCfg  ChallengeCookieConfig
 	userFromCtx   func(r *http.Request) (*models.User, bool)
@@ -102,6 +107,15 @@ func (h *Handler) SetClientIP(fn func(*http.Request) string) {
 	}
 }
 
+// SetSessionFromContext installs the lookup of the authenticated session, which a conditional
+// create is bound to. Without it conditional ceremonies are refused.
+func (h *Handler) SetSessionFromContext(fn func(r *http.Request) (*models.Session, bool)) {
+	h.sessionFrom = fn
+}
+
+// SetSignalsInResponses makes delete and rename answer with the user's passkey signals.
+func (h *Handler) SetSignalsInResponses(on bool) { h.signalsInBody = on }
+
 func (h *Handler) ipOf(r *http.Request) string {
 	if h.clientIP != nil {
 		return h.clientIP(r)
@@ -121,6 +135,7 @@ func (h *Handler) Mount(r chi.Router, ipLimit, requireAuth func(http.Handler) ht
 		r.With(requireAuth).Get("/credentials", h.handleCredentialsList)
 		r.With(requireAuth).Delete("/credentials/{id}", h.handleCredentialsDelete)
 		r.With(requireAuth).Patch("/credentials/{id}", h.handleCredentialsRename)
+		r.With(requireAuth).Get("/signals", h.handleSignals)
 	})
 }
 
@@ -145,9 +160,36 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {
 		Set(w, h.sessionCookie.Name, token, "/", time.Now().Add(h.sessionCookie.TTL))
 }
 
-func (h *Handler) handleRegisterBegin(w http.ResponseWriter, r *http.Request) {
+// wantsConditional reports whether the caller asked for a conditional create, by query or JSON
+// body. Anything else, including a body that does not parse, is a normal ceremony.
+func wantsConditional(w http.ResponseWriter, r *http.Request) bool {
+	const conditional = string(protocol.MediationConditional)
+	if r.URL.Query().Get("mediation") == conditional {
+		return true
+	}
+	var body struct {
+		Mediation string `json:"mediation"`
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
+	return err == nil && body.Mediation == conditional
+}
+
+func (h *Handler) beginRegistration(w http.ResponseWriter, r *http.Request) (*protocol.CredentialCreation, string, error) {
 	user, _ := h.userFromCtx(r)
-	creation, tok, err := h.svc.BeginRegistration(r.Context(), user.ID)
+	if !wantsConditional(w, r) {
+		return h.svc.BeginRegistration(r.Context(), user.ID)
+	}
+	var sess models.Session
+	if h.sessionFrom != nil {
+		if s, ok := h.sessionFrom(r); ok && s != nil {
+			sess = *s
+		}
+	}
+	return h.svc.BeginConditionalRegistration(r.Context(), sess)
+}
+
+func (h *Handler) handleRegisterBegin(w http.ResponseWriter, r *http.Request) {
+	creation, tok, err := h.beginRegistration(w, r)
 	if err != nil {
 		httpx.ErrToHTTP(w, err)
 		return
@@ -197,6 +239,11 @@ func (h *Handler) handleLoginFinish(w http.ResponseWriter, r *http.Request) {
 	h.clearChallengeCookie(w)
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	sessTok, _, err := h.svc.FinishLogin(r.Context(), chal.Value, r.Body, r.UserAgent(), h.ipOf(r))
+	var unknown *webauthn.UnknownCredential
+	if errors.As(err, &unknown) {
+		writeUnknownCredential(w, err, unknown)
+		return
+	}
 	if err != nil {
 		httpx.ErrToHTTP(w, err)
 		return
@@ -204,6 +251,51 @@ func (h *Handler) handleLoginFinish(w http.ResponseWriter, r *http.Request) {
 	h.setSessionCookie(w, sessTok)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+// writeUnknownCredential answers with the usual status and message plus what the page needs to
+// call PublicKeyCredential.signalUnknownCredential.
+func writeUnknownCredential(w http.ResponseWriter, err error, u *webauthn.UnknownCredential) {
+	message := u.Error()
+	var te *models.TheAuthError
+	if errors.As(err, &te) {
+		message = te.Message
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(struct {
+		Code         string `json:"code"`
+		Message      string `json:"message"`
+		RPID         string `json:"rpId"`
+		CredentialID string `json:"credentialId"`
+	}{models.CodePasskeyUnknown, message, u.RPID, u.CredentialID})
+}
+
+func (h *Handler) handleSignals(w http.ResponseWriter, r *http.Request) {
+	user, _ := h.userFromCtx(r)
+	signals, err := h.svc.PasskeySignals(r.Context(), user.ID)
+	if err != nil {
+		slog.Error("theauth: passkey signals failed", "user_id", user.ID.String(), "err", err.Error())
+		httpx.Error(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(signals)
+}
+
+// changed answers a successful delete or rename. A signal read failure falls back to 204, because
+// the change already happened.
+func (h *Handler) changed(w http.ResponseWriter, r *http.Request, userID models.ULID) {
+	if h.signalsInBody {
+		signals, err := h.svc.PasskeySignals(r.Context(), userID)
+		if err == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]models.PasskeySignals{"signals": signals})
+			return
+		}
+		slog.Warn("theauth: passkey signals after change failed", "user_id", userID.String(), "err", err.Error())
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleCredentialsList(w http.ResponseWriter, r *http.Request) {
@@ -229,7 +321,7 @@ func (h *Handler) handleCredentialsDelete(w http.ResponseWriter, r *http.Request
 		httpx.ErrToHTTP(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	h.changed(w, r, user.ID)
 }
 
 func (h *Handler) handleCredentialsRename(w http.ResponseWriter, r *http.Request) {
@@ -255,5 +347,5 @@ func (h *Handler) handleCredentialsRename(w http.ResponseWriter, r *http.Request
 		httpx.ErrToHTTP(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	h.changed(w, r, user.ID)
 }

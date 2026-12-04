@@ -1,0 +1,1036 @@
+{
+  "version": 1,
+  "vectors": [
+    {
+      "name": "spec 6.1.1 example",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "resource": {
+          "type": "account",
+          "id": "123"
+        },
+        "action": {
+          "name": "can_read",
+          "properties": {
+            "method": "GET"
+          }
+        },
+        "context": {
+          "time": "1985-10-26T01:22-07:00"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "spec 10.1.4 example",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "can_read"
+        },
+        "resource": {
+          "type": "todo",
+          "id": "1"
+        },
+        "context": {
+          "time": "1985-10-26T01:22-07:00"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "default deny",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "write"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "explicit deny wins",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "2"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "unknown subject",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "eve@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "unmapped subject type",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "robot",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "escalation is a deny",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "delete"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "approval_required",
+          "escalation": {
+            "requirement": "step_up"
+          }
+        }
+      }
+    },
+    {
+      "name": "ip condition holds",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        },
+        "context": {
+          "ip": "10.2.3.4"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "ip condition fails",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        },
+        "context": {
+          "ip": "192.0.2.1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "ip_not_allowed"
+        }
+      }
+    },
+    {
+      "name": "ip condition without ip",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "ip_not_allowed"
+        }
+      }
+    },
+    {
+      "name": "variable in resource",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "home",
+          "id": "bob@example.com"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "glob characters in the resource are literal",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "home",
+          "id": "*"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "property and context conditions hold",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "pay"
+        },
+        "resource": {
+          "type": "invoice",
+          "id": "9",
+          "properties": {
+            "region": "eu"
+          }
+        },
+        "context": {
+          "channel": "internal"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "context condition fails",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "pay"
+        },
+        "resource": {
+          "type": "invoice",
+          "id": "9",
+          "properties": {
+            "region": "eu"
+          }
+        },
+        "context": {
+          "channel": "public"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "non scalar property is not an attribute",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "bob@example.com"
+        },
+        "action": {
+          "name": "pay"
+        },
+        "resource": {
+          "type": "invoice",
+          "id": "9",
+          "properties": {
+            "region": [
+              "eu"
+            ]
+          }
+        },
+        "context": {
+          "channel": "internal"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": false,
+        "context": {
+          "decision_code": "no_permission"
+        }
+      }
+    },
+    {
+      "name": "unknown fields are ignored",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        },
+        "future": {
+          "x": 1
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "malformed ip fails closed",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        },
+        "context": {
+          "ip": "nope"
+        }
+      },
+      "status": 500
+    },
+    {
+      "name": "separator in resource type fails closed",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document:x",
+          "id": "1"
+        }
+      },
+      "status": 500
+    },
+    {
+      "name": "missing subject",
+      "endpoint": "evaluation",
+      "request": {
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 400
+    },
+    {
+      "name": "missing resource id",
+      "endpoint": "evaluation",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document"
+        }
+      },
+      "status": 400
+    },
+    {
+      "name": "batch default is execute_all",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "2"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "3"
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          },
+          {
+            "decision": false,
+            "context": {
+              "decision_code": "no_permission"
+            }
+          },
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch execute_all",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "2"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "3"
+            }
+          }
+        ],
+        "options": {
+          "evaluations_semantic": "execute_all"
+        }
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          },
+          {
+            "decision": false,
+            "context": {
+              "decision_code": "no_permission"
+            }
+          },
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch deny_on_first_deny",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "2"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "3"
+            }
+          }
+        ],
+        "options": {
+          "evaluations_semantic": "deny_on_first_deny"
+        }
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          },
+          {
+            "decision": false,
+            "context": {
+              "decision_code": "no_permission"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch permit_on_first_permit",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "2"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "3"
+            }
+          }
+        ],
+        "options": {
+          "evaluations_semantic": "permit_on_first_permit"
+        }
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch permit_on_first_permit after a deny",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "2"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "3"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          }
+        ],
+        "options": {
+          "evaluations_semantic": "permit_on_first_permit"
+        }
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": false,
+            "context": {
+              "decision_code": "no_permission"
+            }
+          },
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "spec 7.1.1 defaults with override",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "context": {
+          "time": "2024-05-31T15:22-07:00"
+        },
+        "action": {
+          "name": "can_read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "boxcarring.md"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "subject-search.md"
+            }
+          },
+          {
+            "action": {
+              "name": "can_edit"
+            },
+            "resource": {
+              "type": "document",
+              "id": "resource-search.md"
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          },
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          },
+          {
+            "decision": false,
+            "context": {
+              "decision_code": "no_permission"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch item error",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            },
+            "context": {
+              "ip": "nope"
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": true,
+            "context": {
+              "decision_code": "allowed"
+            }
+          },
+          {
+            "decision": false,
+            "context": {
+              "error": {
+                "status": 500,
+                "message": "Internal Error"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "batch short circuits on an error",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "options": {
+          "evaluations_semantic": "deny_on_first_deny"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            },
+            "context": {
+              "ip": "nope"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "evaluations": [
+          {
+            "decision": false,
+            "context": {
+              "error": {
+                "status": 500,
+                "message": "Internal Error"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "no evaluations array is a single evaluation",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        }
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "empty evaluations array is a single evaluation",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "resource": {
+          "type": "document",
+          "id": "1"
+        },
+        "evaluations": []
+      },
+      "status": 200,
+      "response": {
+        "decision": true,
+        "context": {
+          "decision_code": "allowed"
+        }
+      }
+    },
+    {
+      "name": "batch item missing resource",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {}
+        ]
+      },
+      "status": 400
+    },
+    {
+      "name": "unknown semantic",
+      "endpoint": "evaluations",
+      "request": {
+        "subject": {
+          "type": "user",
+          "id": "alice@example.com"
+        },
+        "action": {
+          "name": "read"
+        },
+        "evaluations": [
+          {
+            "resource": {
+              "type": "document",
+              "id": "1"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "2"
+            }
+          },
+          {
+            "resource": {
+              "type": "document",
+              "id": "3"
+            }
+          }
+        ],
+        "options": {
+          "evaluations_semantic": "first_wins"
+        }
+      },
+      "status": 400
+    }
+  ]
+}

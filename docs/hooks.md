@@ -9,13 +9,14 @@
 | `OnPasswordChange(ctx, user)` | Password reset, change, or admin reset. |
 | `OnMFAEnabled(ctx, user, kind)` | TOTP enrollment is confirmed (`MFAKindTOTP`). Recovery codes are created in that same step. Passkeys are a single-factor sign-in method here, so they do not fire it. `MFAKindWebAuthn` and `MFAKindRecoveryCodes` are reserved. |
 | `OnOrgSwitch(ctx, user, orgID)` | `SetActiveOrganization`, including clearing it (empty `orgID`). |
+| `OnReportedNotMe(ctx, user, report)` | A user used a "this was not me" link and was signed out everywhere ([sign-in notices](signin-notices.md)). |
 | `OnTokenIssued(ctx, claims)` | Before an OAuth access token is signed. Can add claims and can fail issuance. |
 
 The `otp` package proves control of a destination and issues no session, so it has no hook.
 
 ## Errors and panics
 
-`OnSignup`, `OnSignin`, `OnPasswordChange`, `OnMFAEnabled` and `OnOrgSwitch` run after the action committed. The user row, the session or the new password hash already exists, and undoing it safely would need a coordinated storage transaction. They are therefore observe-only: a returned error is logged at Warn level and does not fail the request. A panic is recovered and logged.
+`OnSignup`, `OnSignin`, `OnPasswordChange`, `OnMFAEnabled`, `OnOrgSwitch` and `OnReportedNotMe` run after the action committed. The user row, the session or the new password hash already exists, and undoing it safely would need a coordinated storage transaction. They are therefore observe-only: a returned error is logged at Warn level and does not fail the request. A panic is recovered and logged.
 
 To get alerted instead of only logging, set `OnHookError`:
 

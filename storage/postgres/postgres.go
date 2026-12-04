@@ -87,6 +87,10 @@ func rowToUser(r sqlcgen.User) theauth.User {
 		AvatarURL:       r.AvatarUrl,
 		CreatedAt:       tsToTime(r.CreatedAt),
 		UpdatedAt:       tsToTime(r.UpdatedAt),
+		ExternalID:      r.ExternalID,
+		GivenName:       r.GivenName,
+		FamilyName:      r.FamilyName,
+		DisplayName:     r.DisplayName,
 	}
 }
 
@@ -143,6 +147,11 @@ func (s *Store) CreateUser(ctx context.Context, u theauth.User) (theauth.User, e
 		AvatarUrl: u.AvatarURL,
 		CreatedAt: timeToTs(u.CreatedAt),
 		UpdatedAt: timeToTs(u.UpdatedAt),
+
+		ExternalID:  u.ExternalID,
+		GivenName:   u.GivenName,
+		FamilyName:  u.FamilyName,
+		DisplayName: u.DisplayName,
 	})
 	if err != nil {
 		return theauth.User{}, err
@@ -260,6 +269,10 @@ func (s *Store) UserByEmailWithPassword(ctx context.Context, email string) (*the
 		AvatarURL:       row.AvatarUrl,
 		CreatedAt:       tsToTime(row.CreatedAt),
 		UpdatedAt:       tsToTime(row.UpdatedAt),
+		ExternalID:      row.ExternalID,
+		GivenName:       row.GivenName,
+		FamilyName:      row.FamilyName,
+		DisplayName:     row.DisplayName,
 	}
 	return &u, row.PasswordHash, nil
 }

@@ -7,7 +7,8 @@
 //
 // Downgrade: session_families and session_family_tokens (0041) are only read when
 // Config.PersistentSessions is set, so older code leaves them unused. Dropping them signs every
-// remembered device out.
+// remembered device out. known_devices and signin_reports (0043) are likewise only read when
+// Config.SigninNotices is set.
 //
 // Dialect notes: ULIDs are generated in the application (no gen_random_uuid), RETURNING becomes a
 // follow-up SELECT, and partial unique indexes are enforced in application code.

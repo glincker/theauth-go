@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -47,7 +48,12 @@ RETURNING client_id, created_at, updated_at`
 	if updated.IsZero() {
 		updated = now
 	}
-	row := s.pool.QueryRow(ctx, q,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return theauth.OAuthClient{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	row := tx.QueryRow(ctx, q,
 		ulidToPgUUID(c.ID),
 		c.ClientID,
 		nullableBytes(c.ClientSecretHash),
@@ -82,6 +88,19 @@ RETURNING client_id, created_at, updated_at`
 	var clientID string
 	var createdAt, updatedAt pgtype.Timestamptz
 	if err := row.Scan(&clientID, &createdAt, &updatedAt); err != nil {
+		return theauth.OAuthClient{}, err
+	}
+	// An insert racing an earlier delete of this client id may have left grants, which must not
+	// become live again.
+	for _, del := range []string{
+		`DELETE FROM oauth_authorization_codes WHERE client_id = $1`,
+		`DELETE FROM oauth_refresh_tokens WHERE client_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, del, c.ClientID); err != nil {
+			return theauth.OAuthClient{}, fmt.Errorf("delete leftover grants: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return theauth.OAuthClient{}, err
 	}
 	c.ClientID = clientID

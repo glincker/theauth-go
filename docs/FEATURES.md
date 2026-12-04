@@ -48,6 +48,13 @@ Give an AI agent its own credential and let it act for a user with a narrower sc
 | Second factors | WebAuthn passkeys with discoverable login, TOTP with recovery codes, step-up with `RequireRecentAuth` | [Enable passkeys](https://docs.theauth.dev/go/guides/webauthn-passkeys) |
 | Sessions | Opaque server-side sessions, session list and revoke, idle timeout | [Configuration](https://docs.theauth.dev/go/reference/configuration) |
 | Persistent sessions | Opt-in "keep me signed in" with rotating remember tokens, reuse detection and a per-user device list | [Persistent sessions](./persistent-sessions.md) |
+| Passkey lifecycle | Data for the WebAuthn Signal API (unknown credential, accepted credentials, user details) and opt-in conditional create after a password sign-in | [Passkey signals](./passkey-signals.md) |
+| Connected apps | Opt-in list of the OAuth clients a user authorized, with revocation that refuses older codes, approvals and tokens | [Connected apps](./connected-apps.md) |
+| Captcha | Opt-in Turnstile, hCaptcha, reCAPTCHA v3 or custom check on password sign-up, sign-in, magic link and forgot password, closed by default when the provider is down | [Captcha](./captcha.md) |
+| Sign-in notices | Opt-in new device and security change notices with a single use "this was not me" link that signs the user out everywhere | [Sign-in notices](./signin-notices.md) |
+| Email change | Opt-in self serve change of the sign-in address: recent auth, verification of the new address, undo from the old one, everything signed out | [Email change](./email-change.md) |
+| Data export | Opt-in JSON download of a user's stored data behind recent auth and a rate limit, with no secrets, hashes or other people's data | [Data export](./data-export.md) |
+| SSO domain verification | Opt-in DNS TXT proof of the email domains of SAML connections, home realm discovery, and optional refusal of sign-ins outside verified domains | [SSO domains](./sso-domains.md) |
 | API tokens and CLIs | Scoped tokens with `RequireAbility`, RFC 8628 device login via the `clientauth` package | [API tokens](https://docs.theauth.dev/go/guides/api-tokens), [CLI login](https://docs.theauth.dev/go/guides/cli-login) |
 | OAuth 2.1 server | Authorization code with PKCE, refresh rotation, `client_credentials`, token exchange, CIBA, PAR, JAR, DPoP | [OAuth 2.1 primer](https://docs.theauth.dev/go/concepts/oauth21-primer), [Authorization server](https://docs.theauth.dev/go/concepts/authorization-server) |
 | Token policy, RAR and ID-JAG | Per-client signing algorithm (EdDSA, ES256, RS256) and opaque access tokens, RFC 9396 `authorization_details` end to end, and ID-JAG issue and redeem over token exchange and jwt-bearer | [Token policy](./access-token-policy.md), [RAR](./rich-authorization-requests.md), [ID-JAG](./id-jag.md) |
@@ -60,6 +67,7 @@ Give an AI agent its own credential and let it act for a user with a narrower sc
 | MCP and agents | MCP authorization (protected resource metadata, CIMD), agent identities with delegation, `mcpresource` SDK module (scope and step-up guards, tool security metadata) | [MCP authorization](https://docs.theauth.dev/go/concepts/mcp-authorization), [Resource server](https://docs.theauth.dev/go/concepts/resource-server), [Protect MCP tools](https://docs.theauth.dev/go/guides/protect-mcp-tools) |
 | Enterprise | SAML 2.0 SSO, SCIM 2.0, organizations, RBAC, append-only audit log with SIEM sinks | [Splunk audit streaming](https://docs.theauth.dev/go/guides/audit-log-splunk), [Threat model](https://docs.theauth.dev/go/security/threat-model) |
 | Policy | Authorization policy engine | [Policy engine](https://docs.theauth.dev/go/guides/policy-engine) |
+| AuthZEN | Opt-in OpenID Authorization API 1.0 decision point: single and batch evaluation and metadata, authenticated callers only, over the policy engine or your own | [AuthZEN](./authzen.md) |
 | Observability | OpenTelemetry spans, Prometheus metrics | [OpenTelemetry tracing](https://docs.theauth.dev/go/guides/opentelemetry-tracing), [Metrics](https://docs.theauth.dev/go/reference/metrics) |
 | Supply chain | SBOM, cosign signatures and build provenance (see [status per release](./INSTALL.md#verify-releases)) | [Releases and verification](https://docs.theauth.dev/go/security/releases) |
 

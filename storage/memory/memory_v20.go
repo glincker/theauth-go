@@ -3,6 +3,7 @@ package memory
 import (
 	"bytes"
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -76,9 +77,32 @@ func (s *Store) InsertOAuthClient(_ context.Context, c theauth.OAuthClient) (the
 	if c.UpdatedAt.IsZero() {
 		c.UpdatedAt = c.CreatedAt
 	}
+	v.dropClientGrants(c.ClientID)
 	v.clients[c.ClientID] = c
 	v.clientsByID[c.ID] = c.ClientID
 	return c, nil
+}
+
+// dropClientGrants removes codes and refresh tokens left under a client id about to be created,
+// which an insert racing an earlier delete can leave behind. The caller holds v.mu.
+func (v *v20State) dropClientGrants(clientID string) {
+	for k, c := range v.authzCodes {
+		if c.ClientID == clientID {
+			delete(v.authzCodes, k)
+		}
+	}
+	for k, t := range v.refreshTokens {
+		if t.ClientID != clientID {
+			continue
+		}
+		delete(v.refreshTokens, k)
+		family := slices.DeleteFunc(v.refreshTokensByF[t.FamilyID], func(key string) bool { return key == k })
+		if len(family) == 0 {
+			delete(v.refreshTokensByF, t.FamilyID)
+		} else {
+			v.refreshTokensByF[t.FamilyID] = family
+		}
+	}
 }
 
 func (s *Store) OAuthClientByClientID(_ context.Context, clientID string) (*theauth.OAuthClient, error) {

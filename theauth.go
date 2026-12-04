@@ -69,8 +69,20 @@ type Config struct {
 	//
 	// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
 	PersistentSessions *PersistentSessionsConfig
-	MagicLinkTTL       time.Duration
-	CookieName         string
+	// ConnectedApps lets a user list and revoke the OAuth clients they authorized when non-nil.
+	// Needs AuthorizationServer and ConnectedAppStorage. See ConnectedAppsConfig.
+	ConnectedApps *ConnectedAppsConfig
+	// DataExport lets a user download everything stored about them when non-nil.
+	// See DataExportConfig.
+	DataExport *DataExportConfig
+	// EmailChange lets a signed in user change their sign-in address when non-nil. Needs
+	// EmailChangeStorage. See EmailChangeConfig.
+	EmailChange *EmailChangeConfig
+	// SSODomains adds DNS ownership proof for SAML connection domains and home realm discovery when
+	// non-nil. Needs SAML and SSODomainStorage. See SSODomainsConfig.
+	SSODomains   *SSODomainsConfig
+	MagicLinkTTL time.Duration
+	CookieName   string
 	// SecureCookie forces the Secure attribute on session cookies. It defaults to true when BaseURL is
 	// https; otherwise Secure is still set per request when the connection is TLS or a trusted proxy
 	// sent X-Forwarded-Proto: https.
@@ -242,6 +254,13 @@ type Config struct {
 	SessionPolicy *SessionPolicy
 
 	TrustedDevices *TrustedDevicesConfig
+
+	// SigninNotices sends new device sign-in and security change notices with a "this was not me"
+	// link when non-nil. Needs KnownDeviceStorage. See docs/signin-notices.md.
+	SigninNotices *SigninNoticesConfig
+	// Captcha requires a solved captcha on public sign-up, sign-in and mail sending endpoints when
+	// non-nil. See docs/captcha.md.
+	Captcha *CaptchaConfig
 }
 
 // PasswordPolicyConfig holds optional password-verification extensions, meant for migration
@@ -382,8 +401,24 @@ type TheAuth struct {
 	// runtime state and GC goroutines and declares its own minimal Storage interface, so the public
 	// surface stays byte-stable.
 	sx *sessionExt
+	// authzenUnlimited is set when an AuthZEN decision point is mounted without a rate limit.
+	authzenUnlimited atomic.Bool
+	// authzenNoAuthorize is set when one is mounted without an Authorize hook.
+	authzenNoAuthorize atomic.Bool
+	// captcha is non-nil when Config.Captcha is set.
+	captcha *captchaExt
+	// notices is non-nil when Config.SigninNotices is set.
+	notices *noticeExt
 	// persist is non-nil when Config.PersistentSessions is set.
-	persist     *persistExt
+	persist *persistExt
+	// emailChange is non-nil when Config.EmailChange is set.
+	emailChange *emailChangeExt
+	// ssoDomains is non-nil when Config.SSODomains is set.
+	ssoDomains *ssoDomainsExt
+	// dataExport is non-nil when Config.DataExport is set.
+	dataExport *dataExportExt
+	// connected is non-nil when Config.ConnectedApps is set.
+	connected   *connectedExt
 	passwordSvc *password.Service
 	totpSvc     *internaltotp.Service
 	webauthnSvc *internalwebauthn.Service
@@ -536,6 +571,8 @@ func (a *TheAuth) Close() {
 	if a.as != nil {
 		a.as.Stop()
 	}
+	a.closeEmailChange()
+	a.closeNotices()
 	if a.auditSvc != nil {
 		a.auditSvc.Stop()
 	}
@@ -598,6 +635,16 @@ func init() {
 	}
 	testhooks.UnlinkOAuth = func(a any, ctx context.Context, sessionToken, provider string) error {
 		return a.(*TheAuth).identityLinkSvc.UnlinkOAuthProvider(ctx, sessionToken, provider)
+	}
+	testhooks.FlushSigninNotices = func(a any) {
+		if n := a.(*TheAuth).notices; n != nil {
+			n.wg.Wait()
+		}
+	}
+	testhooks.FlushEmailChange = func(a any) {
+		if x := a.(*TheAuth).emailChange; x != nil {
+			x.wg.Wait()
+		}
 	}
 	testhooks.SetAPITokenClock = func(a any, now func() time.Time) { a.(*TheAuth).apiTokens.SetClock(now) }
 	testhooks.SetSessionClock = func(a any, now func() time.Time) {

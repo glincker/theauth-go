@@ -110,7 +110,7 @@ var noEventPrefixes = []string{
 	"session.", "user.", "password.", "login.", "identity.", "account.", "trusted_device.",
 	"totp.", "token.", "role.", "passkey.", "organization.", "oauth.", "oauth_account.",
 	"magic_link.", "jwt_bearer.", "id_jag.", "device.", "api_token.", "agent_credential.",
-	"saml.", "vault.", "audit.queried",
+	"saml.", "signin.", "sso.", "vault.", "audit.queried",
 	"agent.suspended", "agent.resumed", "agent.rate_limited", "agent.policy_resolver_failed",
 	"agent.expiry_changed", "approval.decided", "policy.denied",
 }

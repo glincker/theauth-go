@@ -701,6 +701,9 @@ func (s *inMemSAMLStorage) UpsertOrganizationMember(_ context.Context, _ models.
 func (s *inMemSAMLStorage) OrganizationMemberRole(_ context.Context, _, _ models.ULID) (string, error) {
 	return "", errors.New("not found")
 }
+func (s *inMemSAMLStorage) OrganizationsByUser(_ context.Context, _ models.ULID) ([]models.Organization, error) {
+	return nil, nil
+}
 func (s *inMemSAMLStorage) SetSessionActiveOrganization(_ context.Context, _ models.ULID, _ *models.ULID) error {
 	return nil
 }

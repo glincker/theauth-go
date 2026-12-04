@@ -1,0 +1,47 @@
+name: oidf-conformance
+
+# Self-run OpenID Foundation conformance suite against conformance/oidf/provider. Not a certification.
+on:
+  schedule:
+    - cron: "0 4 * * 2"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "conformance/**"
+      - "scripts/oidf-conformance.sh"
+      - ".github/workflows/oidf-conformance.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oidc:
+    name: config and basic OP plans (self-run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.26"
+      # upload-artifact rejects ".." in paths, so the work folder lives under the runner temp dir.
+      - run: echo "OIDF_WORK=$RUNNER_TEMP/oidf" >> "$GITHUB_ENV"
+      # The Basic OP modules send no PKCE, which theauth requires, so the example provider shims it.
+      - name: Run suite
+        env:
+          PKCE_SHIM: "true"
+        run: scripts/oidf-conformance.sh
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: oidf-results
+          path: |
+            ${{ env.OIDF_WORK }}/out/*.zip
+            ${{ env.OIDF_WORK }}/out/*.log
+          if-no-files-found: warn

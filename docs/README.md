@@ -20,9 +20,26 @@ Running it:
 Sessions:
 
 - [persistent-sessions.md](persistent-sessions.md): opt-in "keep me signed in" with rotating remember tokens, with a [migration guide](MIGRATING-TO-PERSISTENT-SESSIONS.md) for existing apps.
+- [signin-notices.md](signin-notices.md): opt-in new device and security change notices with a "this was not me" link.
+- [passkey-signals.md](passkey-signals.md): WebAuthn Signal API data and opt-in conditional create (automatic passkey upgrade).
+
+Accounts:
+
+- [email-change.md](email-change.md): opt-in self serve email change with verification of the new address and an undo link.
+- [data-export.md](data-export.md): opt-in download of a user's data, without secrets or other people's data, and what it leaves out.
+
+Single sign-on:
+
+- [sso-domains.md](sso-domains.md): opt-in DNS ownership proof for SAML connection domains and home realm discovery.
+
+Authorization decisions:
+
+- [captcha.md](captcha.md): opt-in captcha check (Turnstile, hCaptcha, reCAPTCHA v3 or your own) on sign-up, sign-in, magic link and forgot password.
+- [authzen.md](authzen.md): opt-in OpenID AuthZEN 1.0 decision point (evaluation, batch and metadata endpoints) over the policy engine or your own.
 
 Authorization server:
 
+- [connected-apps.md](connected-apps.md): opt-in listing and revocation of the OAuth clients a user authorized.
 - [oauth-consent.md](oauth-consent.md), [session-auth-methods.md](session-auth-methods.md), [access-token-policy.md](access-token-policy.md), [rich-authorization-requests.md](rich-authorization-requests.md), [oauth-endpoint-limits.md](oauth-endpoint-limits.md), [mcp-metadata-paths.md](mcp-metadata-paths.md), [client-compat.md](client-compat.md), [oidc-provider.md](oidc-provider.md), [id-jag.md](id-jag.md), [device-authorization.md](device-authorization.md), [registration-tokens.md](registration-tokens.md), [device-tokens.md](device-tokens.md), [device-attestation.md](device-attestation.md), [mqtt-auth.md](mqtt-auth.md), [iot-device-client.md](iot-device-client.md), [token-vault.md](token-vault.md) and [admission.md](admission.md).
 
 Agents and audit:

@@ -206,6 +206,13 @@ type Service struct {
 	cfg             Config
 	onOAuthConflict func(ctx context.Context, p ConflictPayload) (string, error) // may be nil
 	flight          flightGroup                                                  // single-flight for ProviderToken refreshes
+	reserved        func(ctx context.Context, email string) (bool, error)
+}
+
+// SetReserved refuses to create an account for an address held back for a pending email change undo.
+// Call before the service handles requests.
+func (s *Service) SetReserved(fn func(ctx context.Context, email string) (bool, error)) {
+	s.reserved = fn
 }
 
 // New constructs a Service. providers is a name-keyed map; storage satisfies
@@ -606,6 +613,15 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 
 	if err := s.checkSignup(ctx, pu); err != nil {
 		return nil, 0, err
+	}
+	if s.reserved != nil && pu.Email != "" {
+		held, err := s.reserved(ctx, pu.Email)
+		if err != nil {
+			return nil, 0, fmt.Errorf("theauth: check reserved email: %w", err)
+		}
+		if held {
+			return nil, 0, ErrSignupNotAllowed
+		}
 	}
 	now := time.Now()
 	newUser := models.User{

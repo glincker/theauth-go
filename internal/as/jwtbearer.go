@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,8 +99,8 @@ func parseGenericJWT(token string) (header genericJWTHeader, claims genericJWTCl
 }
 
 // AuthenticateClientJWT verifies a client_assertion per RFC 7523 section 2.2 and returns the
-// client, or ErrOAuthInvalidClient. tokenEndpointURL is the expected aud.
-func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion, tokenEndpointURL string) (*models.OAuthClient, error) {
+// client, or ErrOAuthInvalidClient. aud must equal one of audiences.
+func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion string, audiences ...string) (*models.OAuthClient, error) {
 	if s.Cfg.JWTBearer == nil {
 		return nil, models.ErrOAuthInvalidClient
 	}
@@ -118,7 +120,7 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 	if subtle.ConstantTimeCompare([]byte(claims.Sub), []byte(clientID)) != 1 {
 		return nil, models.ErrOAuthInvalidClient
 	}
-	if subtle.ConstantTimeCompare([]byte(claims.Aud), []byte(tokenEndpointURL)) != 1 {
+	if claims.Aud == "" || !slices.Contains(audiences, claims.Aud) {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	if claims.Exp == 0 || time.Unix(claims.Exp, 0).Add(s.Cfg.ClockSkew).Before(now) {
@@ -131,11 +133,6 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 	if claims.Jti == "" {
 		return nil, models.ErrOAuthInvalidClient
 	}
-	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
-	if rerr := s.jtiReplayCheck(ctx, "client:"+claims.Jti, exp); rerr != nil {
-		return nil, models.ErrOAuthInvalidClient
-	}
-
 	switch client.TokenEndpointAuthMethod {
 	case models.ClientAuthPrivateKeyJWT:
 		if !allowedClientAssertionAlgs[header.Alg] {
@@ -158,6 +155,11 @@ func (s *Service) AuthenticateClientJWT(ctx context.Context, clientID, assertion
 		// ErrOAuthInvalidClient.
 		return nil, models.ErrOAuthInvalidClient
 	default:
+		return nil, models.ErrOAuthInvalidClient
+	}
+	// Spent only after verification, so an unverified assertion cannot use up a client's jti.
+	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
+	if rerr := s.jtiReplayCheck(ctx, replayKey("client", client.ClientID, claims.Jti), exp); rerr != nil {
 		return nil, models.ErrOAuthInvalidClient
 	}
 	return client, nil
@@ -184,6 +186,12 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	}
 	now := time.Now().UTC()
 
+	// With connected apps on, a token without a client could never be revoked as an app. Refused
+	// before the assertion is spent.
+	if _, on := s.grants(); on && req.ClientID == "" && header.Typ != jwt.TypeIDJAG {
+		return TokenResponse{}, fmt.Errorf("%w: client_id is required", models.ErrOAuthInvalidRequest)
+	}
+
 	issuer, ok := s.findTrustedIssuer(claims.Iss)
 	if !ok {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
@@ -208,13 +216,23 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	if claims.Nbf != 0 && time.Unix(claims.Nbf, 0).Add(-s.Cfg.ClockSkew).After(now) {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
+	// The token and the revocation watermark must spell the client id the same way, even on a store
+	// that looks clients up ignoring case. Resolved before the assertion is spent.
+	if header.Typ != jwt.TypeIDJAG {
+		if req.ClientID, err = s.knownGrantClient(ctx, req.ClientID); err != nil {
+			return TokenResponse{}, err
+		}
+	}
 	jtiKey := claims.Jti
 	if jtiKey == "" {
 		jtiKey = fmt.Sprintf("%s|%s|%d", claims.Iss, claims.Sub, claims.Iat)
 	}
 	exp := time.Unix(claims.Exp, 0).Add(s.Cfg.JWTBearer.ReplayCacheTTL)
-	if rerr := s.jtiReplayCheck(ctx, "grant:"+jtiKey, exp); rerr != nil {
-		return TokenResponse{}, models.ErrOAuthInvalidGrant
+	spendAssertion := func() error {
+		if s.jtiReplayCheck(ctx, replayKey("grant", issuer.Issuer, jtiKey), exp) != nil {
+			return models.ErrOAuthInvalidGrant
+		}
+		return nil
 	}
 	keys, kerr := s.trustedIssuerJWKS(issuer)
 	if kerr != nil {
@@ -229,6 +247,12 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 		if failed := failedClaims(issuer.RequiredClaims, claims.raw); len(failed) > 0 {
 			s.auditClaimsDenied(ctx, req, issuer.Issuer, failed)
 			return TokenResponse{}, models.ErrOAuthInvalidGrant
+		}
+	}
+	// Spent only once verified. An ID-JAG waits further, until its client and grant are accepted.
+	if header.Typ != jwt.TypeIDJAG {
+		if err := spendAssertion(); err != nil {
+			return TokenResponse{}, err
 		}
 	}
 	if issuer.SubjectMapper == nil {
@@ -255,7 +279,19 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	}
 	grantScope := req.Scope
 	if header.Typ == jwt.TypeIDJAG {
-		if grantScope, err = s.vetIDJAGRedemption(ctx, req, claims.raw); err != nil {
+		// Authenticates the client, so the watermark check below uses its stored id.
+		if req.ClientID, grantScope, err = s.vetIDJAGRedemption(ctx, req, claims.raw); err != nil {
+			return TokenResponse{}, err
+		}
+	}
+	assertionGrant := func() error {
+		return s.checkGrant(ctx, &userID, req.ClientID, tokenIssuedAt(claims.Jti, claims.Iat), models.ErrOAuthInvalidGrant)
+	}
+	if err := assertionGrant(); err != nil {
+		return TokenResponse{}, err
+	}
+	if header.Typ == jwt.TypeIDJAG {
+		if err := spendAssertion(); err != nil {
 			return TokenResponse{}, err
 		}
 	}
@@ -311,6 +347,10 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	if aerr != nil {
 		return TokenResponse{}, fmt.Errorf("sign jwt-bearer token: %w", aerr)
 	}
+	if err := assertionGrant(); err != nil {
+		s.discardAccessToken(ctx, access, jtiOut, bearerExp)
+		return TokenResponse{}, err
+	}
 	s.Audit.EmitAudit(ctx, "jwt_bearer.token_minted", models.TargetRef{Type: "user", ID: userID.String()}, bearerMeta)
 	return TokenResponse{
 		AccessToken: access,
@@ -331,6 +371,11 @@ func (s *Service) auditClaimsDenied(ctx context.Context, req TokenRequest, issue
 		}
 	}
 	s.Audit.EmitAudit(ctx, "jwt_bearer.claims_denied", models.TargetRef{Type: "jwt_issuer", ID: issuer}, meta)
+}
+
+// replayKey scopes a jti to the client or issuer that minted it. The length keeps owner and jti apart.
+func replayKey(kind, owner, jti string) string {
+	return kind + ":" + strconv.Itoa(len(owner)) + ":" + owner + ":" + jti
 }
 
 // jtiReplayCheck records a jti and errors if it was already seen in the replay window. It uses

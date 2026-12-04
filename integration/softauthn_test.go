@@ -22,6 +22,8 @@ type softAuthenticator struct {
 	aaguid       [16]byte
 	priv         *ecdsa.PrivateKey
 	signCount    uint32
+	// noUserPresence answers creation with UP and UV clear, as a conditional create does.
+	noUserPresence bool
 }
 
 func newSoftAuthenticator(t *testing.T, rpID, origin string) *softAuthenticator {
@@ -75,10 +77,15 @@ func (sa *softAuthenticator) clientData(t *testing.T, typ, challenge string) []b
 	return b
 }
 
-// register answers a creation challenge (base64url, as in clientDataJSON) with flags UP, UV and AT.
+// register answers a creation challenge (base64url, as in clientDataJSON) with flags AT and, unless
+// noUserPresence is set, UP and UV.
 func (sa *softAuthenticator) register(t *testing.T, challenge string) []byte {
 	t.Helper()
-	att, err := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": sa.authData(t, 0x01|0x04|0x40, true)})
+	flags := byte(0x01 | 0x04 | 0x40)
+	if sa.noUserPresence {
+		flags = 0x40
+	}
+	att, err := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": sa.authData(t, flags, true)})
 	if err != nil {
 		t.Fatal(err)
 	}

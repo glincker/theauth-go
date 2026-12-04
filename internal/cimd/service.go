@@ -404,26 +404,36 @@ func (s *Service) entryTTL(e *cacheEntry) time.Duration {
 	return s.cfg.CacheTTL
 }
 
-// fetchOnce lets one fetch per URL run at a time. Followers share the leader's result, and the
-// fetch is detached from any single caller's cancellation, so one impatient caller cannot fail the
-// rest.
+// fetchOnce lets one fetch per URL run at a time and shares its result. The fetch is detached from
+// every caller's cancellation, so one impatient caller cannot fail the rest, and each caller still
+// gives up at its own deadline.
 func (s *Service) fetchOnce(ctx context.Context, key, rawURL string) (Document, error) {
 	s.inflightMu.Lock()
-	if f, ok := s.inflight[key]; ok {
-		s.inflightMu.Unlock()
-		select {
-		case <-f.done:
-			return f.doc, f.err
-		case <-ctx.Done():
-			return Document{}, fmt.Errorf("%w: %v", ErrFetchFailed, ctx.Err())
+	f, ok := s.inflight[key]
+	if !ok {
+		// The flight is detached, so a caller that is already done must not start one.
+		if err := ctx.Err(); err != nil {
+			s.inflightMu.Unlock()
+			return Document{}, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 		}
+		f = &flight{done: make(chan struct{})}
+		s.inflight[key] = f
+		go s.runFlight(context.WithoutCancel(ctx), f, s.fence.Token(key), key, rawURL)
 	}
-	f := &flight{done: make(chan struct{})}
-	s.inflight[key] = f
-	tok := s.fence.Token(key)
 	s.inflightMu.Unlock()
+	select {
+	case <-f.done:
+		return f.doc, f.err
+	case <-ctx.Done():
+		return Document{}, fmt.Errorf("%w: %w", ErrFetchFailed, ctx.Err())
+	}
+}
 
-	f.doc, f.err = s.fetch(context.WithoutCancel(ctx), rawURL)
+// runFlight performs the shared fetch, bounded by FetchTimeout whatever client was supplied.
+func (s *Service) runFlight(ctx context.Context, f *flight, tok uint64, key, rawURL string) {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.FetchTimeout)
+	defer cancel()
+	f.doc, f.err = s.fetch(ctx, rawURL)
 	if f.err == nil {
 		s.fence.Commit(key, tok, func() {
 			s.cache.Store(key, &cacheEntry{doc: f.doc, fetchedAt: time.Now(), ttl: f.doc.cacheTTL})
@@ -438,7 +448,6 @@ func (s *Service) fetchOnce(ctx context.Context, key, rawURL string) (Document, 
 	}
 	s.inflightMu.Unlock()
 	close(f.done)
-	return f.doc, f.err
 }
 
 // fetch issues the request, enforces the body cap and content-type gate, then validates the bytes.
@@ -535,5 +544,7 @@ func synthesizeClient(doc Document) *models.OAuthClient {
 		SoftwareID:              doc.SoftwareID,
 		SoftwareVersion:         doc.SoftwareVersion,
 		AnonymousRegistered:     false,
+
+		RequirePushedAuthorizationRequests: doc.RequirePushedAuthorizationRequests,
 	}
 }

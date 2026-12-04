@@ -35,6 +35,7 @@ const (
 	ReasonPassword       = "password_changed"
 	ReasonMFAReset       = "mfa_reset"
 	ReasonReplaced       = "replaced"
+	ReasonReported       = "reported_not_me"
 )
 
 // Decision is the result of the consumer veto hook.

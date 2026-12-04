@@ -296,12 +296,16 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 	if body.ExternalID != "" {
 		existing, err := h.storage.UserByExternalIDInOrg(r.Context(), orgID, body.ExternalID)
 		if errors.Is(err, models.ErrStorageNotFound) {
-			if byEmail, eerr := h.storage.UserByEmail(r.Context(), email); eerr == nil && byEmail.ExternalID == body.ExternalID {
+			// Only an account with no organization left (deprovisioned) may be claimed back by email.
+			if byEmail, eerr := h.storage.UserByEmail(r.Context(), email); eerr == nil && byEmail.ExternalID == body.ExternalID && h.unaffiliated(r.Context(), byEmail.ID) {
 				existing = byEmail
 				err = nil
 			}
 		}
 		if err == nil && existing != nil {
+			if existing.Email != email && !h.mayChangeEmail(w, r, orgID, existing.ID) {
+				return
+			}
 			existing.Email = email
 			existing.GivenName = body.Name.GivenName
 			existing.FamilyName = body.Name.FamilyName
@@ -378,8 +382,12 @@ func (h *Handler) handleUserPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	active := true
+	before := user.Email
 	if err := internalscim.ApplyUserPatch(user, body.Operations, &active); err != nil {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "unsupported patch op or path")
+		return
+	}
+	if user.Email != before && !h.mayChangeEmail(w, r, orgID, user.ID) {
 		return
 	}
 	if err := h.storage.UpdateUserSCIM(r.Context(), *user); err != nil {
@@ -678,6 +686,29 @@ func (h *Handler) handleTokenDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // helpers
+
+// unaffiliated reports whether the user belongs to no organization. Lookup errors count as affiliated.
+func (h *Handler) unaffiliated(ctx context.Context, userID models.ULID) bool {
+	orgs, err := h.storage.OrganizationsByUser(ctx, userID)
+	return err == nil && len(orgs) == 0
+}
+
+// mayChangeEmail refuses to move the sign-in email of a user other organizations also hold. It writes
+// the SCIM error on refusal.
+func (h *Handler) mayChangeEmail(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
+	orgs, err := h.storage.OrganizationsByUser(r.Context(), userID)
+	if err != nil {
+		writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
+		return false
+	}
+	for _, o := range orgs {
+		if o.ID != orgID {
+			writeSCIMError(w, http.StatusForbidden, "mutability", "email of a user shared with another organization cannot be changed")
+			return false
+		}
+	}
+	return true
+}
 
 func (h *Handler) lookupUserInOrg(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) (*models.User, bool) {
 	user, err := h.storage.UserByID(r.Context(), userID)

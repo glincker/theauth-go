@@ -50,6 +50,7 @@ type Service struct {
 	auditEm  audit.Emitter
 	norm     emailnorm.Normalizer
 	gate     SignupGate
+	reserved func(ctx context.Context, email string) (bool, error)
 }
 
 // SignupGate decides whether a magic link may create a new user.
@@ -62,6 +63,12 @@ type SignupGate interface {
 func (s *Service) SetHardening(norm emailnorm.Normalizer, gate SignupGate) {
 	s.norm = norm
 	s.gate = gate
+}
+
+// SetReserved refuses to create an account for an address held back for a pending email change undo.
+// Call before the service handles requests.
+func (s *Service) SetReserved(fn func(ctx context.Context, email string) (bool, error)) {
+	s.reserved = fn
 }
 
 // SetPathPrefix sets the route prefix used in emailed links. Empty keeps the default.
@@ -137,6 +144,15 @@ func (s *Service) Consume(ctx context.Context, token string) (sessionToken strin
 	// Find-or-create user
 	u, err := s.storage.UserByEmail(ctx, ml.Email)
 	if errors.Is(err, models.ErrStorageNotFound) {
+		if s.reserved != nil {
+			held, rerr := s.reserved(ctx, ml.Email)
+			if rerr != nil {
+				return "", nil, false, rerr
+			}
+			if held {
+				return "", nil, false, models.ErrInvalidToken
+			}
+		}
 		if s.gate != nil {
 			done, gerr := s.gate.Begin(ctx)
 			if gerr != nil {

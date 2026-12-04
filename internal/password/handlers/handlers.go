@@ -52,6 +52,7 @@ type Handler struct {
 	svc      Service
 	cookie   CookieConfig
 	clientIP func(*http.Request) string
+	guards   Guards
 }
 
 // New constructs a Handler. Both arguments are required; pass a Service
@@ -77,13 +78,29 @@ func (h *Handler) ipOf(r *http.Request) string {
 	return httpx.ClientIP(r)
 }
 
+// Guards are optional per route checks that run after the IP limit and before the email limit and
+// the handler. A nil guard is skipped.
+type Guards struct {
+	Signup, Signin, Forgot func(http.Handler) http.Handler
+}
+
+// SetGuards installs g. Call it before Mount.
+func (h *Handler) SetGuards(g Guards) { h.guards = g }
+
+func guarded(g func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+	if g == nil {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	return g
+}
+
 // Mount registers the /email-password/* subroutes onto r. The caller
 // supplies ipLimit + emailLimit middlewares so the bucket state stays
 // owned by the root middleware layer.
 func (h *Handler) Mount(r chi.Router, ipLimit, emailLimit func(http.Handler) http.Handler) {
-	r.With(ipLimit).Post("/signup", h.handleSignup)
-	r.With(ipLimit, emailLimit).Post("/signin", h.handleSignin)
-	r.With(ipLimit, emailLimit).Post("/forgot", h.handleForgot)
+	r.With(ipLimit, guarded(h.guards.Signup)).Post("/signup", h.handleSignup)
+	r.With(ipLimit, guarded(h.guards.Signin), emailLimit).Post("/signin", h.handleSignin)
+	r.With(ipLimit, guarded(h.guards.Forgot), emailLimit).Post("/forgot", h.handleForgot)
 	r.With(ipLimit).Post("/reset", h.handleReset)
 }
 

@@ -73,10 +73,21 @@ func (s *Service) IntrospectToken(ctx context.Context, token, clientID, clientSe
 	if cached, ok := s.introspectCacheGet(token, expectedAud); ok {
 		var resp IntrospectionResponse
 		_ = json.Unmarshal(cached, &resp)
+		// The cache TTL may outlast the token.
+		if resp.Active && resp.Exp != 0 && time.Unix(resp.Exp, 0).Add(s.Cfg.ClockSkew).Before(s.Cfg.Clock.Now()) {
+			resp = IntrospectionResponse{Active: false}
+			body, _ := json.Marshal(resp)
+			return resp, body, nil
+		}
 		// Cache hits re-verify the actor chain and delegation grant, so revocations land within
 		// IntrospectionCacheTTL and never lag an operator decision. Inactive chain entries bypass the
 		// cache.
 		if resp.Active && resp.Jti != "" && s.accessJTIRevoked(ctx, resp.Jti) {
+			resp = IntrospectionResponse{Active: false}
+			body, _ := json.Marshal(resp)
+			return resp, body, nil
+		}
+		if resp.Active && !s.cachedGrantLive(ctx, &resp, token) {
 			resp = IntrospectionResponse{Active: false}
 			body, _ := json.Marshal(resp)
 			return resp, body, nil
@@ -126,7 +137,10 @@ func (s *Service) introspectFresh(ctx context.Context, token, expectedAud string
 		return resp, body
 	}
 	body, _ := json.Marshal(resp)
-	s.introspectCacheSet(key, tok, body)
+	// Only active answers are kept: anyone can mint unknown tokens, and each would take an entry.
+	if resp.Active {
+		s.introspectCacheSet(key, tok, body)
+	}
 	return resp, body
 }
 
@@ -158,6 +172,9 @@ func (s *Service) introspectClaims(ctx context.Context, claims jwt.Claims) Intro
 		return IntrospectionResponse{Active: false}
 	}
 	if s.accessJTIRevoked(ctx, claims.Jti) {
+		return IntrospectionResponse{Active: false}
+	}
+	if s.checkTokenGrant(ctx, claims.Sub, claims.ClientID, claims.Jti, claims.Iat, models.ErrOAuthInvalidGrant) != nil {
 		return IntrospectionResponse{Active: false}
 	}
 	resp := IntrospectionResponse{
@@ -352,6 +369,9 @@ func (s *Service) introspectRefreshToken(ctx context.Context, token string) Intr
 	if rt.RevokedAt != nil || !rt.ExpiresAt.After(time.Now()) {
 		return IntrospectionResponse{Active: false}
 	}
+	if s.checkGrant(ctx, rt.UserID, rt.ClientID, rt.IssuedAt, models.ErrOAuthInvalidGrant) != nil {
+		return IntrospectionResponse{Active: false}
+	}
 	sub := ""
 	if rt.UserID != nil {
 		sub = rt.UserID.String()
@@ -375,20 +395,7 @@ func (s *Service) introspectCacheGet(token, aud string) ([]byte, bool) {
 	if s == nil {
 		return nil, false
 	}
-	key := introspectCacheKey(token, aud)
-	v, ok := s.introspectCache.Load(key)
-	if !ok {
-		return nil, false
-	}
-	entry, ok := v.(*introspectCacheEntry)
-	if !ok || entry == nil {
-		return nil, false
-	}
-	if s.Cfg.Clock.Now().After(entry.expiresAt) {
-		s.introspectCache.Delete(key)
-		return nil, false
-	}
-	return entry.body, true
+	return s.introspectCache.get(introspectCacheKey(token, aud), s.Cfg.Clock.Now())
 }
 
 // introspectCacheSet stores body under key unless a purge ran since tok was taken.
@@ -396,11 +403,15 @@ func (s *Service) introspectCacheSet(key string, tok uint64, body []byte) {
 	if s == nil {
 		return
 	}
-	e := &introspectCacheEntry{
-		expiresAt: s.Cfg.Clock.Now().Add(s.Cfg.IntrospectionCacheTTL),
-		body:      body,
+	limit := s.Cfg.IntrospectionCacheMaxEntries
+	switch {
+	case limit < 0:
+		return
+	case limit == 0:
+		limit = defaultIntrospectCacheEntries
 	}
-	s.introspectEpoch.Commit(key, tok, func() { s.introspectCache.Store(key, e) })
+	e := &introspectCacheEntry{key: key, expiresAt: s.Cfg.Clock.Now().Add(s.Cfg.IntrospectionCacheTTL), body: body}
+	s.introspectEpoch.Commit(key, tok, func() { s.introspectCache.put(e, limit) })
 }
 
 func introspectCacheKey(token, aud string) string {
@@ -421,10 +432,5 @@ func (s *Service) purgeIntrospectCache() {
 	if s == nil {
 		return
 	}
-	s.introspectEpoch.InvalidateAll(func() {
-		s.introspectCache.Range(func(k, _ any) bool {
-			s.introspectCache.Delete(k)
-			return true
-		})
-	})
+	s.introspectEpoch.InvalidateAll(s.introspectCache.clear)
 }

@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/glincker/theauth-go/v2"
@@ -69,19 +70,34 @@ func (s *Store) InsertOAuthClient(ctx context.Context, c theauth.OAuthClient) (t
 	if updated.IsZero() {
 		updated = created
 	}
-	_, err = s.db.ExecContext(ctx, s.q(`
+	err = s.inTx(ctx, "insert oauth client", func(tx DBTX) error {
+		if _, err := tx.ExecContext(ctx, s.q(`
 INSERT INTO theauth_oauth_clients (`+asClientCols+`)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		idStr(c.ID), c.ClientID, nullBytes(c.ClientSecretHash), c.ClientName, redirects,
-		grants, responses, c.Scope, asDefault(c.TokenEndpointAuthMethod, theauth.ClientAuthSecretBasic),
-		asDefault(c.ApplicationType, "web"), contacts, c.LogoURI, c.PolicyURI, c.TosURI,
-		c.JwksURI, nullBytes(c.Jwks), c.SoftwareID, c.SoftwareVersion, asClientOwnerKind(c),
-		idPtrStr(c.Owner.UserID), idPtrStr(c.Owner.OrganizationID), idPtrStr(c.Owner.AgentID),
-		asBoolInt(c.AnonymousRegistered), nullBytes(c.RegistrationAccessHash), toMicro(created), toMicro(updated),
-		c.AccessTokenFormat, c.AccessTokenSignedResponseAlg, detailTypes,
-		string(c.OIDCMetadataJSON()))
+			idStr(c.ID), c.ClientID, nullBytes(c.ClientSecretHash), c.ClientName, redirects,
+			grants, responses, c.Scope, asDefault(c.TokenEndpointAuthMethod, theauth.ClientAuthSecretBasic),
+			asDefault(c.ApplicationType, "web"), contacts, c.LogoURI, c.PolicyURI, c.TosURI,
+			c.JwksURI, nullBytes(c.Jwks), c.SoftwareID, c.SoftwareVersion, asClientOwnerKind(c),
+			idPtrStr(c.Owner.UserID), idPtrStr(c.Owner.OrganizationID), idPtrStr(c.Owner.AgentID),
+			asBoolInt(c.AnonymousRegistered), nullBytes(c.RegistrationAccessHash), toMicro(created), toMicro(updated),
+			c.AccessTokenFormat, c.AccessTokenSignedResponseAlg, detailTypes,
+			string(c.OIDCMetadataJSON())); err != nil {
+			return err
+		}
+		// An insert racing an earlier delete of this client id may have left grants, which must not
+		// become live again.
+		for _, q := range []string{
+			`DELETE FROM theauth_oauth_authorization_codes WHERE client_id = ?`,
+			`DELETE FROM theauth_oauth_refresh_tokens WHERE client_id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, s.q(q), c.ClientID); err != nil {
+				return fmt.Errorf("delete leftover grants: %w", err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return theauth.OAuthClient{}, wrap("insert oauth client", err)
+		return theauth.OAuthClient{}, err
 	}
 	c.CreatedAt = fromMicro(toMicro(created))
 	c.UpdatedAt = fromMicro(toMicro(updated))

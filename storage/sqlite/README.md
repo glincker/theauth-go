@@ -32,6 +32,9 @@ go get github.com/glincker/theauth-go/storage/sqlite
 | Session authentication methods (`amr`, `auth_time`) | 0034 |
 | Audit write order: `recorded_at_us`, `event`, `Order`, `c1.` cursors | 0036 (needs 0017) |
 | Persistent sessions (session families and remember token history) | 0037 |
+| Sign-in notices (known devices and report links) | 0045 |
+| Self serve email change | 0046 |
+| SSO domain verification | 0047 (needs 0014) |
 
 `Migrate` applies every pending file. If you own the schema, use `Migrations` or `RenderMigrations` and apply the files you need in order. The OAuth 2.1 authorization server (0020 to 0029) runs on this store alone, together with agents and delegation grants (0030, 0031), the jwt-bearer cache (0032) and CIBA (0033). See [docs/mcp-oauth-sqlite.md](../../docs/mcp-oauth-sqlite.md) for a guide, and [docs/storage-capabilities.md](../../docs/storage-capabilities.md) for how this store compares with the others.
 

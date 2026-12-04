@@ -293,6 +293,7 @@ func (a *TheAuth) ChangePassword(ctx context.Context, cur Session, currentPasswo
 		return "", fmt.Errorf("theauth: change password: store: %w", err)
 	}
 	a.passwordChanged(ctx, cur.UserID)
+	a.dropPendingAfterPassword(ctx, cur.UserID)
 	ferr := a.endFamiliesForUser(ctx, cur.UserID, persist.ReasonPassword)
 	if err := a.storage.RevokeUserSessions(ctx, cur.UserID); err != nil {
 		return "", errors.Join(ferr, fmt.Errorf("theauth: change password: revoke sessions: %w", err))
@@ -450,6 +451,27 @@ func (a *TheAuth) lastAuthAt(s *Session) time.Time {
 		}
 	}
 	return t
+}
+
+// recentSession reloads the caller's session and requires it to be live, fully authenticated and
+// authenticated no longer than maxAge ago.
+func (a *TheAuth) recentSession(ctx context.Context, sess Session, maxAge time.Duration) (*Session, error) {
+	cur, err := a.storage.SessionByID(ctx, sess.ID)
+	if errors.Is(err, ErrStorageNotFound) {
+		return nil, ErrSessionExpired
+	}
+	if err != nil {
+		return nil, fmt.Errorf("theauth: load session: %w", err)
+	}
+	now := a.sessionSvc.Now()
+	if cur.UserID != sess.UserID || cur.RevokedAt != nil || !cur.ExpiresAt.After(now) ||
+		(cur.AuthLevel != "" && cur.AuthLevel != AuthLevelFull) {
+		return nil, ErrSessionExpired
+	}
+	if now.Sub(a.lastAuthAt(cur)) > maxAge {
+		return nil, NewError(CodeReauthRequired, "recent authentication required", nil)
+	}
+	return cur, nil
 }
 
 // RequireRecentAuth rejects with 403 auth.recent_auth_required unless the session logged in or

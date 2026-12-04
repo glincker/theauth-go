@@ -134,9 +134,21 @@ type AdminConfig struct {
 	PathPrefix string
 }
 
-// OrganizationsConfig is empty for now; a non-nil value turns multi-tenancy on. Future tunables land
-// here without breaking zero-value wiring.
-type OrganizationsConfig struct{}
+// OrganizationsConfig turns multi-tenancy on when non-nil. The zero value is safe.
+type OrganizationsConfig struct {
+	// AuthorizeMemberAttach approves an HTTP request that attaches an existing account to an
+	// organization. Nil refuses, since membership lets the organization's SAML and SCIM manage the
+	// account. Return true only with proof that the account holder agreed. Go calls are not gated.
+	AuthorizeMemberAttach func(ctx context.Context, req MemberAttachRequest) (bool, error)
+}
+
+// MemberAttachRequest describes an HTTP request to attach an existing account to an organization.
+type MemberAttachRequest struct {
+	OrganizationID ULID
+	ActorID        ULID
+	UserID         ULID
+	Role           string
+}
 
 // SAMLConfig wires the Service Provider keypair and base behavior. Per-IdP
 // configuration lives in saml_connections rows, not here.
@@ -207,6 +219,26 @@ type WebAuthnConfig struct {
 	// AuthenticatorName is an optional lookup consulted before
 	// AuthenticatorNames, receiving a lowercase hyphenated AAGUID.
 	AuthenticatorName func(aaguid string) string
+
+	// AllowConditionalCreate lets a conditional create (automatic passkey upgrade, begun with
+	// mediation "conditional") register without user presence, shortly after a password sign-in in
+	// the same session. Every other ceremony still requires it. Default false. It cannot be combined
+	// with RequireUserVerification. See docs/passkey-signals.md.
+	AllowConditionalCreate bool
+
+	// ConditionalCreateWindow is how long after the password sign-in a conditional create is
+	// accepted (default 5 minutes).
+	ConditionalCreateWindow time.Duration
+
+	// SignalsInResponses makes deleting and renaming a passkey answer 200 with {"signals": ...}
+	// (see PasskeySignals) instead of 204 with no body. Default false.
+	SignalsInResponses bool
+
+	// SignalUnknownCredentials answers a passkey login with a credential id the server does not
+	// store with passkey_unknown, so the page can have the provider delete it. Turn it on only when
+	// this server holds every passkey of RPID: another deployment sharing the RP ID may rely on one
+	// it does not know. Default false.
+	SignalUnknownCredentials bool
 }
 
 // CloneWarningPolicy selects the response to a sign count regression.
@@ -234,7 +266,7 @@ type OAuthConflictPayload struct {
 
 // LifecycleHooks lets consumers react to authentication lifecycle events without forking handlers.
 // All fields are optional and run after the underlying operation succeeds, before the response is
-// written. OnSignup, OnSignin, OnPasswordChange, OnMFAEnabled and OnOrgSwitch are observe-only:
+// written. OnSignup, OnSignin, OnPasswordChange, OnMFAEnabled, OnOrgSwitch and OnReportedNotMe are observe-only:
 // errors and panics are logged (and reported to OnHookError) but never fail the request. Gate a
 // signup at the route instead. OnTokenIssued is the only hook that may mutate state: it returns the
 // claims to sign, and an error fails issuance.
@@ -245,6 +277,9 @@ type LifecycleHooks struct {
 	OnMFAEnabled     func(ctx context.Context, user *User, kind MFAKind) error
 	OnTokenIssued    func(ctx context.Context, claims map[string]any) (map[string]any, error)
 	OnOrgSwitch      func(ctx context.Context, user *User, orgID string) error
+	// OnReportedNotMe runs after a user used a "this was not me" link and was signed out everywhere
+	// (Config.SigninNotices). Use it to force a password change or alert staff. Observe-only.
+	OnReportedNotMe func(ctx context.Context, user *User, report SigninReport) error
 	// OnAccountDeleted runs after the delete committed; user is the snapshot taken just before it. It is
 	// observe-only, so errors and panics are only logged.
 	OnAccountDeleted func(ctx context.Context, user *User) error
@@ -317,6 +352,10 @@ type AuthorizationServerConfig struct {
 	// AuthorizationCodeTTL caps authorization code lifetime (default 60 seconds, per OAuth 2.1).
 	AuthorizationCodeTTL time.Duration
 
+	// ReauthTTL is how long a prompt=login or max_age=0 demand stays open for the user to sign in
+	// again (default 10 minutes).
+	ReauthTTL time.Duration
+
 	// RegistrationAccessTokenTTL caps registration access tokens minted by POST /oauth/register
 	// (default 365 days).
 	RegistrationAccessTokenTTL time.Duration
@@ -340,6 +379,9 @@ type AuthorizationServerConfig struct {
 	// IntrospectionCacheTTL is the Cache-Control max-age emitted by the introspection endpoint
 	// (default 60 seconds).
 	IntrospectionCacheTTL time.Duration
+	// IntrospectionCacheMaxEntries bounds the cached active introspection answers, least recently
+	// used first out. Zero means 10000, negative disables the cache.
+	IntrospectionCacheMaxEntries int
 
 	// SubjectActiveCacheTTL bounds how long a positive subject-active lookup (agent status, user disabled state)
 	// is reused during introspection. Revocation events drop the entry at once; default 1 second, capped at 2,
@@ -759,10 +801,12 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 		AccessTokenTTL:                 cfg.AccessTokenTTL,
 		RefreshTokenTTL:                cfg.RefreshTokenTTL,
 		AuthorizationCodeTTL:           cfg.AuthorizationCodeTTL,
+		ReauthTTL:                      cfg.ReauthTTL,
 		RegistrationAccessTokenTTL:     cfg.RegistrationAccessTokenTTL,
 		AllowAnonymousRegistration:     cfg.AllowAnonymousRegistration,
 		RegistrationRateLimitPerMinute: cfg.RegistrationRateLimitPerMinute,
 		IntrospectionCacheTTL:          cfg.IntrospectionCacheTTL,
+		IntrospectionCacheMaxEntries:   cfg.IntrospectionCacheMaxEntries,
 		SubjectActiveCacheTTL:          cfg.SubjectActiveCacheTTL,
 		Clock:                          cfg.Clock,
 		LoginURL:                       cfg.LoginURL,
@@ -801,6 +845,7 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 	cfg.AccessTokenTTL = internal.AccessTokenTTL
 	cfg.RefreshTokenTTL = internal.RefreshTokenTTL
 	cfg.AuthorizationCodeTTL = internal.AuthorizationCodeTTL
+	cfg.ReauthTTL = internal.ReauthTTL
 	cfg.RegistrationAccessTokenTTL = internal.RegistrationAccessTokenTTL
 	cfg.RegistrationRateLimitPerMinute = internal.RegistrationRateLimitPerMinute
 	cfg.IntrospectionCacheTTL = internal.IntrospectionCacheTTL

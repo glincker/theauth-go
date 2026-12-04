@@ -49,21 +49,26 @@ type UserFromCtx func(r *http.Request) (*models.User, bool)
 // request context. Same rationale as UserFromCtx.
 type SessionFromCtx func(r *http.Request) (*models.Session, bool)
 
+// AttachGate reports whether actorID may add userID to orgID, or change its role, to role.
+type AttachGate func(ctx context.Context, orgID, actorID, userID models.ULID, role string) (bool, error)
+
 // Handler owns the seven /auth/orgs/* endpoints.
 type Handler struct {
 	svc         Service
 	requireRole RoleChecker
 	userFromCtx UserFromCtx
 	sessFromCtx SessionFromCtx
+	mayAttach   AttachGate
 }
 
 // New constructs a Handler with all of its callable dependencies.
-func New(svc Service, requireRole RoleChecker, userFromCtx UserFromCtx, sessFromCtx SessionFromCtx) *Handler {
+func New(svc Service, requireRole RoleChecker, userFromCtx UserFromCtx, sessFromCtx SessionFromCtx, mayAttach AttachGate) *Handler {
 	return &Handler{
 		svc:         svc,
 		requireRole: requireRole,
 		userFromCtx: userFromCtx,
 		sessFromCtx: sessFromCtx,
+		mayAttach:   mayAttach,
 	}
 }
 
@@ -169,6 +174,15 @@ func (h *Handler) handleAddMember(w http.ResponseWriter, r *http.Request) {
 	uid, err := ulid.Parse(body.UserID)
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	allowed, err := h.mayAttach(r.Context(), id, user.ID, uid, body.Role)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !allowed {
+		httpx.Error(w, http.StatusForbidden, "not allowed to add or change this member")
 		return
 	}
 	if err := h.svc.AddMember(r.Context(), id, uid, body.Role); err != nil {

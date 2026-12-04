@@ -15,10 +15,13 @@ type SweepResult struct {
 	DeviceCodes         int64
 	DeviceJoinTokens    int64
 	SessionFamilies     int64
+	GrantRevocations    int64
+	SigninReports       int64
+	EmailChanges        int64
 }
 
 // SweepExpired deletes expired rows (sessions, magic links, reset tokens, trusted devices,
-// session links, device codes, join tokens, session families). Consumed tokens go only once expired, so replay
+// session links, device codes, join tokens, session families, connected app watermarks, sign-in report links, email change links). Consumed tokens go only once expired, so replay
 // detection is not weakened early. Tables from migrations the host has not applied are skipped.
 func (s *Store) SweepExpired(ctx context.Context, now time.Time) (SweepResult, error) {
 	var res SweepResult
@@ -41,6 +44,9 @@ func (s *Store) SweepExpired(ctx context.Context, now time.Time) (SweepResult, e
 			{"theauth_device_codes", &res.DeviceCodes},
 			{"theauth_device_join_tokens", &res.DeviceJoinTokens},
 			{"theauth_session_families", &res.SessionFamilies},
+			{"theauth_oauth_grant_revocations", &res.GrantRevocations},
+			{"theauth_signin_reports", &res.SigninReports},
+			{"theauth_email_changes", &res.EmailChanges},
 		}
 		for _, t := range targets {
 			r, err := tx.ExecContext(ctx, s.q(`DELETE FROM `+t.table+` WHERE expires_at <= ?`), cutoff)

@@ -111,6 +111,8 @@ type consentTicket struct {
 	UID string           `json:"uid"`
 	SID string           `json:"sid,omitempty"`
 	Req AuthorizeRequest `json:"req"`
+	// RS keeps the fresh sign-in demand, which Req does not serialize.
+	RS int64 `json:"rs,omitempty"`
 }
 
 func (s *Service) consentTicketTTL() time.Duration {
@@ -338,6 +340,9 @@ func (s *Service) interactURL(ctx context.Context, req AuthorizeRequest, user *m
 		UID: user.ID.String(),
 		Req: req,
 	}
+	if !req.reauthSince.IsZero() {
+		t.RS = req.reauthSince.UnixNano()
+	}
 	// The pushed-request and JAR handles are resolved already, so they are not carried into a ticket
 	// that outlives them.
 	t.Req.RequestURI, t.Req.RequestObject = "", ""
@@ -394,7 +399,11 @@ func (s *Service) CompleteConsent(ctx context.Context, ticket string, dec Consen
 			return AuthorizeResult{}, fmt.Errorf("%w: session mismatch", ErrConsentTicketInvalid)
 		}
 	}
-	return s.startAuthorize(ctx, t.Req, user, &consentResume{ticket: t, decision: dec})
+	req := t.Req
+	if t.RS > 0 {
+		req.reauthSince = time.Unix(0, t.RS)
+	}
+	return s.startAuthorize(ctx, req, user, &consentResume{ticket: t, decision: dec})
 }
 
 // splitGrantExpiry returns the grant expiry carried by a code or refresh token, or the zero time

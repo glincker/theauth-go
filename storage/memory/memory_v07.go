@@ -133,6 +133,7 @@ func (s *Store) DeleteOrganization(_ context.Context, id theauth.ULID) error {
 	for connID, conn := range v.samlConnections {
 		if conn.OrganizationID == id {
 			delete(v.samlConnections, connID)
+			s.dropSSODomains(connID)
 			for identID, ident := range v.samlIdentities {
 				if ident.ConnectionID == connID {
 					delete(v.samlIdentities, identID)
@@ -292,6 +293,7 @@ func (s *Store) DeleteSAMLConnection(_ context.Context, id theauth.ULID) error {
 		return storage.ErrNotFound
 	}
 	delete(v.samlConnections, id)
+	s.dropSSODomains(id)
 	for identID, ident := range v.samlIdentities {
 		if ident.ConnectionID == id {
 			delete(v.samlIdentities, identID)
