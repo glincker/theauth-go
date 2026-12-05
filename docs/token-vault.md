@@ -23,7 +23,7 @@ tok, err := v.AccessToken(ctx, tokenvault.Request{AgentID: aid, UserID: uid, Pro
 // use tok.Token as a Bearer token
 ```
 
-Runnable program with a stub provider: [examples/token-vault](../examples/token-vault/main.go).
+Runnable program with a stub provider: [examples/ai-agent-guard](../examples/ai-agent-guard/vault.go).
 
 The vault stores a user's third party OAuth credentials encrypted at rest. Agents get short-lived access tokens. The refresh token never leaves the vault.
 
@@ -57,7 +57,7 @@ Notion and Atlassian are not preset because their token endpoints are documented
 Run one refresh grant with your own test credentials to confirm a preset works against the live provider. The program never prints token values.
 
 ```bash
-PROVIDER=github CLIENT_ID=... CLIENT_SECRET=... REFRESH_TOKEN=... go run ./examples/token-vault-smoke
+PROVIDER=github CLIENT_ID=... CLIENT_SECRET=... REFRESH_TOKEN=... go run ./examples/ai-agent-guard smoke
 ```
 
 Add `--dry-run` to print the request shape (URL, auth style, header names, body keys) with values masked. Nothing is sent.

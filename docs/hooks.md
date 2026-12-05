@@ -1,6 +1,6 @@
 # Lifecycle hooks
 
-`Config.LifecycleHooks` lets a host react to authentication events without wrapping every route. All fields are optional. A runnable demo lives in [`examples/hooks`](../examples/hooks).
+`Config.LifecycleHooks` lets a host react to authentication events without wrapping every route. All fields are optional. `Example_lifecycleHooks` in [`example_test.go`](../example_test.go) is a runnable snippet.
 
 | Hook | Fires |
 | --- | --- |

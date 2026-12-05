@@ -1,53 +1,23 @@
-# theauth-go stdlib example
+# stdlib-app
 
-## What this shows
-
-theauth-go runs behind a plain `net/http.ServeMux` with Go 1.22+
-pattern routing via `theauth.TheAuth.Handler()`, which returns a plain
-`http.Handler`. No router import is needed. Proves the library is router
-agnostic.
-
-## Prerequisites
-
-- Go 1.25 or newer.
-- Docker (only if you want the Postgres backed variant).
-
-## Setup
-
-```
-cp .env.example .env
-make up      # optional: starts Postgres on port 5435
-```
+theauth behind a plain `net/http.ServeMux`. `a.Handler()` is an `http.Handler`, so no router library is needed.
 
 ## Run
 
-```
-make run
+```sh
+cd examples/stdlib-app
+GOWORK=off go run .
 ```
 
-Server listens on `:8083`.
+It listens on `:8083` (`ADDR` and `BASE_URL` override it).
 
-## Try it
-
-```
+```sh
 curl -X POST http://localhost:8083/auth/magic-link \
-     -H 'Content-Type: application/json' \
-     -d '{"email":"you@example.com"}'
-
-# paste the verify URL from the server logs into your browser, then:
-curl --cookie-jar c.txt --cookie c.txt http://localhost:8083/me
+  -H 'Content-Type: application/json' -d '{"email":"you@example.com"}'
 ```
 
-## Teardown
+The default sender prints the mail to the log. Open the verify link, then visit `/me` in the same browser. `email.Noop` and `SecureCookie: false` are for local use only.
 
-```
-make down
-```
+## Test
 
-## Troubleshooting
-
-- Port 8083 already in use: set `ADDR=:8090` in `.env`.
-- `BASE_URL` mismatch: the magic link URL embedded in the noop email
-  points at `BASE_URL`. It must match what your browser sees.
-- Postgres up but `DATABASE_URL` not set: this example uses in-memory
-  only. Wire Postgres yourself in `main.go`.
+`GOWORK=off go test ./...` requests a link, follows it and reads `/me`. No network or database is needed.

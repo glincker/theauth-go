@@ -34,3 +34,18 @@ The library only emits low-cardinality metric labels (`grant_type`, `status`, `r
 ## Histogram buckets
 
 The library passes `theauth.LatencyBuckets` for every `_latency_seconds` metric. The bridge uses whatever buckets the library supplies on the FIRST `Histogram(name, ...)` call; subsequent calls re-use the same vec regardless of supplied buckets (a Prometheus constraint, not a bridge choice).
+
+## Run
+
+```sh
+cd examples/observability-prom
+GOWORK=off go run ./demo
+```
+
+It sends one refused token request through theauth and prints the metric series.
+
+## Test
+
+```sh
+GOWORK=off go test ./...
+```

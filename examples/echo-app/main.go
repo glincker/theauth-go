@@ -1,3 +1,5 @@
+// Command echo-app runs theauth inside a Echo app through the Echo adapter: magic link
+// sign-in, sessions and one protected route. Storage is in memory.
 package main
 
 import (
@@ -6,9 +8,10 @@ import (
 	"net/http"
 	"os"
 
+	theauthecho "github.com/glincker/theauth-go/adapters/echo"
 	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/email"
 	"github.com/glincker/theauth-go/v2/storage/memory"
-	"github.com/go-chi/chi/v5"
 	"github.com/labstack/echo/v4"
 )
 
@@ -16,41 +19,38 @@ func main() {
 	baseURL := envOr("BASE_URL", "http://localhost:8082")
 	addr := envOr("ADDR", ":8082")
 
-	a, err := theauth.New(theauth.Config{
-		Storage:      memory.New(),
-		BaseURL:      baseURL,
-		SecureCookie: false,
-	})
+	// email.Noop prints the mail, magic link included, to the log. Local use only.
+	h, closeAuth, err := newHandler(baseURL, email.Noop{})
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer a.Close()
+	defer closeAuth()
 
-	// theauth-go's Mount writes onto a chi.Router. Mount onto a chi
-	// subrouter, then expose it through echo.WrapHandler.
-	authRouter := chi.NewRouter()
-	a.Mount(authRouter)
+	slog.Info("listening", "addr", addr, "baseURL", baseURL)
+	if err := http.ListenAndServe(addr, h); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newHandler(baseURL string, sender email.Sender) (http.Handler, func(), error) {
+	a, err := theauth.New(theauth.Config{
+		Storage:      memory.New(),
+		BaseURL:      baseURL,
+		EmailSender:  sender,
+		SecureCookie: false, // plain http on localhost
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 
 	e := echo.New()
 	e.HideBanner = true
-	e.Any("/auth/*", echo.WrapHandler(authRouter))
-	e.GET("/", func(c echo.Context) error {
-		return c.String(http.StatusOK, "open /auth/me after signing in via /auth/magic-link")
-	})
-
-	authn := a.Authn()
-	e.GET("/me", echo.WrapHandler(authn(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if u, ok := theauth.UserFromContext(req.Context()); ok {
-			_, _ = w.Write([]byte("hello, " + u.Email))
-			return
-		}
-		http.Error(w, "anonymous", http.StatusUnauthorized)
-	}))))
-
-	slog.Info("listening", "addr", addr, "baseURL", baseURL)
-	if err := e.Start(addr); err != nil {
-		log.Fatal(err)
-	}
+	theauthecho.Mount(a, e, "") // /auth, /oauth and /.well-known
+	e.GET("/me", func(c echo.Context) error {
+		u, _ := theauthecho.User(c)
+		return c.String(http.StatusOK, "hello, "+u.Email)
+	}, theauthecho.RequireAuth(a))
+	return e, a.Close, nil
 }
 
 func envOr(k, def string) string {

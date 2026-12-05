@@ -1,20 +1,23 @@
-# TheAuth chi-app example
+# chi-app
 
-Minimal runnable example demonstrating magic-link auth.
+`a.Mount(r)` on a chi router. Storage is in memory, or Postgres when `DATABASE_URL` is set (migrations run at start).
 
-## Run it
+## Run
 
-```bash
-# in-memory storage (no DB required)
-go run main.go
-
-# Postgres storage (run migrations from ../../storage/postgres/migrations first)
-DATABASE_URL=postgres://user:pass@localhost:5432/yourdb go run main.go
+```sh
+cd examples/chi-app
+GOWORK=off go run .
 ```
 
-Open http://localhost:8080.
+It listens on `:8080` (`ADDR` and `BASE_URL` override it).
 
-1. Submit your email. The magic-link URL is logged to your terminal (default email sender is `noop`, which just prints to stdout)
-2. Paste the verify URL into your browser address bar
-3. You'll receive a session cookie
-4. Visit `/auth/me` to see your user record
+```sh
+curl -X POST http://localhost:8080/auth/magic-link \
+  -H 'Content-Type: application/json' -d '{"email":"you@example.com"}'
+```
+
+The default sender prints the mail to the log. Open the verify link, then visit `/me` in the same browser. `email.Noop` and `SecureCookie: false` are for local use only.
+
+## Test
+
+`GOWORK=off go test ./...` requests a link, follows it and reads `/me`. No network or database is needed.

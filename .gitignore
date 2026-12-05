@@ -8,8 +8,7 @@
 /examples/mcp-server/mcp-server
 /examples/oauth-multi-provider/oauth-multi-provider
 /examples/stdlib-app/stdlib-app
-/examples/totp-stepup/totp-stepup
-/examples/webauthn-passkey/webauthn-passkey
+/examples/fiber-app/fiber-app
 
 # local workspace, generate with: sh scripts/work.sh
 /go.work
@@ -44,7 +43,7 @@ tmp/
 .claude/worktrees/
 
 # local-only agent instructions (never commit; docs/AGENTS.md is the
-# separate, public, committed LLM-facing doc served on theauth.dev)
+# public copy of llms.txt served on theauth.dev)
 /CLAUDE.md
 /AGENTS.md
 
@@ -62,8 +61,6 @@ docs-local/
 /cmd/theauth-doctor/theauth-doctor
 /cmd/theauth-migrate/theauth-migrate
 /cmd/theauth-go/theauth-go
-/examples/cli-login/cli-login
-/examples/doctor-admin/doctor-admin
 
 # built binary of the receipts example
-examples/audit-receipts-go/audit-receipts-go
+examples/iot/audit-receipts-go/audit-receipts-go

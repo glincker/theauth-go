@@ -1,123 +1,223 @@
-// Host-owned OAuth consent demo. Runs in memory, no network.
-//
-// The ConsentHandler sends every request to the host's own consent page. The
-// demo plays the browser: it reads the consent_ticket from the redirect, then
-// calls the same code a POST /consent handler would, with the user having
-// unticked one scope and picked a one hour grant.
+// Command oauth-consent runs a theauth authorization server whose consent screen is
+// owned by the host: the user picks which scopes to grant and for how long. One process
+// also plays the OAuth client. Storage is in memory.
 package main
 
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"fmt"
+	"html/template"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"sync"
 	"time"
 
-	oklog "github.com/oklog/ulid/v2"
-
-	theauth "github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2"
 	"github.com/glincker/theauth-go/v2/crypto"
 	"github.com/glincker/theauth-go/v2/storage/memory"
+	"github.com/go-chi/chi/v5"
 )
 
-const (
-	resource    = "https://files.example.com/mcp"
-	redirectURI = "https://app.example.com/cb"
-)
+//go:embed login.html
+var loginPage []byte
+
+var consentPage = template.Must(template.New("consent").Parse(`<!doctype html><title>Consent</title>
+<h1>{{.Request.Client.Name}} wants access</h1>
+<p>Redirects to {{.Request.Client.RedirectURI}}. Verified client: {{.Request.Client.Verified}}.</p>
+<form method="post" action="/consent">
+<input type="hidden" name="consent_ticket" value="{{.Ticket}}">
+{{range .Request.RequestedScopes}}<label><input type="checkbox" name="scope" value="{{.}}" checked> {{.}}</label><br>
+{{end}}<button name="decision" value="allow">Allow for one hour</button> <button name="decision" value="deny">Deny</button>
+</form>`))
+
+// pendingViews keeps what the consent page shows. The ticket is opaque to the host, so the
+// ConsentHandler records the request and passes its own id in the consent URL.
+type pendingViews struct {
+	mu sync.Mutex
+	m  map[string]theauth.ConsentRequest
+}
+
+func (p *pendingViews) put(r theauth.ConsentRequest) (string, error) {
+	id, err := crypto.NewToken()
+	if err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.m[id] = r // a real app expires these with the ticket
+	return id, nil
+}
+
+func (p *pendingViews) get(id string, user theauth.ULID) (theauth.ConsentRequest, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok := p.m[id]
+	return r, ok && r.User.ID == user
+}
+
+type app struct {
+	handler  http.Handler
+	client   theauth.RegisteredClient
+	resource string
+	close    func()
+}
 
 func main() {
-	ctx := context.Background()
+	addr := envOr("ADDR", "localhost:8086")
+	base := envOr("BASE_URL", "http://"+addr)
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		log.Fatal(err)
 	}
-	store := memory.New()
-	a, err := theauth.New(theauth.Config{
-		Storage:       store,
-		BaseURL:       "https://auth.example.com",
+	a, err := newApp(context.Background(), base, key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer a.close()
+	slog.Info("open the demo in a browser", "url", base)
+	if err := http.ListenAndServe(addr, a.handler); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newApp(ctx context.Context, base string, key []byte) (*app, error) {
+	resource := base + "/files"
+	views := &pendingViews{m: map[string]theauth.ConsentRequest{}}
+	auth, err := theauth.New(theauth.Config{
+		Storage:       memory.New(),
+		BaseURL:       base,
 		EncryptionKey: key,
+		SecureCookie:  false, // plain http on localhost
 		AuthorizationServer: &theauth.AuthorizationServerConfig{
-			Issuer:             "https://auth.example.com",
+			Issuer:             base,
+			DisableRotation:    true,
 			Resources:          []theauth.ProtectedResource{{Identifier: resource, Scopes: []string{"files.read", "files.write"}}},
 			ConsentMaxGrantTTL: 24 * time.Hour,
 			ConsentHandler: func(_ context.Context, r theauth.ConsentRequest) (theauth.ConsentDecision, error) {
-				fmt.Printf("consent page would show: %q (%s, verified=%v) asks for %v\n",
-					r.Client.Name, r.Client.MetadataSource, r.Client.Verified, r.RequestedScopes)
-				return theauth.ConsentDecision{Action: theauth.ConsentInteract, RedirectToConsentURL: "/consent"}, nil
+				id, err := views.put(r)
+				if err != nil {
+					return theauth.ConsentDecision{}, err
+				}
+				return theauth.ConsentDecision{Action: theauth.ConsentInteract, RedirectToConsentURL: "/consent?view=" + id}, nil
 			},
 		},
 	})
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
-	defer a.Close()
-
-	user := theauth.User{ID: theauth.ULID(oklog.Make()), Email: "alice@example.com"}
-	if _, err := store.CreateUser(ctx, user); err != nil {
-		log.Fatal(err)
-	}
-	client, err := a.RegisterClient(ctx, theauth.ClientRegistrationRequest{
-		ClientName:              "Demo MCP client",
+	redirectURI := base + "/callback"
+	client, err := auth.RegisterClient(ctx, theauth.ClientRegistrationRequest{
+		ClientName:              "Demo file client",
 		RedirectURIs:            []string{redirectURI},
 		TokenEndpointAuthMethod: theauth.ClientAuthSecretBasic,
 	}, false)
 	if err != nil {
-		log.Fatal(err)
+		auth.Close()
+		return nil, err
 	}
 
-	verifier, _ := crypto.NewCodeVerifier()
-	res, err := a.StartAuthorize(ctx, theauth.AuthorizeRequest{
-		ClientID: client.ClientID, RedirectURI: redirectURI, ResponseType: "code",
-		Scope: []string{"files.read", "files.write"}, State: "xyz",
-		CodeChallenge: crypto.CodeChallenge(verifier), CodeChallengeMethod: "S256", Resource: resource,
-	}, &user)
-	if err != nil {
-		log.Fatal(err)
-	}
-	u, _ := url.Parse(res.RedirectURL)
-	fmt.Println("browser sent to", u.Path)
+	// The demo client keeps one PKCE verifier per state.
+	var verifiers sync.Map
 
-	// What a POST /consent handler does (behind the host's CSRF protection).
-	done, err := a.CompleteConsent(ctx, u.Query().Get("consent_ticket"), theauth.ConsentDecision{
-		Action:        theauth.ConsentApprove,
-		GrantedScopes: []string{"files.read"},
-		MaxTTL:        time.Hour,
-	}, &user)
-	if err != nil {
-		log.Fatal(err)
-	}
-	cb, _ := url.Parse(done.RedirectURL)
-
-	tok, err := a.ExchangeAuthorizationCode(ctx, theauth.TokenRequest{
-		GrantType: theauth.GrantTypeAuthorizationCode, ClientID: client.ClientID, ClientSecret: client.ClientSecret,
-		Code: cb.Query().Get("code"), CodeVerifier: verifier, RedirectURI: redirectURI,
+	r := chi.NewRouter()
+	auth.Mount(r)
+	r.Get("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(loginPage)
 	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("token scope=%q expires_in=%ds\n", tok.Scope, tok.ExpiresIn)
-}
-
-// consentSubmit shows the same step as an HTTP handler.
-func consentSubmit(a *theauth.TheAuth, currentUser func(*http.Request) *theauth.User) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		dec := theauth.ConsentDecision{Action: theauth.ConsentDeny}
-		if r.PostFormValue("decision") == "allow" {
-			dec = theauth.ConsentDecision{Action: theauth.ConsentApprove, GrantedScopes: r.PostForm["scope"], MaxTTL: 7 * 24 * time.Hour}
-		}
-		res, err := a.CompleteConsent(r.Context(), r.PostFormValue("consent_ticket"), dec, currentUser(r))
+	r.Get("/start", func(w http.ResponseWriter, req *http.Request) {
+		verifier, err := crypto.NewCodeVerifier()
 		if err != nil {
-			http.Error(w, "consent expired, start again", http.StatusBadRequest)
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		http.Redirect(w, r, res.RedirectURL, http.StatusFound)
-	}
+		state, err := crypto.NewToken()
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		verifiers.Store(state, verifier)
+		q := url.Values{
+			"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {redirectURI},
+			"scope": {"files.read files.write"}, "state": {state}, "resource": {resource},
+			"code_challenge": {crypto.CodeChallenge(verifier)}, "code_challenge_method": {"S256"},
+		}
+		http.Redirect(w, req, "/oauth/authorize?"+q.Encode(), http.StatusFound)
+	})
+
+	// The consent routes are the host's. CrossOriginProtection refuses forged form posts.
+	r.Group(func(r chi.Router) {
+		r.Use(http.NewCrossOriginProtection().Handler, auth.RequireAuth())
+		r.Get("/consent", func(w http.ResponseWriter, req *http.Request) {
+			u, _ := theauth.UserFromContext(req.Context())
+			view, ok := views.get(req.URL.Query().Get("view"), u.ID)
+			if !ok {
+				http.Error(w, "unknown consent request, start again", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+			if err := consentPage.Execute(w, map[string]any{"Request": view, "Ticket": req.URL.Query().Get("consent_ticket")}); err != nil {
+				slog.Error("render consent", "err", err)
+			}
+		})
+		r.Post("/consent", func(w http.ResponseWriter, req *http.Request) {
+			if err := req.ParseForm(); err != nil {
+				http.Error(w, "bad form", http.StatusBadRequest)
+				return
+			}
+			dec := theauth.ConsentDecision{Action: theauth.ConsentDeny}
+			if req.PostForm.Get("decision") == "allow" {
+				dec = theauth.ConsentDecision{Action: theauth.ConsentApprove, GrantedScopes: req.PostForm["scope"], MaxTTL: time.Hour}
+			}
+			u, _ := theauth.UserFromContext(req.Context())
+			// The ticket is bound to the browser session that started the request, so pass it on.
+			sess, _ := theauth.SessionFromContext(req.Context())
+			ctx := theauth.WithAuthContext(req.Context(), theauth.AuthContext{
+				SessionID: sess.ID.String(), AuthTime: sess.AuthTime, AMR: sess.AuthMethods,
+			})
+			res, err := auth.CompleteConsent(ctx, req.PostForm.Get("consent_ticket"), dec, u)
+			if err != nil {
+				http.Error(w, "consent expired or invalid, start again", http.StatusBadRequest)
+				return
+			}
+			http.Redirect(w, req, res.RedirectURL, http.StatusFound)
+		})
+	})
+
+	r.Get("/callback", func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		verifier, ok := verifiers.LoadAndDelete(q.Get("state"))
+		if !ok {
+			http.Error(w, "unknown state", http.StatusBadRequest)
+			return
+		}
+		if e := q.Get("error"); e != "" {
+			_, _ = fmt.Fprintln(w, "authorization refused")
+			return
+		}
+		tok, err := auth.ExchangeAuthorizationCode(req.Context(), theauth.TokenRequest{
+			GrantType: theauth.GrantTypeAuthorizationCode, ClientID: client.ClientID, ClientSecret: client.ClientSecret,
+			Code: q.Get("code"), CodeVerifier: verifier.(string), RedirectURI: redirectURI,
+		})
+		if err != nil {
+			http.Error(w, "token exchange failed", http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "granted scope=%q expires_in=%d\n", tok.Scope, tok.ExpiresIn)
+	})
+
+	return &app{handler: r, client: client, resource: resource, close: auth.Close}, nil
 }
 
-var _ = consentSubmit
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}

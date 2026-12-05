@@ -18,6 +18,10 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/agentpolicy"
+	"github.com/glincker/theauth-go/v2/policy"
+	"github.com/glincker/theauth-go/v2/policy/shrink"
+	"github.com/glincker/theauth-go/v2/policy/toolguard"
 	"github.com/glincker/theauth-go/v2/storage/memory"
 	"github.com/go-chi/chi/v5"
 	"github.com/oklog/ulid/v2"
@@ -538,4 +542,181 @@ func Example_ssoDomains() {
 	// Output:
 	// _theauth-challenge.acme.example false
 	// true true
+}
+
+// Lifecycle hooks observe committed actions on the /auth routes. A hook cannot veto: it runs
+// after the write.
+func Example_lifecycleHooks() {
+	a, err := theauth.New(theauth.Config{
+		Storage: memory.New(),
+		BaseURL: "http://localhost:8080",
+		LifecycleHooks: &theauth.LifecycleHooks{
+			// Provision per user resources here.
+			OnSignup: func(_ context.Context, u *theauth.User, method theauth.SignupMethod) error {
+				fmt.Println("signup", u.Email, method)
+				return nil
+			},
+			// Receives every hook error and recovered panic.
+			OnHookError: func(_ context.Context, hook string, err error) { log.Println(hook, err) },
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer a.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/email-password/signup",
+		strings.NewReader(`{"email":"ada@example.com","password":"twelve-chars-min"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	a.Handler().ServeHTTP(res, req)
+	fmt.Println(res.Code)
+	// Output:
+	// signup ada@example.com password
+	// 201
+}
+
+// Doctor reports configuration findings. Serve the report behind an admin check, for example
+// RequireAbility(theauth.AbilityRoot).
+func ExampleTheAuth_Doctor() {
+	a, err := theauth.New(theauth.Config{Storage: memory.New(), BaseURL: "http://app.example.com"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer a.Close()
+
+	report := a.Doctor(context.Background())
+	for _, f := range report.Findings {
+		if f.Severity == theauth.SeverityHigh || f.Severity == theauth.SeverityCritical {
+			fmt.Println(f.ID)
+		}
+	}
+	// Output:
+	// bootstrap.gate_off_no_users
+	// cookie.insecure_http
+}
+
+// An autonomy denylist as an IAM Deny: the agent is registered with a refund scope, but its
+// policy keeps the token endpoint from minting it.
+func Example_agentPolicy() {
+	ctx := context.Background()
+	const resource = "https://api.example.com/mcp"
+	engine, err := agentpolicy.New(agentpolicy.Config{
+		Mode: agentpolicy.DenyList,
+		Policies: []policy.Policy{{
+			Version: policy.Version, ID: "autonomy-denylist",
+			Statements: []policy.Statement{{Effect: policy.Deny, Actions: []string{"payments.refund"}, Resources: []string{"*"}}},
+		}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	store := memory.New()
+	a, err := theauth.New(theauth.Config{
+		Storage: store, BaseURL: "https://auth.example.com", EncryptionKey: make([]byte, 32), // demo key
+		AuthorizationServer: &theauth.AuthorizationServerConfig{
+			Issuer: "https://auth.example.com", DisableRotation: true,
+			Resources: []theauth.ProtectedResource{{Identifier: resource, Scopes: []string{"tickets.read", "payments.refund"}}},
+		},
+		AgentIdentity: &theauth.AgentConfig{PolicyEngine: engine},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer a.Close()
+
+	owner, err := store.CreateUser(ctx, theauth.User{ID: ulid.Make(), Email: "owner@example.com"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, secret, err := a.CreateAgent(ctx, theauth.CreateAgentInput{
+		Owner: theauth.AgentOwner{UserID: &owner.ID}, Name: "support-agent",
+		Scope: []string{"tickets.read", "payments.refund"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	mint := func(scope ...string) (theauth.TokenResponse, error) {
+		return a.ClientCredentialsToken(ctx, theauth.TokenRequest{
+			GrantType: theauth.GrantTypeClientCredentials, ClientID: secret.ClientID,
+			ClientSecret: secret.Secret, Resource: resource, Scope: scope,
+		})
+	}
+	_, err = mint("payments.refund")
+	fmt.Println("refund refused:", errors.Is(err, theauth.ErrAgentPolicyDenied))
+	tok, err := mint()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("default scope:", tok.Scope)
+	// Output:
+	// refund refused: true
+	// default scope: tickets.read
+}
+
+// Policy shrink compares an agent's grants with its recorded decisions and proposes a
+// smaller policy.
+func Example_policyShrink() {
+	ctx := context.Background()
+	const agentID = "agent_support_bot"
+	pol, err := policy.Parse([]byte(`{"version":"1","id":"support-bot","statements":[
+	 {"effect":"allow","actions":["read","write"],"resources":["mcp:github:issues"]},
+	 {"effect":"allow","actions":["delete"],"resources":["tool:db:users"]}]}`))
+	if err != nil {
+		log.Fatal(err)
+	}
+	policies := func(context.Context, string) ([]*policy.Policy, error) { return []*policy.Policy{pol}, nil }
+	store := memory.New()
+	guard := &toolguard.Guard{
+		Policies: policies,
+		OnDecision: func(c toolguard.Call, d policy.Decision) {
+			ev := shrink.DecisionEvent(ulid.Make(), c.AgentID, c.Action, c.Resource, shrink.ResultOf(d), d.Reason, time.Now(), nil)
+			if err := store.InsertAuditEvents(ctx, []theauth.AuditEvent{ev}); err != nil {
+				log.Fatal(err)
+			}
+		},
+	}
+	for i := 0; i < 10; i++ {
+		_ = guard.Authorize(ctx, toolguard.Call{AgentID: agentID, Tool: "issues", Action: "read", Resource: "mcp:github:issues"})
+	}
+
+	rows := shrink.AuditRows{Store: store}
+	analysis, err := shrink.AnalyzeUsage(ctx, shrink.StorageGrants{Policies: policies}, rows, agentID, shrink.AnalyzeOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	plan := shrink.SuggestShrink(analysis, shrink.Options{MinObservations: 5})
+	report, err := shrink.PreviewPolicyChange(ctx, rows, agentID, plan.Keep, shrink.PreviewOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("keep", len(plan.Keep), "remove", len(plan.Remove), "newly denied", report.NewlyDeniedCount)
+	// Output: keep 1 remove 2 newly denied 0
+}
+
+type exampleSubject struct{ id theauth.ULID }
+
+func (s exampleSubject) Resolve(map[string]any) (theauth.ULID, error) { return s.id, nil }
+
+// A GitHub Actions workflow exchanges its OIDC token through the jwt-bearer grant. The issuer
+// must be restricted to a repository: an unrestricted one is refused.
+func ExampleGitHubActionsIssuer() {
+	_, err := theauth.GitHubActionsIssuer(theauth.GitHubActionsOptions{})
+	fmt.Println(errors.Is(err, theauth.ErrGitHubActionsUnrestricted))
+
+	iss, err := theauth.GitHubActionsIssuer(theauth.GitHubActionsOptions{
+		Repository:    "acme/app",
+		Refs:          []string{"refs/heads/main"},
+		Environment:   "production",
+		Audience:      "https://auth.example.com",
+		SubjectMapper: exampleSubject{id: ulid.Make()},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Add iss to AuthorizationServerConfig.JWTBearer.TrustedJWTIssuers.
+	fmt.Println(iss.Issuer == theauth.GitHubActionsIssuerURL)
+	// Output:
+	// true
+	// true
 }

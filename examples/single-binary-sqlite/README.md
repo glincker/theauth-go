@@ -12,7 +12,7 @@ A complete app with auth in one static Go binary and one SQLite file: no databas
 
 ## Requirements
 
-Go 1.26 or newer. `storage/sqlite` and its `modernc.org/sqlite` dependency declare `go 1.26.0`, so this example does too. The root `theauth-go` module still builds on Go 1.25.
+Go 1.26 or newer. `storage/sqlite` and its `modernc.org/sqlite` dependency declare `go 1.26.0`, so this example does too.
 
 ## Run
 
@@ -60,8 +60,6 @@ go vet ./... && go test ./...
 1. signup without the setup token is refused, with it the first admin is created, a second signup is closed;
 2. `/api/whoami` is 401 anonymously and 200 with a freshly minted token;
 3. it builds `mycli`, runs `mycli login` headlessly, approves the printed code as the signed-in admin, then runs `whoami`, `get /api/whoami` and `logout`, and checks the API call fails after logout.
-
-CI note: this module needs Go 1.26, so run it in a job that uses that toolchain, separate from the root module jobs that run on 1.25.
 
 ## Production notes
 

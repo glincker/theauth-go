@@ -15,7 +15,7 @@ if rep.MaxSeverity().Rank() >= theauth.SeverityHigh.Rank() { /* alert */ }
 
 HTTP: `GET /auth/admin/doctor` (needs `Config.APITokens`) returns the report as JSON
 to a caller holding the `root` ability, by session or bearer token. See
-`examples/doctor-admin` for an admin page next to `/healthz`.
+`ExampleTheAuth_Doctor` in `example_test.go` for reading the report from Go.
 
 CLI, for CI:
 

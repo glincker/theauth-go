@@ -1,51 +1,102 @@
 # theauth-go
 
-> Go library providing OAuth 2.1 authorization server, MCP (Model Context Protocol) authorization, agent identities with revocable delegation chains, and traditional authentication (magic-link, email/password, WebAuthn passkeys, TOTP, SAML, SCIM). Self-hosted, MIT licensed, single `go get` import.
+> A Go library for sign-in, sessions, passkeys, TOTP, SAML, SCIM, an OAuth 2.1 authorization server and MCP authorization. It mounts into your own `net/http` or `chi` app and keeps users and tokens in your database. MIT licensed.
 
-theauth-go is not a SaaS or hosted IdP. It is a Go library you mount into your own `chi` or `net/http` server.
+theauth-go is not a hosted identity provider and not a separate server. Module `github.com/glincker/theauth-go/v2`, Go 1.26 or newer.
 
-## Core capabilities
-
-- OAuth 2.1: authorization code + mandatory PKCE S256, refresh token rotation with family revocation, client_credentials, RFC 8693 token exchange, OpenID Connect CIBA, RFC 9126 PAR, RFC 9101 JAR, RFC 9449 DPoP-bound tokens.
-- MCP authorization: RFC 9728 OAuth 2.0 Protected Resource Metadata, CIMD per MCP spec 2025-11-25, a companion zero-dependency SDK module at `github.com/glincker/theauth-go/mcpresource` (EdDSA, ES256 and RS256 access tokens, `RequireScope`, RFC 9470 `RequireStepUp`, structured 401 and 403 denials, `securitySchemes` tool metadata, URL elicitation; see https://docs.theauth.dev/go/guides/protect-mcp-tools).
-- Authentication: magic-link email, email/password (argon2id), WebAuthn/FIDO2 passkeys, TOTP with recovery codes, SAML 2.0 Service Provider, SCIM 2.0 provisioning.
-- Captcha: opt-in `Config.Captcha` with `NewTurnstileVerifier`, `NewHCaptchaVerifier`, `NewRecaptchaVerifier` or your own `CaptchaVerifier`; refusals are 400 `captcha_required` or `captcha_failed` (`docs/captcha.md`).
-- Passkey lifecycle: WebAuthn Signal API data (`PasskeySignals`, `GET /auth/webauthn/signals`, `passkey_unknown` on login with `WebAuthnConfig.SignalUnknownCredentials`) and opt-in conditional create (`WebAuthnConfig.AllowConditionalCreate`, `docs/passkey-signals.md`).
-- SSO domains: opt-in DNS TXT proof of SAML connection domains and home realm discovery (`Config.SSODomains`, `docs/sso-domains.md`).
-- Connected apps: opt-in listing and revocation of the OAuth clients a user authorized (`Config.ConnectedApps`, `docs/connected-apps.md`).
-- Data export: opt-in download of a user's stored data without secrets (`Config.DataExport`, `ExportUserData`, `GET /auth/me/export`, `docs/data-export.md`).
-- Agent identity: Agent + AgentCredential primitives, delegation grants, chain-depth-capped token exchange for AI agent use cases.
-- Authorization: organization-scoped RBAC with seeded permissions and default roles.
-- Storage: in-memory (tests), SQLite (`storage/sqlite`, pure Go, separate module, Go 1.26), Postgres (pgx), MySQL. Capability interfaces (`CoreStorage` plus optional extensions); the per backend matrix is in docs/STORAGE.md. Custom backends implement the interfaces and run `storagetest`.
-- Single binary: `a.Handler()` is a stdlib `http.Handler`; with `storage/sqlite` an app plus auth is one static binary and one file.
-- API tokens and CLI login: scoped tokens, `RequireAbility`, RFC 8628 device grant, and the `clientauth` package (`DeviceLogin`, `Client.Whoami`, `Client.Logout`, `FileStore`). First-run `Config.Bootstrap` setup token. Sessions with step-up (`RequireRecentAuth`). `MintAgentToken` for agent API tokens and a `RevocationBus`.
-- Observability: OpenTelemetry tracing, Prometheus metrics, structured audit log with pluggable sinks (webhook, Splunk HEC).
-
-## Docs
-
-- [Comparison with sources](https://github.com/glincker/theauth-go/blob/main/docs/COMPARISON.md) and [when not to use it](https://github.com/glincker/theauth-go/blob/main/docs/WHEN-NOT-TO-USE.md).
-- [Website](https://theauth.dev): theAuth, open-source auth for AI agents and humans.
-- [README](https://github.com/glincker/theauth-go/blob/main/README.md): quick start, status table, links to docs and examples.
-- [Full documentation](https://docs.theauth.dev/go): getting started, concepts, guides, API reference.
-- [AGENTS.md](https://github.com/glincker/theauth-go/blob/main/docs/AGENTS.md): version-by-version shipped feature history, written for AI coding assistants.
-- [STABILITY.md](https://github.com/glincker/theauth-go/blob/main/docs/STABILITY.md): compatibility rules, stable and experimental API lists.
-- [CHANGELOG](https://github.com/glincker/theauth-go/blob/main/CHANGELOG.md): release notes.
-- [Auth for a single-binary Go app](https://docs.theauth.dev/go/guides/single-binary-go-app): SQLite, setup token, tokens, device-login CLI.
-- [Capability interfaces and choosing a storage backend](https://docs.theauth.dev/go/concepts/capability-interfaces): feature matrix per backend.
-- [Migrating from hand-rolled sessions](https://docs.theauth.dev/go/guides/migrate-from-hand-rolled-sessions).
-- [examples/single-binary-sqlite](https://github.com/glincker/theauth-go/tree/main/examples/single-binary-sqlite): runnable app, `cmd/mycli`, smoke test.
-- [Migrating from Auth0](https://docs.theauth.dev/go/guides/migrate-from-auth0) / [Migrating from Cognito](https://docs.theauth.dev/go/guides/migrate-from-cognito) / [Migrating from Keycloak](https://github.com/glincker/theauth-go/blob/main/docs/MIGRATING-FROM-KEYCLOAK.md).
-- [Scale and capacity](https://github.com/glincker/theauth-go/blob/main/docs/SCALE.md): measured throughput, latency and memory against Postgres, with a reproducible load test.
+Read `go doc` before using an option. Do not invent APIs or provider packages.
 
 ## Quick start
 
 ```go
-a, err := theauth.New(theauth.Config{
-    Storage: memory.New(),
-    BaseURL: "http://localhost:8080",
-})
-r := chi.NewRouter()
-a.Mount(r)
+package main
+
+import (
+	"log"
+	"net/http"
+
+	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/storage/memory" // development only
+)
+
+func main() {
+	a, err := theauth.New(theauth.Config{Storage: memory.New(), BaseURL: "http://localhost:8080"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer a.Close()
+
+	mux := http.NewServeMux()
+	mux.Handle("/auth/", a.Handler()) // sign-up, sign-in, magic link, sessions
+	mux.Handle("GET /me", a.RequireAuth()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := theauth.UserFromContext(r.Context())
+		w.Write([]byte("hello " + user.Email))
+	})))
+	log.Fatal(http.ListenAndServe(":8080", mux))
+}
 ```
 
-`go get github.com/glincker/theauth-go/v2`. Requires Go 1.26.
+With chi, call `a.Mount(r)` instead of mounting `a.Handler()`.
+
+## What it covers
+
+Experimental means the API may change in a minor release. The README status table and `docs/STABILITY.md` are the reference.
+
+- Sign-in: email and password (Argon2id), magic links, social login, WebAuthn passkeys, TOTP with recovery codes, session step-up (`RequireRecentAuth`).
+- OAuth 2.1 authorization server (`Config.AuthorizationServer`, needs a 32 byte `Config.EncryptionKey`): authorization code with mandatory PKCE S256, refresh rotation with family revocation, client credentials, RFC 8693 token exchange, discovery, dynamic client registration.
+- Experimental server features: OpenID Provider, device grant (RFC 8628), PAR, JAR, DPoP, CIBA, RAR, client ID metadata documents.
+- MCP resource servers: the separate `github.com/glincker/theauth-go/mcpresource` module (experimental) validates tokens, with `RequireScope`, `RequireStepUp` and DPoP verification.
+- Agents (experimental): agent identities and delegation (`Config.AgentIdentity`), API tokens (`MintAgentToken`, `RequireAbility`), agent policies, `policy/toolguard` for tool calls with single use approvals, `tokenvault`, signed audit checkpoints (`audit/checkpoint`).
+- Enterprise (beta): SAML 2.0 service provider, SCIM 2.0, organizations, RBAC.
+- Storage: memory, SQLite (`storage/sqlite`, separate module, experimental), Postgres and MySQL (beta). Not every backend has every feature, see `docs/storage-capabilities.md`.
+- Operations: audit log with sinks, OpenTelemetry and Prometheus hooks, rate limits, a security doctor.
+
+## Common tasks
+
+- Postgres: `Storage: postgres.New(pool)` after `postgres.Migrate(ctx, pool)`.
+- Social login: add `github.New(github.Config{ClientID: id, ClientSecret: secret})` from `provider/github` to `Config.Providers` and set `Config.EncryptionKey`. Routes: `/auth/providers/{name}/start` and `/callback`.
+- Passkeys: set `Config.WebAuthn` with `RPID`, `RPDisplayName` and `RPOrigins`.
+- TOTP: set `Config.TOTP` and `Config.EncryptionKey`. A password sign-in then returns `totp_required` until the code is verified.
+- Own consent page: `AuthorizationServerConfig.ConsentHandler` and `CompleteConsent`. Attach the session with `theauth.WithAuthContext` before completing, see `docs/oauth-consent.md`.
+- Behind a proxy: set `Config.TrustedProxies` to the proxy's CIDRs only.
+
+## Rules for code that uses it
+
+Must:
+
+- Create one instance at startup and call `Close` on shutdown.
+- Wrap agent tools with `toolguard.Tool`. Handle `*toolguard.DeniedError` and `*toolguard.ApprovalRequiredError`, and retry with `toolguard.WithApprovalID` after approval.
+- Deny by default. Treat deny, escalation and evaluation errors as "do not run".
+- In MCP servers, validate tokens with `mcpresource` and read `Principal.Subject` and `Principal.ActorChain`. Use DPoP bound tokens for tokens that leave your trust boundary, with a shared replay cache across replicas.
+- Match redirect URIs exactly.
+- Run `go vet ./...` and the tests after edits.
+
+Never:
+
+- Log, return in errors or commit session cookies, bearer or refresh tokens, DPoP proofs, client secrets, registration tokens or `Config.EncryptionKey`.
+- Store the raw session token. The library stores only its hash.
+- Turn an error into an allow, widen a delegation, or add catch-all `*` policy statements to make a test pass.
+- Open dynamic client registration to anonymous callers without a reason; use `AuthorizationServerConfig.RegistrationTokens`.
+- Use `email.Noop` or `storage/memory` in production.
+- Replace `RequireAuth` with a hand written session check, or turn rate limits off to get a test green.
+
+## Docs
+
+- [README](https://github.com/glincker/theauth-go/blob/main/README.md): quick start and status table.
+- [Documentation site](https://docs.theauth.dev/go): getting started, concepts, guides, API reference.
+- [API reference](https://pkg.go.dev/github.com/glincker/theauth-go/v2)
+- [RFC conformance](https://github.com/glincker/theauth-go/blob/main/docs/RFC-CONFORMANCE.md): which tests check which RFC behavior, and the gaps.
+- [Stability](https://github.com/glincker/theauth-go/blob/main/docs/STABILITY.md): compatibility rules and experimental list.
+- [Storage capabilities](https://github.com/glincker/theauth-go/blob/main/docs/storage-capabilities.md)
+- [When not to use it](https://github.com/glincker/theauth-go/blob/main/docs/WHEN-NOT-TO-USE.md) and [comparison with sources](https://github.com/glincker/theauth-go/blob/main/docs/COMPARISON.md)
+- [CHANGELOG](https://github.com/glincker/theauth-go/blob/main/CHANGELOG.md)
+
+## Examples
+
+- [Index](https://github.com/glincker/theauth-go/blob/main/docs/EXAMPLES.md)
+- [stdlib-app](https://github.com/glincker/theauth-go/tree/main/examples/stdlib-app): magic link sign-in on `net/http`.
+- [single-binary-sqlite](https://github.com/glincker/theauth-go/tree/main/examples/single-binary-sqlite): one binary and one file, with a CLI.
+- [mcp-server](https://github.com/glincker/theauth-go/tree/main/examples/mcp-server): authorization server and protected resource.
+- [passkeys-mfa](https://github.com/glincker/theauth-go/tree/main/examples/passkeys-mfa): passkeys and TOTP.
+- [oauth-consent](https://github.com/glincker/theauth-go/tree/main/examples/oauth-consent): your own consent page.
+- [ai-agent-guard](https://github.com/glincker/theauth-go/tree/main/examples/ai-agent-guard): agent tokens, tool approval, token vault.

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Demo sign in</title></head>
+<body>
+<h1>Demo sign in</h1>
+<p>Any email and a password of 12 or more characters: the account is created on first use.</p>
+<form id="f">
+<p><label>Email <input id="email" type="email" required></label></p>
+<p><label>Password <input id="password" type="password" required minlength="12"></label></p>
+<p><button type="submit">Sign in and start</button> <span id="msg"></span></p>
+</form>
+<script>
+const $ = (id) => document.getElementById(id);
+const post = (path, body) => fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = {email: $('email').value, password: $('password').value};
+  await post('/auth/email-password/signup', body);
+  const r = await post('/auth/email-password/signin', body);
+  if (!r.ok) { $('msg').textContent = 'Sign in failed'; return; }
+  location.href = '/start';
+});
+</script>
+</body></html>
