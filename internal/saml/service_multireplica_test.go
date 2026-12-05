@@ -168,3 +168,34 @@ func TestSAMLIdPInitiatedAssertionIsOneTime(t *testing.T) {
 		t.Fatal("replayed assertion must be rejected on another replica")
 	}
 }
+
+// TestSAMLWrongInResponseToRejectedAndKeepsIssued proves a response naming a
+// different request id is refused without burning the id that was issued.
+func TestSAMLWrongInResponseToRejectedAndKeepsIssued(t *testing.T) {
+	ctx := context.Background()
+	a, _, conn := setupReplicas(t, true)
+	redirect, err := a.BeginSAMLLogin(ctx, conn.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := authnRequestID(t, redirect)
+	if _, _, err := a.FinishSAMLLogin(ctx, conn.ID, responseFor(t, conn, id+"x"), "", ""); err == nil {
+		t.Fatal("response naming another request id must be rejected")
+	}
+	if _, _, err := a.FinishSAMLLogin(ctx, conn.ID, responseFor(t, conn, id), "", ""); err != nil {
+		t.Fatalf("issued id must still be usable: %v", err)
+	}
+}
+
+// TestSAMLSPInitiatedSuccessMemoryTracker covers the default in-process tracker.
+func TestSAMLSPInitiatedSuccessMemoryTracker(t *testing.T) {
+	ctx := context.Background()
+	a, _, conn := setupReplicas(t, false)
+	redirect, err := a.BeginSAMLLogin(ctx, conn.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.FinishSAMLLogin(ctx, conn.ID, responseFor(t, conn, authnRequestID(t, redirect)), "", ""); err != nil {
+		t.Fatalf("sp initiated login: %v", err)
+	}
+}

@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-05
+
+### Dependencies
+
+- `crewjam/saml` 0.6.3, `go-webauthn/webauthn` 0.17.4, `golang-jwt/jwt` 5.4.0, `fxamacker/cbor` 2.10.0, `golang.org/x/crypto` 0.59.0 and other minor and patch updates. `golang-jwt` 5.4.0 rejects tokens with line breaks in a segment, treats `exp` 0 as expired and rejects an `aud` of the wrong type.
+- SAML responses are matched against the request id they carry before the one time replay check, as `crewjam/saml` 0.6 requires.
+
 ### Breaking changes
 
 - **Attaching an existing account over HTTP is refused by default.** `POST {PathPrefix}/orgs/{id}/members` and the admin invite route answer `403` for an existing account that is not already a member unless the new `OrganizationsConfig.AuthorizeMemberAttach` hook approves it (the admin route also allows `super_admin`). Go calls such as `AddOrganizationMember` are not gated. Inviting a current member no longer resets their membership role.

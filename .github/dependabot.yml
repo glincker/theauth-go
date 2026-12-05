@@ -1,7 +1,18 @@
 version: 2
+
+# One PR per group per ecosystem. Majors are excluded from every group so each
+# one lands as its own PR. "chore(deps)" keeps titles valid for lint-pr.
 updates:
   - package-ecosystem: "gomod"
-    directory: "/"
+    # Globs cover every nested module (adapters, examples) plus the three
+    # that were listed before. Cross-directory groups yield a single PR.
+    directories:
+      - "/"
+      - "/mcpresource"
+      - "/audit/sinks/otlp"
+      - "/storage/sqlite"
+      - "/adapters/*"
+      - "/examples/*"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
@@ -19,30 +30,6 @@ updates:
           - "*/testify*"
       go-minor-patch:
         update-types: ["minor", "patch"]
-
-  - package-ecosystem: "gomod"
-    directory: "/mcpresource"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 2
-    labels: ["type/chore", "area/ci"]
-    commit-message:
-      prefix: "chore"
-    groups:
-      mcpresource-deps:
-        patterns: ["*"]
-
-  - package-ecosystem: "gomod"
-    directory: "/audit/sinks/otlp"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 2
-    labels: ["type/chore", "area/ci"]
-    commit-message:
-      prefix: "chore"
-    groups:
-      adapters:
-        patterns: ["*"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
