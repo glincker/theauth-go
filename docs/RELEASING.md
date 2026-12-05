@@ -1,6 +1,13 @@
 # Releasing theauth-go
 
-This document describes the release process for maintainers.
+This document describes the release process for maintainers. What a release
+may change is in the [stability and versioning policy](STABILITY.md).
+
+## Cadence
+
+Minor releases are monthly and are cut from the open release branch once it is
+merged. Patch releases ship when a fix needs one. Security fixes ship as soon as
+they are ready. Release notes list experimental changes separately.
 
 ## Module path and sub-module tagging
 
@@ -14,6 +21,21 @@ unversioned paths (major version 0 or 1 needs no suffix) and are tagged with a
 directory prefix. Examples are never tagged. In the repository they require the
 root through a placeholder version plus `go.work`, so local development works
 without any tag.
+
+`visitorsignal` and `adapters/{echo,fiber,gin}` have their own `go.mod` and no
+tag yet. Their first tags are releases and need the owner's approval. A library
+sub-module stays at `v0.x` while experimental and moves to `v1.0.0` when it
+graduates ([graduation](STABILITY.md#graduation)).
+
+### Retracting v2.0.0-alpha.1 to v2.5.0
+
+These versions cannot be downloaded under the `/v2` path. The root `go.mod` is
+to gain `retract [v2.0.0-alpha.1, v2.5.0]` with a rationale comment, which is not
+in the file yet. A retraction takes effect only once a higher version that
+contains it is tagged, and retracted versions then drop out of
+`go list -m -versions` unless `-retracted` is passed
+([Go modules reference](https://go.dev/ref/mod#go-mod-file-retract), read
+2026-12-05).
 
 Tag in this order, from an up to date checkout of the default branch:
 
@@ -47,9 +69,9 @@ Use the next free version for each prefix if earlier tags exist. After
 `mcpresource` is tagged, bump the root `go.mod` require of it from the
 pseudo-version to the tag in the next root release.
 
-Some sub-modules have no `replace` directive today (`storage/sqlite`); after
-step 3 they build with `GOWORK=off` from the proxy. Keep `go.work` for local
-development, and keep the placeholder require in examples (they use `replace`).
+`audit/sinks/otlp` has no `replace` directive today and builds with
+`GOWORK=off` from the proxy. Keep `go.work` for local development, and keep the
+`replace` in examples.
 
 ### How consumers install
 
@@ -220,9 +242,11 @@ as a pre-release.
 
 If a bad release is published:
 
-1. Delete the tag: `git push origin :refs/tags/vX.Y.Z`
-2. Delete the GitHub Release via `gh release delete vX.Y.Z --repo glincker/theauth-go`
-3. Fix the issue, cut a patch release (vX.Y.Z+1), and re-tag.
-
-Do not re-use a version number after publishing it. Consumers may have
-cached the module at that version in their module proxy.
+1. Do not delete or move the tag. The module proxy may keep serving the version,
+   and a changed tag no longer matches the recorded checksum.
+2. Fix the issue and release a higher patch version.
+3. Add a `retract vX.Y.Z // reason` line to `go.mod` in that release, so `go get`
+   stops selecting the bad one
+   ([Go modules reference](https://go.dev/ref/mod#go-mod-file-retract), read
+   2026-12-05).
+4. Edit the GitHub release notes to point at the fixed version.

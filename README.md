@@ -141,19 +141,20 @@ A blank cell means we did not verify it, not that it is missing. Sources, retrie
 
 ## Status
 
-Stable means SemVer applies. Beta means the API is covered by SemVer but there are known behavior or interoperability gaps. Experimental means it may change in a minor release, or the [stability policy](https://docs.theauth.dev/go/reference/stability) does not cover it yet.
+Stable means SemVer applies. Beta means the API is covered by SemVer but there are known behavior or interoperability gaps. Experimental means it may change in a minor release, or the [stability policy](docs/STABILITY.md) does not cover it yet.
 
 | Area | Status | Basis |
 |---|---|---|
 | Sign-in, sessions, social login, passkeys, TOTP | Stable | Root package, listed stable |
 | Authorization server core: code with PKCE, refresh, client credentials, token exchange, discovery, dynamic registration | Stable | v2.0 commitment in the policy |
-| MCP resource server (`mcpresource`) and RFC 9728 metadata | Stable | Listed stable package |
+| MCP resource server (`mcpresource`) and RFC 9728 metadata | Experimental | Until `mcpresource` v1.0.0 |
 | OpenID Provider features, device grant, DPoP, CIMD, PAR, JAR, CIBA, RAR, ID-JAG | Experimental | Not covered by the policy, or listed experimental |
 | Agent identity and delegation | Experimental | Listed experimental |
 | Persistent sessions | Experimental | New, ships in the next release ([guide](docs/persistent-sessions.md)) |
 | `iot/*`, `tokenvault`, `approvals`, `signals` (SSF and CAEP), `kv`, `otp`, `visitorsignal`, `agentpolicy`, `audit/checkpoint` | Experimental | Not in the policy yet |
 | SAML SSO, SCIM, organizations, RBAC | Beta | API listed stable; no published IdP interop matrix |
-| Memory storage, audit sinks | Stable | Listed stable |
+| Memory storage, webhook and Splunk audit sinks | Stable | Listed stable |
+| OTLP audit sink | Experimental | Until `audit/sinks/otlp` v1.0.0 |
 | Postgres and MySQL storage | Beta | The full contract suite runs in CI on Postgres 16 and MySQL 8.4 ([storage](docs/STORAGE.md)) |
 | SQLite storage, `clientauth`, `policy`, Gin, Echo and Fiber adapters | Experimental | First three listed experimental; adapters not in the policy |
 

@@ -32,13 +32,14 @@ Governance and decision rules are in [GOVERNANCE.md](GOVERNANCE.md).
 - Behavior changes need tests.
 - Commit messages use `<type>: <description>`, as described in
   [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md).
-- Breaking changes are handled under [the stability policy](https://docs.theauth.dev/go/reference/stability).
+- Breaking changes are handled under [the stability policy](docs/STABILITY.md).
 
 ## Releases
 
 Maintainers follow [docs/RELEASING.md](docs/RELEASING.md): changelog PR, signed
 annotated tag, release workflow, verification of signatures and attestations,
-then sub-module tags. No release cadence is promised.
+then sub-module tags. Minor releases are monthly
+([versions and releases](docs/STABILITY.md#versions-and-releases)).
 
 ### Release discussion
 

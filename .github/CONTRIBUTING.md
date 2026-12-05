@@ -136,7 +136,7 @@ Examples: `feat/dpop-binding`, `fix/refresh-replay`, `docs/readme-overhaul`
 - No `fmt.Println` or `log.Println` in production code paths.
 - Max approximately 500 lines per file. Split into focused service files if a file grows beyond that.
 - All new HTTP endpoints require auth middleware. No unauthenticated routes except health checks and well-known discovery endpoints.
-- New storage operations go behind an optional interface (type-asserted at runtime) to avoid breaking the base `Storage` interface. See [STABILITY](https://docs.theauth.dev/go/reference/stability).
+- New storage operations go behind an optional interface (type-asserted at runtime) to avoid breaking the base `Storage` interface. See [STABILITY](../docs/STABILITY.md).
 - New entities need a corresponding test backed by the in-memory adapter so the suite runs without Postgres.
 
 ---

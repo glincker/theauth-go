@@ -41,7 +41,7 @@ Larger changes need more up front:
    [GitHub Discussion](https://github.com/glincker/theauth-go/discussions)
    describing the change before writing code.
 2. State the compatibility impact. What counts as a breaking change, and how
-   deprecations work, is in [the stability policy](https://docs.theauth.dev/go/reference/stability).
+   deprecations work, is in [the stability policy](docs/STABILITY.md).
 3. A maintainer agrees to the direction, then the pull request is reviewed like
    any other. New behavior needs tests.
 
@@ -51,7 +51,8 @@ How a release is cut is written down in [docs/RELEASING.md](docs/RELEASING.md):
 a dated CHANGELOG section with upgrade notes first, a signed annotated tag, the
 release workflow (tests, SBOM, cosign signatures, provenance attestation; see
 [signing status](docs/RELEASING.md#signing-status)), and sub-module tags
-afterward. This project does not publish a release schedule.
+afterward. Minor releases are monthly, with patch and security releases as
+needed ([versions and releases](docs/STABILITY.md#versions-and-releases)).
 Behavior changes and upgrade notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security and conduct
