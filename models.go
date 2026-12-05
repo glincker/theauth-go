@@ -1,18 +1,21 @@
 package theauth
 
-// Type, constant and function aliases that re-export the model layer from internal/models. Aliases
-// keep the public symbols identical in identity, method set and signature, so downstream consumers
-// see no compile-time change.
-
 import (
 	"context"
+	"errors"
 	"time"
 
 	internalas "github.com/glincker/theauth-go/v2/internal/as"
 	"github.com/glincker/theauth-go/v2/internal/cimd"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
+	"github.com/glincker/theauth-go/v2/iot/attest"
+	"github.com/glincker/theauth-go/v2/iot/device"
 )
+
+// Type, constant and function aliases that re-export the model layer from internal/models. Aliases
+// keep the public symbols identical in identity, method set and signature, so downstream consumers
+// see no compile-time change.
 
 // ULID is the canonical ID type, generated in the app and stored as uuid in Postgres.
 type ULID = models.ULID
@@ -442,4 +445,45 @@ func (a *TheAuth) DenyBackchannelAuth(ctx context.Context, authReqID string, use
 		return models.ErrCIBADisabled
 	}
 	return a.as.DenyBackchannelRequest(ctx, authReqID, userID)
+}
+
+// DeviceAttestationFacts projects the verified attestation claims stored on a device (Device.AttestationClaims)
+// into the facts policy reads: securityLevel (software, hardware or strongbox), bootState and the attested
+// app ids. Put the result in device.Claims.Attestation before signing an offline bundle (device.Signer.SignBundle),
+// and permissions with an attestation constraint are then decided against it offline, exactly as the
+// TypeScript SDK decides them. The second result is false for a device without hardware evidence and for
+// claims of a format this SDK does not know (a custom verifier's): such a device satisfies no attestation
+// constraint.
+func DeviceAttestationFacts(d Device) (device.AttestationFacts, bool) {
+	if len(d.AttestationClaims) == 0 {
+		return device.AttestationFacts{}, false
+	}
+	return attest.FactsFromClaims(d.AttestationClaims)
+}
+
+// RefreshProvider is the optional Provider capability behind GetProviderToken. It must return an
+// error wrapping ErrProviderGrantRevoked when the provider rejects the refresh token. Providers
+// without it still sign users in; GetProviderToken answers ErrProviderRefreshUnsupported once their
+// token expires.
+type RefreshProvider = internaloauth.RefreshProvider
+
+var (
+	// ErrProviderGrantRevoked means the provider no longer honors the stored refresh token. The stored
+	// tokens are cleared.
+	ErrProviderGrantRevoked = models.ErrProviderGrantRevoked
+	// ErrProviderRefreshUnsupported means the provider cannot refresh, or no refresh token is stored.
+	ErrProviderRefreshUnsupported = models.ErrProviderRefreshUnsupported
+	// ErrProviderNotLinked means the user has no linked account for the provider.
+	ErrProviderNotLinked = models.ErrProviderNotLinked
+)
+
+// GetProviderToken returns a usable upstream access token for the user's linked provider account.
+// An expired token is refreshed and the rotated tokens persisted; concurrent calls for one user and
+// provider share one upstream refresh. It needs at least one configured provider and
+// Config.EncryptionKey.
+func (a *TheAuth) GetProviderToken(ctx context.Context, userID ULID, provider string) (ProviderToken, error) {
+	if a.oauthSvc == nil {
+		return ProviderToken{}, errors.New("theauth: no OAuth providers are configured")
+	}
+	return a.oauthSvc.ProviderToken(ctx, userID, provider)
 }

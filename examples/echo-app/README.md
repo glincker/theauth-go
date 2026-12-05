@@ -1,53 +1,23 @@
-# theauth-go echo example
+# echo-app
 
-## What this shows
-
-theauth-go plugs into Echo v4 by mounting its handlers onto a chi
-subrouter and wrapping the result with `echo.WrapHandler`. Same pattern
-as the gin example.
-
-## Prerequisites
-
-- Go 1.25 or newer.
-- Docker (only if you want the Postgres backed variant).
-
-## Setup
-
-```
-cp .env.example .env
-make up      # optional: starts Postgres on port 5434
-```
+theauth inside Echo through [`adapters/echo`](../../adapters/echo) (experimental): `theauthecho.Mount` serves the routes and `theauthecho.RequireAuth` guards `/me`.
 
 ## Run
 
-```
-make run
+```sh
+cd examples/echo-app
+GOWORK=off go run .
 ```
 
-Server listens on `:8082`. The auth routes mount under `/auth/`.
+It listens on `:8082` (`ADDR` and `BASE_URL` override it).
 
-## Try it
-
-```
+```sh
 curl -X POST http://localhost:8082/auth/magic-link \
-     -H 'Content-Type: application/json' \
-     -d '{"email":"you@example.com"}'
-
-# paste the verify URL from the server logs into your browser, then:
-curl --cookie-jar c.txt --cookie c.txt http://localhost:8082/me
+  -H 'Content-Type: application/json' -d '{"email":"you@example.com"}'
 ```
 
-## Teardown
+The default sender prints the mail to the log. Open the verify link, then visit `/me` in the same browser. `email.Noop` and `SecureCookie: false` are for local use only.
 
-```
-make down
-```
+## Test
 
-## Troubleshooting
-
-- Port 8082 already in use: set `ADDR=:8090` in `.env`.
-- `BASE_URL` mismatch: the magic link URL embedded in the noop email
-  points at `BASE_URL`. It must match what your browser sees.
-- Postgres up but `DATABASE_URL` not set: this example uses the
-  in-memory store only. Swap the storage adapter in `main.go` to use
-  Postgres.
+`GOWORK=off go test ./...` requests a link, follows it and reads `/me`. No network or database is needed.

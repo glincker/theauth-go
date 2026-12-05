@@ -33,7 +33,7 @@ next := policy.Policy{Version: policy.Version, Statements: shrink.Statements(pla
 
 ## Recording decisions
 
-`AuditRows` reads `agent.authorize` audit events whose `ActorID` is the agent. The authorized action, resource, result and reason live in metadata. Build the event with `shrink.DecisionEvent` and map a decision with `shrink.ResultOf`. The simplest writer is a `toolguard.Guard.OnDecision` hook; see `examples/policy-shrink`.
+`AuditRows` reads `agent.authorize` audit events whose `ActorID` is the agent. The authorized action, resource, result and reason live in metadata. Build the event with `shrink.DecisionEvent` and map a decision with `shrink.ResultOf`. The simplest writer is a `toolguard.Guard.OnDecision` hook; see `Example_policyShrink` in `example_test.go`.
 
 Rows are read with the store's own cursor, one page at a time (default 1000, `PageSize` to change it). The audit store pages newest first and has no actor filter, so rows are filtered after each read. Memory is bounded by the page size plus the distinct pairs seen (capped at `DistinctCap`).
 

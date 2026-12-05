@@ -12,7 +12,7 @@
 
 # theauth-go: Go authentication library
 
-**One self-hosted Go library for sign-in, passkeys, SSO, SCIM, an OAuth 2.1 and OpenID Connect server, and MCP authorization.** It mounts into your `net/http` app and keeps users and tokens in your database.
+theauth-go is a Go library that adds authentication to your own `net/http` or `chi` app. It handles sign-in (password, magic link, social login, passkeys, TOTP) and sessions, and can run as an OAuth 2.1 authorization server, including for MCP clients. SAML and SCIM are in beta. Users and tokens stay in your database. It is not a hosted service or a separate server.
 
 [![CI](https://github.com/glincker/theauth-go/actions/workflows/ci.yml/badge.svg)](https://github.com/glincker/theauth-go/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/glincker/theauth-go?label=release)](https://github.com/glincker/theauth-go/releases)
@@ -21,17 +21,57 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/glincker/theauth-go?style=flat&logo=github)](https://github.com/glincker/theauth-go/stargazers)
 
+[Quickstart](#quickstart) · [Examples](docs/EXAMPLES.md) · [RFC conformance](docs/RFC-CONFORMANCE.md) · [Stability](#status) · [Security](.github/SECURITY.md) · [When not to use it](docs/WHEN-NOT-TO-USE.md) · [Docs](https://docs.theauth.dev/go)
+
+## Quickstart
+
+Needs Go 1.26.
+
 ```bash
 go get github.com/glincker/theauth-go/v2
 ```
 
-[Quickstart](#quickstart) · [Security](.github/SECURITY.md) · [Stability](#status) · [Compare](#how-it-compares) · [Docs](https://docs.theauth.dev/go)
+```go
+package main
 
-**Useful to you? [Star the repo](https://github.com/glincker/theauth-go) so other Go developers can find it.**
+import (
+	"log"
+	"net/http"
 
-## Quickstart
+	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/storage/memory" // development only
+)
 
-Sign-up, sign-in, magic links, sessions and a protected route, stored in one SQLite file. Needs Go 1.26. The SQLite module is [experimental](#status); Postgres, MySQL and memory storage are also available. Keep the pinned versions: `storage/sqlite` v0.3.0 does not compile with v2.13.0.
+func main() {
+	a, err := theauth.New(theauth.Config{Storage: memory.New(), BaseURL: "http://localhost:8080"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer a.Close()
+
+	mux := http.NewServeMux()
+	mux.Handle("/auth/", a.Handler()) // sign-up, sign-in, magic link, sessions
+	mux.Handle("GET /me", a.RequireAuth()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := theauth.UserFromContext(r.Context())
+		w.Write([]byte("hello " + user.Email))
+	})))
+	log.Fatal(http.ListenAndServe(":8080", mux))
+}
+```
+
+```bash
+go run .
+curl -c jar -X POST localhost:8080/auth/email-password/signup \
+  -H 'Content-Type: application/json' -d '{"email":"you@example.com","password":"twelve-chars-min"}'
+curl -b jar localhost:8080/me    # hello you@example.com
+```
+
+This keeps data in memory, so it is gone on restart. `a.Handler()` is a plain `http.Handler`, so no `http.StripPrefix` is needed. With chi, call `a.Mount(r)`.
+
+<details>
+<summary>The same app on SQLite</summary>
+
+The SQLite module is [experimental](#status); Postgres and MySQL storage are also available. Keep the pinned versions: `storage/sqlite` v0.3.0 does not compile with v2.13.0.
 
 ```bash
 go get github.com/glincker/theauth-go/v2@v2.13.0 github.com/glincker/theauth-go/storage/sqlite@v0.2.0
@@ -81,7 +121,9 @@ func main() {
 }
 ```
 
-`a.Handler()` is a plain `http.Handler`, so no `http.StripPrefix` is needed. With chi, call `a.Mount(r)`. More setups are in [examples](docs/EXAMPLES.md), and install options in [docs/INSTALL.md](docs/INSTALL.md).
+</details>
+
+More setups are in [examples](docs/EXAMPLES.md), and install options in [docs/INSTALL.md](docs/INSTALL.md). If theauth-go is useful to you, a [star](https://github.com/glincker/theauth-go) helps other Go developers find it.
 
 ## What it solves
 
@@ -110,7 +152,7 @@ Adapters exist for Gin, Echo and Fiber (experimental). Details and guides: [docs
 
 ### Checked against a real MCP client
 
-The official `modelcontextprotocol/go-sdk` client (v1.8.0) completes discovery, dynamic client registration, PKCE, token exchange and an authenticated tool call in [`integration/mcp-interop`](integration/mcp-interop). Login and consent are simulated, so this proves the protocol path, not a production deployment.
+The `modelcontextprotocol/go-sdk` client (v1.8.0) completes discovery, dynamic client registration, PKCE, token exchange and an authenticated tool call in [`integration/mcp-interop`](integration/mcp-interop). Login and consent are simulated, so this proves the protocol path, not a production deployment.
 
 ![The official Go MCP SDK client authenticating against a theauth-go authorization server: discovery, dynamic registration, PKCE, token exchange and a tool call](.github/demo/mcp-auth.gif)
 
@@ -141,19 +183,20 @@ A blank cell means we did not verify it, not that it is missing. Sources, retrie
 
 ## Status
 
-Stable means SemVer applies. Beta means the API is covered by SemVer but there are known behavior or interoperability gaps. Experimental means it may change in a minor release, or the [stability policy](https://docs.theauth.dev/go/reference/stability) does not cover it yet.
+Stable means SemVer applies. Beta means the API is covered by SemVer but there are known behavior or interoperability gaps. Experimental means it may change in a minor release, or the [stability policy](docs/STABILITY.md) does not cover it yet.
 
 | Area | Status | Basis |
 |---|---|---|
 | Sign-in, sessions, social login, passkeys, TOTP | Stable | Root package, listed stable |
 | Authorization server core: code with PKCE, refresh, client credentials, token exchange, discovery, dynamic registration | Stable | v2.0 commitment in the policy |
-| MCP resource server (`mcpresource`) and RFC 9728 metadata | Stable | Listed stable package |
+| MCP resource server (`mcpresource`) and RFC 9728 metadata | Experimental | Until `mcpresource` v1.0.0 |
 | OpenID Provider features, device grant, DPoP, CIMD, PAR, JAR, CIBA, RAR, ID-JAG | Experimental | Not covered by the policy, or listed experimental |
 | Agent identity and delegation | Experimental | Listed experimental |
 | Persistent sessions | Experimental | New, ships in the next release ([guide](docs/persistent-sessions.md)) |
 | `iot/*`, `tokenvault`, `approvals`, `signals` (SSF and CAEP), `kv`, `otp`, `visitorsignal`, `agentpolicy`, `audit/checkpoint` | Experimental | Not in the policy yet |
 | SAML SSO, SCIM, organizations, RBAC | Beta | API listed stable; no published IdP interop matrix |
-| Memory storage, audit sinks | Stable | Listed stable |
+| Memory storage, webhook and Splunk audit sinks | Stable | Listed stable |
+| OTLP audit sink | Experimental | Until `audit/sinks/otlp` v1.0.0 |
 | Postgres and MySQL storage | Beta | The full contract suite runs in CI on Postgres 16 and MySQL 8.4 ([storage](docs/STORAGE.md)) |
 | SQLite storage, `clientauth`, `policy`, Gin, Echo and Fiber adapters | Experimental | First three listed experimental; adapters not in the policy |
 
@@ -163,10 +206,12 @@ Stable means SemVer applies. Beta means the API is covered by SemVer but there a
 |---|---|
 | Private vulnerability reporting, or support@glinr.com | [Security policy](.github/SECURITY.md) |
 | What the authorization server defends against, and its limits | [Threat model](docs/THREAT-MODEL.md) |
+| Which tests check which RFC behavior, and the gaps | [RFC conformance](docs/RFC-CONFORMANCE.md) |
+| OpenID conformance suite, self-run, not a certification | [Results](conformance/oidf/README.md) |
 | Tests with the race detector, CodeQL, govulncheck, dependency review, Scorecard | [Workflows](.github/workflows) |
 | 453 test files and 27 fuzz targets (counted 2026-12-03); line coverage is about 46 percent | [Proof page](docs/PROOF.md), [Codecov](https://codecov.io/gh/glincker/theauth-go) |
 | Cosign signatures, SBOM and build provenance on v2.8.0 and v2.9.0. **v2.10.0 to v2.13.0 have no signed assets** because the release workflow failed | [Verify releases](docs/INSTALL.md#verify-releases) |
-| MIT license, governance and maintainers | [License](LICENSE), [Governance](GOVERNANCE.md), [Maintainers](MAINTAINERS.md) |
+| MIT license, governance and maintainers | [License](LICENSE), [Governance](.github/GOVERNANCE.md), [Maintainers](.github/MAINTAINERS.md) |
 
 Know before you adopt: the first commit is dated 2026-06-20, the team is small, and there is no independent security audit or OpenID certification. Levelrail, a product from the same maintainer, imports the library. More in [docs/ABOUT.md](docs/ABOUT.md).
 

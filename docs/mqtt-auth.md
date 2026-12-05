@@ -29,7 +29,7 @@ if err != nil { /* ... */ }
 mux.Handle("/mqtt/", http.StripPrefix("/mqtt", h))
 ```
 
-A complete program on SQLite is in `examples/mqtt-auth`. `New` fails when `BrokerSecret` is empty, because certificate fingerprints and the `device_id` attribute are only as trustworthy as the caller. Set `AllowUnauthenticatedBroker` only when the network already restricts who can reach the endpoint.
+A complete program on SQLite is in `examples/iot/mqtt-auth`. `New` fails when `BrokerSecret` is empty, because certificate fingerprints and the `device_id` attribute are only as trustworthy as the caller. Set `AllowUnauthenticatedBroker` only when the network already restricts who can reach the endpoint.
 
 ## Routes
 

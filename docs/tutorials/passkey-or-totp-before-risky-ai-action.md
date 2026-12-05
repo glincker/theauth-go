@@ -24,7 +24,7 @@ Magic links, social sign in and SAML record `email`, `fed` and `sso`. Those are 
 
 ## 1. Start from the TOTP example
 
-[`examples/totp-stepup`](https://github.com/glincker/theauth-go/tree/main/examples/totp-stepup) mounts the full `/auth` route set with TOTP enabled and serves a small test page. The core of it is this.
+[`examples/passkeys-mfa`](https://github.com/glincker/theauth-go/tree/main/examples/passkeys-mfa) mounts the full `/auth` route set with TOTP and WebAuthn enabled and serves a small test page. A TOTP only version of that setup looks like this (`envOr` returns the environment value or the default).
 
 ```go
 func main() {
@@ -45,7 +45,6 @@ func main() {
 
 	r := chi.NewRouter()
 	a.Mount(r)
-	r.Get("/", indexHandler)
 	r.Method(http.MethodPost, "/api/refund", approve(a))
 
 	slog.Info("listening", "addr", ":8080", "baseURL", baseURL)
@@ -57,7 +56,7 @@ func main() {
 
 (The `/api/refund` route is my addition, covered in the next step.)
 
-For the passkey version, [`examples/webauthn-passkey`](https://github.com/glincker/theauth-go/tree/main/examples/webauthn-passkey) configures `WebAuthn` the same way. Browsers allow WebAuthn only on `localhost` or HTTPS.
+For passkeys, add `Config.WebAuthn` as the same example does. Browsers allow WebAuthn only on `localhost` or HTTPS.
 
 ## 2. Guard the risky endpoint
 

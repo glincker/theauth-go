@@ -9,25 +9,27 @@ cp docs/ai-rules/AGENTS.md AGENTS.md
 | Tool | Copy |
 |---|---|
 | Codex, Cursor, Copilot coding agent, Gemini CLI | `AGENTS.md` to the project root |
-| Cursor | `.cursor/rules/theauth.mdc` to `.cursor/rules/theauth.mdc` |
 | Claude Code | `CLAUDE.md`, appended to your own |
 | GitHub Copilot | `copilot-instructions.md` to `.github/copilot-instructions.md` |
 
 `CLAUDE.md` and `copilot-instructions.md` point to `AGENTS.md`, so copy that too. Gemini CLI reads `GEMINI.md` by default: copy `AGENTS.md` to `GEMINI.md`, or set `context.fileName` to `AGENTS.md` in `.gemini/settings.json`.
 
-Docs for the assistant:
+## One source
 
-1. [`llms.txt`](../llms.txt) in this repository: a short overview with links.
-2. Full Go docs: https://docs.theauth.dev/go
-3. [AGENTS.md](AGENTS.md): what the library does, a working example and a "what not to do" list.
-4. The TypeScript `llms.txt` and `llms-full.txt` do not cover Go.
+[`llms.txt`](../llms.txt) is the source. [`docs/AGENTS.md`](AGENTS.md) and [`docs/ai-rules/AGENTS.md`](ai-rules/AGENTS.md) are exact copies, and a test fails when they differ. After editing it:
 
-The rules cover wiring (`theauth.New`, `a.Mount`, `a.RequireAuth()`, `policy/toolguard`, `mcpresource`) and forbid:
+```sh
+cp llms.txt docs/AGENTS.md
+cp llms.txt docs/ai-rules/AGENTS.md
+```
 
-- Logging or committing tokens, secrets or `Authorization` headers.
-- Trusting an agent's claim to act for a user without checking delegation.
-- Allowing policy errors, or wrapping agent tools outside `toolguard.Tool`.
-- Sending non-DPoP MCP tokens across your trust boundary, or non-exact redirect matching.
+It holds a quick start, what the library covers, wiring rules and links. The full Go docs are at https://docs.theauth.dev/go. The TypeScript `llms.txt` and `llms-full.txt` do not cover Go.
+
+Among other things the rules forbid:
+
+- Logging or committing tokens, secrets or encryption keys.
+- Turning a policy error into an allow, or widening a delegation.
+- Replacing `RequireAuth` with hand written session checks.
 
 ## Limits
 

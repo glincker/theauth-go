@@ -276,6 +276,6 @@ A resolver error, an invalid policy document or an invalid rate limit fails the 
 ## Next
 
 - [Agent policies and rate limits reference](../agent-policies.md)
-- [Example: examples/agent-policy](https://github.com/glincker/theauth-go/tree/main/examples/agent-policy)
+- [Runnable snippet: Example_agentPolicy](https://github.com/glincker/theauth-go/blob/main/example_test.go)
 - [The tests](https://github.com/glincker/theauth-go/blob/main/internal/as/agent_policy_test.go) cover token exchange, concurrency and audit events.
 - [Require a passkey or TOTP before a risky AI action](passkey-or-totp-before-risky-ai-action.md)

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>theauth passkeys and TOTP</title></head>
+<body>
+<h1>Passkeys and TOTP</h1>
+<p>Sign up, then register a passkey or enroll TOTP. After enrolling, sign out and sign in:
+the session stays pending until you verify a code.</p>
+<p><label>Email <input id="email" value="demo@example.com"></label>
+<label>Password <input id="pw" type="password" value="twelve-chars-min"></label>
+<button id="signup">Sign up</button> <button id="signin">Sign in</button> <button id="signout">Sign out</button></p>
+<p><button id="register">Register passkey</button> <button id="login">Sign in with passkey</button></p>
+<p><button id="enroll-begin">Enroll TOTP</button>
+<label>Enrollment id <input id="enroll-id"></label> <label>Code <input id="enroll-code"></label>
+<button id="enroll-finish">Finish enrollment</button></p>
+<p><label>Code <input id="verify-code"></label> <button id="verify">Verify</button> <button id="me">GET /me</button></p>
+<pre id="out"></pre>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+function b64uToBuf(s){const p='='.repeat((4-s.length%4)%4);const b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));const a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a.buffer}
+function bufToB64u(b){const a=new Uint8Array(b);let s='';for(const x of a)s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+const out = document.getElementById('out');
+document.getElementById('register').onclick = async () => {
+  // Registration needs a signed-in session.
+  const opt = await (await fetch('/auth/webauthn/register/begin', {method:'POST'})).json();
+  opt.publicKey.challenge = b64uToBuf(opt.publicKey.challenge);
+  opt.publicKey.user.id   = b64uToBuf(opt.publicKey.user.id);
+  if (opt.publicKey.excludeCredentials) opt.publicKey.excludeCredentials.forEach(c=>c.id=b64uToBuf(c.id));
+  const cred = await navigator.credentials.create({publicKey: opt.publicKey});
+  const body = {
+    id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+    response: {
+      attestationObject: bufToB64u(cred.response.attestationObject),
+      clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+    },
+  };
+  const res = await fetch('/auth/webauthn/register/finish?name=primary', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
+  });
+  out.textContent = 'register: ' + res.status + ' ' + await res.text();
+};
+document.getElementById('login').onclick = async () => {
+  const opt = await (await fetch('/auth/webauthn/login/begin', {method:'POST'})).json();
+  opt.publicKey.challenge = b64uToBuf(opt.publicKey.challenge);
+  if (opt.publicKey.allowCredentials) opt.publicKey.allowCredentials.forEach(c=>c.id=b64uToBuf(c.id));
+  const cred = await navigator.credentials.get({publicKey: opt.publicKey});
+  const body = {
+    id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+    response: {
+      authenticatorData: bufToB64u(cred.response.authenticatorData),
+      clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+      signature: bufToB64u(cred.response.signature),
+      userHandle: cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null,
+    },
+  };
+  const res = await fetch('/auth/webauthn/login/finish', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body),
+  });
+  out.textContent = 'login: ' + res.status + ' ' + await res.text();
+};
+const post = (p, b) => fetch(p, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b||{})});
+const show = async (r) => { out.textContent = r.status + ' ' + await r.text(); };
+const creds = () => ({email: $('email').value, password: $('pw').value});
+$('signup').onclick = async () => show(await post('/auth/email-password/signup', creds()));
+$('signin').onclick = async () => show(await post('/auth/email-password/signin', creds()));
+$('signout').onclick = async () => show(await fetch('/auth/sessions/current', {method:'DELETE'}));
+$('enroll-begin').onclick = async () => {
+  const j = await (await post('/auth/totp/enroll/begin')).json();
+  out.textContent = JSON.stringify(j, null, 2);
+  $('enroll-id').value = j.enrollmentId ?? '';
+};
+$('enroll-finish').onclick = async () => show(await post('/auth/totp/enroll/finish', {enrollmentId: $('enroll-id').value, code: $('enroll-code').value}));
+$('verify').onclick = async () => show(await post('/auth/totp/verify', {code: $('verify-code').value}));
+$('me').onclick = async () => show(await fetch('/me'));
+</script>
+</body></html>

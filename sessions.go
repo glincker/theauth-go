@@ -9,15 +9,20 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/internal/httpsec"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/models"
+	oauthhandlers "github.com/glincker/theauth-go/v2/internal/oauth/handlers"
 	"github.com/glincker/theauth-go/v2/internal/password"
 	"github.com/glincker/theauth-go/v2/internal/persist"
+	"github.com/glincker/theauth-go/v2/internal/ratelimit"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
+	webauthnhandlers "github.com/glincker/theauth-go/v2/internal/webauthn/handlers"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -202,7 +207,7 @@ func (a *TheAuth) RevokeOtherSessions(ctx context.Context, userID, keep ULID) (i
 	}
 	var ferr error
 	if a.persist != nil {
-		_, ferr = a.persist.svc.RevokeUser(ctx, userID, keep, persist.ReasonRevoked)
+		_, ferr = a.persist.Svc.RevokeUser(ctx, userID, keep, persist.ReasonRevoked)
 	}
 	n, err := a.sx.mgmt.RevokeOtherUserSessions(ctx, userID, keep)
 	if err != nil {
@@ -245,7 +250,7 @@ func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Sessi
 	// second family starting.
 	remembered := false
 	if a.persist != nil {
-		if _, ferr := a.persist.svc.BySession(ctx, old.ID); ferr == nil {
+		if _, ferr := a.persist.Svc.BySession(ctx, old.ID); ferr == nil {
 			remembered, rctx = true, withoutRemember(rctx)
 		}
 	}
@@ -254,7 +259,7 @@ func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Sessi
 		return "", Session{}, fmt.Errorf("theauth: rotate session: issue: %w", err)
 	}
 	if remembered {
-		if err := a.persist.svc.Rebind(ctx, old.ID, ns.ID); err != nil {
+		if err := a.persist.Svc.Rebind(ctx, old.ID, ns.ID); err != nil {
 			_ = a.storage.RevokeSession(ctx, ns.ID)
 			return "", Session{}, fmt.Errorf("theauth: rotate session: %w", err)
 		}
@@ -781,3 +786,467 @@ func (a *TheAuth) handleSessionLinkConsume(w http.ResponseWriter, r *http.Reques
 	a.setSessionCookie(w, tok)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
+
+// PersistentSessionsConfig turns on persistent sessions ("keep me signed in"): a sign-in that asks
+// for it gets a long-lived remember cookie next to the normal session cookie. When the session
+// dies, POST {PathPrefix}/session/refresh trades the remember cookie for a new session and a
+// rotated remember cookie. Nil (the default) leaves every existing behaviour unchanged.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type PersistentSessionsConfig struct {
+	// Secret derives rotated tokens so parallel refreshes get identical cookies. At least 32 bytes,
+	// shared by every instance. Required.
+	Secret []byte
+	// PreviousSecrets are still accepted for tokens rotated before a secret change.
+	PreviousSecrets [][]byte
+	// IdleTimeout ends a device unused for this long (default 30 days). It must exceed SessionTTL,
+	// because only a refresh extends it.
+	IdleTimeout time.Duration
+	// AbsoluteLifetime ends a device this long after its original sign-in (default 90 days).
+	AbsoluteLifetime time.Duration
+	// Grace is how long the previous token still returns the same successor (default 30s, at most 5m).
+	Grace time.Duration
+	// CookieName is the remember cookie (default "theauth_remember").
+	CookieName string
+	// RefreshRateLimitPerIP is the per-IP per-minute budget of the refresh endpoint (default 60). It
+	// is separate from RateLimitPerIP because every open tab may refresh when a session ends.
+	RefreshRateLimitPerIP int
+	// AllowSAML lets SAML sign-ins be remembered. Off by default: the identity provider owns the
+	// lifetime of an SSO session.
+	AllowSAML bool
+	// Eligible can refuse remember for a session, for example demo, kiosk or SSO accounts.
+	Eligible func(ctx context.Context, in RememberEligibility) bool
+	// Limits can shorten IdleTimeout and AbsoluteLifetime per user or organization; longer values
+	// are ignored. It runs at sign-in and on every refresh.
+	Limits func(ctx context.Context, in RememberLimitsInput) RememberLimits
+	// Check runs on every refresh after the built-in user checks. An error denies the refresh
+	// without revoking anything.
+	Check func(ctx context.Context, in RefreshCheckInput) (RefreshDecision, error)
+	// OnReuse is called after a reused token revoked its family, for example to notify the user.
+	OnReuse func(ctx context.Context, fam SessionFamily)
+}
+
+// RememberEligibility describes a session about to be remembered.
+type RememberEligibility struct {
+	UserID  ULID
+	Session Session
+	// Method is the sign-in method: password, mfa, passkey, magic_link, oauth, saml, signup or
+	// programmatic.
+	Method string
+}
+
+// RememberLimitsInput identifies whose limits PersistentSessionsConfig.Limits returns.
+type RememberLimitsInput struct {
+	UserID ULID
+	Method string
+}
+
+// RememberLimits are per-user limits. Zero keeps the configured value.
+type RememberLimits struct {
+	IdleTimeout      time.Duration
+	AbsoluteLifetime time.Duration
+}
+
+// RefreshCheckInput is what the refresh veto hook sees.
+type RefreshCheckInput struct {
+	User   User
+	Family SessionFamily
+}
+
+// RefreshDecision is the result of PersistentSessionsConfig.Check.
+type RefreshDecision int
+
+const (
+	// RefreshAllow lets the refresh proceed.
+	RefreshAllow RefreshDecision = iota
+	// RefreshDeny refuses this refresh and keeps the device.
+	RefreshDeny
+	// RefreshRevoke refuses and ends the device and its session.
+	RefreshRevoke
+)
+
+// SessionFamily is one remembered device sign-in.
+type SessionFamily struct {
+	ID ULID `json:"id"`
+	// SessionID is the session of the current generation; it may have expired.
+	SessionID ULID `json:"sessionId"`
+	// Live reports whether that session can still authenticate requests.
+	Live bool `json:"live"`
+	// Persistent is false once remember was turned off for the device.
+	Persistent  bool   `json:"persistent"`
+	Current     bool   `json:"current"`
+	Method      string `json:"method"`
+	Label       string `json:"label,omitempty"`
+	DeviceLabel string `json:"deviceLabel"`
+	UserAgent   string `json:"userAgent"`
+	IP          string `json:"-"`
+	IPPrefix    string `json:"ipPrefix,omitempty"`
+	// SignedInAt is the original sign-in; refreshes never move it.
+	SignedInAt       time.Time `json:"signedInAt"`
+	LastUsedAt       time.Time `json:"lastUsedAt"`
+	IdleDeadline     time.Time `json:"idleDeadline"`
+	AbsoluteDeadline time.Time `json:"absoluteDeadline"`
+}
+
+// RefreshInput is a refresh request.
+type RefreshInput struct {
+	RememberToken string
+	// SessionToken is the current session cookie, if any. A live session of the same device makes
+	// the refresh a no-op.
+	SessionToken string
+	UserAgent    string
+	IP           string
+}
+
+// RefreshResult is a successful refresh. When Rotated is false the caller already holds a live
+// session and keeps its cookies; the token fields are empty.
+type RefreshResult struct {
+	Rotated           bool
+	SessionToken      string
+	Session           Session
+	RememberToken     string
+	RememberExpiresAt time.Time
+	Family            SessionFamily
+}
+
+// Error codes of persistent sessions. They appear only when Config.PersistentSessions is set.
+const (
+	CodeSessionExpired     = persist.CodeSessionExpired
+	CodeRememberInvalid    = persist.CodeRememberInvalid
+	CodeRememberExpired    = persist.CodeRememberExpired
+	CodeRememberReused     = persist.CodeRememberReused
+	CodeRefreshDenied      = persist.CodeRefreshDenied
+	CodeRefreshUnavailable = persist.CodeRefreshUnavailable
+)
+
+// Refresh errors. Match them with errors.Is.
+var (
+	ErrRememberInvalid            = persist.ErrInvalid
+	ErrRememberExpired            = persist.ErrExpired
+	ErrRememberReused             = persist.ErrReused
+	ErrRefreshDenied              = persist.ErrDenied
+	ErrRefreshUnavailable         = persist.ErrUnavailable
+	ErrPersistentSessionsDisabled = errors.New("theauth: persistent sessions are not enabled")
+)
+
+// setupPersistentSessions validates Config.PersistentSessions and installs the session hooks.
+func (a *TheAuth) setupPersistentSessions(cfg *Config) error {
+	if cfg.PersistentSessions == nil {
+		return nil
+	}
+	c := *cfg.PersistentSessions
+	store, ok := cfg.storageRaw.(PersistentSessionStorage)
+	if !ok {
+		return missingCapability("PersistentSessionStorage (required by Config.PersistentSessions)")
+	}
+	s := persist.Settings{
+		Secret: c.Secret, PreviousSecrets: c.PreviousSecrets, IdleTimeout: c.IdleTimeout, AbsoluteLifetime: c.AbsoluteLifetime,
+		Grace: c.Grace, CookieName: c.CookieName, RefreshRateLimitPerIP: c.RefreshRateLimitPerIP, AllowSAML: c.AllowSAML,
+	}
+	if fn := c.Eligible; fn != nil {
+		s.Eligible = func(ctx context.Context, sess Session, method string) bool {
+			return fn(ctx, RememberEligibility{UserID: sess.UserID, Session: sess, Method: method})
+		}
+	}
+	if fn := c.Limits; fn != nil {
+		s.Limits = func(ctx context.Context, userID ULID, method string) (time.Duration, time.Duration) {
+			l := fn(ctx, RememberLimitsInput{UserID: userID, Method: method})
+			return l.IdleTimeout, l.AbsoluteLifetime
+		}
+	}
+	if fn := c.Check; fn != nil {
+		s.Check = func(ctx context.Context, u *models.User, f models.SessionFamily) (persist.Decision, error) {
+			d, err := fn(ctx, RefreshCheckInput{User: *u, Family: familyView(f)})
+			return persist.Decision(d), err
+		}
+	}
+	if fn := c.OnReuse; fn != nil {
+		s.OnReuse = func(ctx context.Context, f models.SessionFamily) { fn(ctx, familyView(f)) }
+	}
+	web, err := persist.NewWeb(s, persist.Env{
+		SessionTTL: a.sessionTTL, SessionIdle: a.sx.idle, SessionCookie: a.cookieName,
+		OAuthStateCookie: oauthhandlers.StateCookieName, PasskeyCookie: webauthnhandlers.ChallengeCookieName,
+		CookiePolicy: a.cookiePolicy, PathPrefix: a.pathPrefix,
+		Account: a.refreshAccountCheck, Cap: a.refreshCap,
+	}, store, a.storage, persistHost{a})
+	if err != nil {
+		return err
+	}
+	a.persist = web
+	a.sessionSvc.SetHooks(web.OnIssue, web.Svc.SessionUsed)
+	return nil
+}
+
+// persistHost is the unexported adapter internal/persist reaches the root through.
+type persistHost struct{ a *TheAuth }
+
+func (h persistHost) EmitAudit(ctx context.Context, action string, target TargetRef, md map[string]any) {
+	h.a.EmitAudit(ctx, action, target, md)
+}
+func (h persistHost) Now() time.Time                   { return h.a.sessionSvc.Now() }
+func (h persistHost) NormalizeEmail(raw string) string { return h.a.normalizeEmail(raw) }
+func (h persistHost) UserByID(ctx context.Context, id ULID) (*User, error) {
+	return h.a.storage.UserByID(ctx, id)
+}
+func (h persistHost) SessionByID(ctx context.Context, id ULID) (*Session, error) {
+	return h.a.storage.SessionByID(ctx, id)
+}
+func (h persistHost) RevokeSession(ctx context.Context, id ULID) error {
+	return h.a.storage.RevokeSession(ctx, id)
+}
+func (h persistHost) CheckSession(ctx context.Context, token string) (*Session, error) {
+	sess, _, err := h.a.sessionSvc.Check(ctx, token)
+	return sess, err
+}
+func (h persistHost) ValidateSession(ctx context.Context, token string) (*Session, *User, error) {
+	return h.a.validateSession(ctx, token)
+}
+func (h persistHost) SessionIdle() time.Duration           { return h.a.sx.idle }
+func (h persistHost) SessionTTL() time.Duration            { return h.a.sessionTTL }
+func (h persistHost) CookiePolicy() httpsec.CookiePolicy   { return h.a.cookiePolicy }
+func (h persistHost) SessionCookie() string                { return h.a.cookieName }
+func (h persistHost) PathPrefix() string                   { return h.a.pathPrefix }
+func (h persistHost) ClientIP(r *http.Request) string      { return h.a.clientIPOf(r) }
+func (h persistHost) SecureCookie() bool                   { return h.a.secureCookie }
+func (h persistHost) TransportSecure(r *http.Request) bool { return h.a.transportSecure(r) }
+func (h persistHost) StrictOriginAllowed(r *http.Request) bool {
+	return httpsec.StrictOriginAllowed(r, h.a.baseURL, h.a.trustedOrigins)
+}
+func (h persistHost) ClearSessionCookie(w http.ResponseWriter) { h.a.clearSessionCookie(w) }
+func (h persistHost) RateLimitByIP(n int) func(http.Handler) http.Handler {
+	return h.a.RateLimitByIP(n)
+}
+func (h persistHost) RequireAuth() func(http.Handler) http.Handler { return h.a.RequireAuth() }
+func (h persistHost) SessionFromContext(ctx context.Context) (*Session, bool) {
+	return SessionFromContext(ctx)
+}
+func (h persistHost) WriteError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	h.a.jsonError(w, r, status, code, message)
+}
+func (h persistHost) DecodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeSessionBody(w, r, dst)
+}
+func (h persistHost) FamilyViews(list []persist.FamilyState) any { return familyViews(list) }
+
+func familyViews(list []persist.FamilyState) []SessionFamily {
+	out := make([]SessionFamily, 0, len(list))
+	for _, st := range list {
+		v := familyView(st.Family)
+		v.Live, v.Current = st.Live, st.Current
+		out = append(out, v)
+	}
+	return out
+}
+
+// refreshAccountCheck maps the account gate: disabled or must-change accounts end the device,
+// anything else is a transient failure that denies without revoking.
+func (a *TheAuth) refreshAccountCheck(ctx context.Context, userID ULID) (bool, error) {
+	err := a.sessionSvc.CheckAccount(ctx, userID)
+	if err == nil {
+		return false, nil
+	}
+	var te *TheAuthError
+	if errors.As(err, &te) && (te.Code == CodeAccountDisabled || te.Code == CodePasswordChangeRequired) {
+		return true, err
+	}
+	return false, err
+}
+
+// familyFirstRevoker ends a session's remembered device before the session, for revocations made
+// through the session service such as cap eviction.
+type familyFirstRevoker struct{ a *TheAuth }
+
+func (r familyFirstRevoker) RevokeSession(ctx context.Context, id ULID) error {
+	ferr := r.a.endFamilyForSession(ctx, id, persist.ReasonRevoked)
+	return errors.Join(ferr, r.a.storage.RevokeSession(ctx, id))
+}
+
+// refreshCap runs the concurrent session cap for a session a refresh is about to mint. The session
+// it replaces does not count.
+func (a *TheAuth) refreshCap(ctx context.Context, userID, replacing ULID) (bool, error) {
+	err := a.sessionSvc.EnforceCap(ctx, userID, replacing)
+	if err == nil {
+		return false, nil
+	}
+	var te *TheAuthError
+	return errors.As(err, &te) && te.Code == CodeSessionLimit, err
+}
+
+func familyView(f models.SessionFamily) SessionFamily {
+	return SessionFamily{
+		ID: f.ID, SessionID: f.SessionID, Persistent: f.ForgottenAt == nil, Method: f.Method,
+		Label: f.Label, DeviceLabel: session.DeviceLabel(f.UserAgent), UserAgent: f.UserAgent,
+		IP: f.IP, IPPrefix: session.IPPrefix(f.IP), SignedInAt: f.CreatedAt, LastUsedAt: f.LastUsedAt,
+		IdleDeadline: persist.IdleDeadline(f), AbsoluteDeadline: f.ExpiresAt,
+	}
+}
+
+// WithRemember marks ctx so the next full session issued under it is remembered (or not). Use it
+// around a custom sign-in, then read the token with RememberFromContext.
+func WithRemember(ctx context.Context, remember bool) context.Context {
+	return persist.WithRemember(ctx, remember)
+}
+
+// RememberFromContext returns the remember token minted under a WithRemember context, if any.
+// Send it with SetRememberCookie.
+func RememberFromContext(ctx context.Context) (token string, expires time.Time, ok bool) {
+	return persist.RememberFromContext(ctx)
+}
+
+// WithRememberMethod is WithRemember that also records the sign-in method shown in the device
+// list, for custom flows such as an email code.
+func WithRememberMethod(ctx context.Context, remember bool, method string) context.Context {
+	return persist.WithRememberMethod(ctx, remember, method)
+}
+
+func withoutRemember(ctx context.Context) context.Context { return persist.WithoutRemember(ctx) }
+
+func (a *TheAuth) persistErr() error {
+	if a.persist == nil {
+		return ErrPersistentSessionsDisabled
+	}
+	return nil
+}
+
+// RefreshSession trades a remember token for a session. It rechecks the user and the Check hook,
+// rotates the token and detects reuse. Prefer the POST {PathPrefix}/session/refresh route or
+// RefreshFromRequest, which also set the cookies.
+func (a *TheAuth) RefreshSession(ctx context.Context, in RefreshInput) (RefreshResult, error) {
+	if err := a.persistErr(); err != nil {
+		return RefreshResult{}, err
+	}
+	res, err := a.persist.Refresh(ctx, persist.RefreshInput{
+		RememberToken: in.RememberToken, SessionToken: in.SessionToken, UserAgent: in.UserAgent, IP: in.IP,
+	})
+	if err != nil {
+		return RefreshResult{}, err
+	}
+	out := RefreshResult{
+		Rotated: res.Rotated, SessionToken: res.SessionToken, Session: res.Session, RememberToken: res.RememberToken,
+		RememberExpiresAt: res.RememberExpiresAt, Family: familyView(res.Family),
+	}
+	out.Family.Live, out.Family.Current = res.Live, res.Current
+	return out, nil
+}
+
+// SetPersistentSessionLimits changes the default idle timeout and absolute lifetime at runtime.
+// Existing devices keep shorter limits they already have.
+func (a *TheAuth) SetPersistentSessionLimits(idle, absolute time.Duration) error {
+	if err := a.persistErr(); err != nil {
+		return err
+	}
+	return a.persist.SetLimits(idle, absolute)
+}
+
+// ListSessionFamilies returns the user's remembered devices, newest first, including dormant ones
+// whose session has ended. currentSessionID marks the caller's own device.
+func (a *TheAuth) ListSessionFamilies(ctx context.Context, userID, currentSessionID ULID) ([]SessionFamily, error) {
+	if err := a.persistErr(); err != nil {
+		return nil, err
+	}
+	list, err := a.persist.List(ctx, userID, currentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	return familyViews(list), nil
+}
+
+// RenameSessionFamily sets the label of one of the user's devices. Another user's id returns
+// ErrStorageNotFound.
+func (a *TheAuth) RenameSessionFamily(ctx context.Context, userID, familyID ULID, label string) error {
+	if err := a.persistErr(); err != nil {
+		return err
+	}
+	return a.persist.Rename(ctx, userID, familyID, label)
+}
+
+// RevokeSessionFamily ends one of the user's devices and its session. Another user's id returns
+// ErrStorageNotFound.
+func (a *TheAuth) RevokeSessionFamily(ctx context.Context, userID, familyID ULID) error {
+	if err := a.persistErr(); err != nil {
+		return err
+	}
+	return a.persist.Revoke(ctx, userID, familyID)
+}
+
+// RevokeOtherSessionFamilies ends every device of the user except the one holding keepSessionID.
+func (a *TheAuth) RevokeOtherSessionFamilies(ctx context.Context, userID, keepSessionID ULID) (int, error) {
+	if err := a.persistErr(); err != nil {
+		return 0, err
+	}
+	return a.persist.Svc.RevokeUser(ctx, userID, keepSessionID, persist.ReasonRevoked)
+}
+
+// ForgetSessionFamily turns remember off for one device: its current session keeps working until
+// it ends, then the device must sign in again.
+func (a *TheAuth) ForgetSessionFamily(ctx context.Context, userID, familyID ULID) error {
+	if err := a.persistErr(); err != nil {
+		return err
+	}
+	return a.persist.Svc.Forget(ctx, userID, familyID)
+}
+
+// RevokeSessionFamilyBySession ends the device whose current session is sessionID, if any.
+func (a *TheAuth) RevokeSessionFamilyBySession(ctx context.Context, sessionID ULID) error {
+	if err := a.persistErr(); err != nil {
+		return err
+	}
+	return a.persist.Svc.RevokeBySession(ctx, sessionID, persist.ReasonRevoked)
+}
+
+// endFamiliesForUser is the cascade used by every user-wide revocation. It is a no-op when the
+// feature is off.
+func (a *TheAuth) endFamiliesForUser(ctx context.Context, userID ULID, reason string) error {
+	return a.persist.EndUser(ctx, userID, reason)
+}
+
+func (a *TheAuth) endFamilyForSession(ctx context.Context, sessionID ULID, reason string) error {
+	return a.persist.EndSession(ctx, sessionID, reason)
+}
+
+// persistFromAudit ends remembered devices after revocations reported through EmitAudit.
+func (a *TheAuth) persistFromAudit(ctx context.Context, action string, target TargetRef, md map[string]any) {
+	a.persist.FromAudit(ctx, action, target, md)
+}
+
+// requestRememberToken returns the remember cookie of r, if any.
+func (a *TheAuth) requestRememberToken(r *http.Request) string { return a.persist.RequestToken(r) }
+
+// SetRememberCookie writes the remember cookie for a token from RememberFromContext or
+// RefreshSession. It is a no-op when persistent sessions are off.
+func (a *TheAuth) SetRememberCookie(w http.ResponseWriter, token string, expires time.Time) {
+	a.persist.SetCookie(w, token, expires)
+}
+
+func (a *TheAuth) clearRememberCookie(w http.ResponseWriter) { a.persist.ClearCookie(w) }
+
+// mountRemembered mounts sign-in routes, wrapped by the remember layer only when the feature is on
+// so a disabled install keeps its exact routing.
+func (a *TheAuth) mountRemembered(r chi.Router, method string, mount func(chi.Router)) {
+	a.persist.MountRemembered(r, method, mount)
+}
+
+func (a *TheAuth) mountPersistentSessions(r chi.Router) { a.persist.Mount(r) }
+
+// transportSecure reports whether r itself arrived over https (directly or via a trusted proxy).
+func (a *TheAuth) transportSecure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return len(a.trustedProxies) > 0 && ratelimit.RemoteIsTrusted(ratelimit.RemoteAddrHost(r), a.trustedProxies) &&
+		strings.EqualFold(strings.TrimSpace(firstToken(r.Header.Get("X-Forwarded-Proto"))), "https")
+}
+
+// RefreshFromRequest is the server-side refresh for a page gate: it returns the request's live
+// session, or refreshes it from the remember cookie and writes the new cookies to w. Unsafe methods
+// must pass the strict origin check. It never runs from API middleware on its own.
+func (a *TheAuth) RefreshFromRequest(w http.ResponseWriter, r *http.Request) (*Session, *User, error) {
+	if err := a.persistErr(); err != nil {
+		return nil, nil, err
+	}
+	return a.persist.FromRequest(w, r)
+}
+
+// logoutRemember ends the device named by the remember cookie before RequireAuth runs, so logout
+// works after the session died. With no live session it answers 204 itself.
+func (a *TheAuth) logoutRemember(next http.Handler) http.Handler { return a.persist.Logout(next) }

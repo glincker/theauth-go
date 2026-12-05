@@ -28,3 +28,18 @@ The bridge is dep-isolated: it lives in its own `go.mod` so importing `theauth-g
 ## Cardinality discipline
 
 The library already keeps high-cardinality identifiers (client_id, user_id, session_id, IP) on spans as attributes, never on metric labels. The bridge surfaces those attributes verbatim through `Span.SetAttributes`; you do not need a custom processor to strip them.
+
+## Run
+
+```sh
+cd examples/observability-otel
+GOWORK=off go run ./demo
+```
+
+It sends one refused token request through theauth and prints the span names.
+
+## Test
+
+```sh
+GOWORK=off go test ./...
+```

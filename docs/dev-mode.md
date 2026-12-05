@@ -34,4 +34,4 @@ The walkthrough:
 - All state is in memory and is lost on exit. A new signing key is generated on each start.
 - The memory store keeps a native audit hash chain, but the command still builds its own chain over the events it reads, so it only shows the sequence is intact in this process.
 - Production: use the sqlite, postgres or mysql store. They chain every row and expose `(*TheAuth).VerifyAuditChain`.
-- Real wiring: see `examples/agent-tool-guard`, `examples/agent-policy` and [agent-policies.md](agent-policies.md).
+- Real wiring: see `examples/ai-agent-guard`, `Example_agentPolicy` in `example_test.go` and [agent-policies.md](agent-policies.md).

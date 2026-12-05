@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Offline rehearsal of the release: goreleaser snapshot, real SBOM, and the exact
-# cosign args from .goreleaser.yml signed with a throwaway key. Publishes nothing.
+# cosign args from .github/goreleaser.yml signed with a throwaway key. Publishes nothing.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+config=.github/goreleaser.yml
 for tool in goreleaser cosign syft jq; do
   command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }
 done
@@ -29,9 +30,9 @@ exec "$real_cosign" "\$@"
 SHIM
 chmod +x "$work/bin/cosign"
 
-goreleaser check
+goreleaser check --config "$config"
 # before hooks (go mod tidy, go test) are covered by ci.yml.
-PATH="$work/bin:$PATH" goreleaser release --snapshot --clean --skip=before
+PATH="$work/bin:$PATH" goreleaser release --config "$config" --snapshot --clean --skip=before
 
 verify() {
   "$real_cosign" verify-blob --key "$work/smoke.pub" --insecure-ignore-tlog=true \
@@ -63,7 +64,7 @@ if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 25
 (cd dist && "${sum[@]}" -c checksums.txt)
 
 # The release notes footer must name a bundle file that the build really produces.
-footer_suffix="$(sed -n 's/.*--bundle theauth-go-{{ \.Tag }}\([^ ]*\).*/\1/p' .goreleaser.yml)"
+footer_suffix="$(sed -n 's/.*--bundle theauth-go-{{ \.Tag }}\([^ ]*\).*/\1/p' "$config")"
 [ -n "$footer_suffix" ] && [ -f "${archives[0]%.tar.gz}$footer_suffix" ] ||
   { echo "release footer names a bundle that was not produced: '$footer_suffix'" >&2; exit 1; }
 

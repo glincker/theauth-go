@@ -176,6 +176,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+      - name: Root file budget
+        run: sh scripts/ci/root-budget_test.sh && sh scripts/ci/root-budget.sh
       - run: git fetch origin main:refs/remotes/origin/main
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -190,6 +192,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      GOWORK: "off"
     permissions:
       contents: read
       # Lets codecov-action authenticate with a GitHub OIDC token when no CODECOV_TOKEN secret is set.
@@ -199,12 +203,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "1.26"
-      - run: go vet ./storage/sqlite/... ./examples/single-binary-sqlite/...
+      - run: go vet ./...
+        working-directory: storage/sqlite
       # storage/sqlite is its own module, so the root coverage run never sees it. Measure it here.
-      - run: go test -race -timeout=300s -coverprofile=coverage-sqlite.out ./storage/sqlite/... ./examples/single-binary-sqlite/...
+      - run: go test -race -timeout=300s -coverprofile=coverage-sqlite.out ./...
+        working-directory: storage/sqlite
+      - run: go vet ./... && go test -race -timeout=300s ./...
+        working-directory: examples/single-binary-sqlite
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
-          files: coverage-sqlite.out
+          files: storage/sqlite/coverage-sqlite.out
           token: ${{ secrets.CODECOV_TOKEN }}
           use_oidc: ${{ secrets.CODECOV_TOKEN == '' }}
           fail_ci_if_error: ${{ github.event_name == 'push' }}
@@ -223,7 +231,7 @@ jobs:
       run:
         working-directory: mcpresource
     env:
-      # Run the module standalone, the way a consumer builds it, without go.work.
+      # Run the module standalone, the way a consumer builds it, without a workspace.
       GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

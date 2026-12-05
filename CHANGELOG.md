@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+### Changed
+
+- Repository layout: root files are merged and account features moved into `internal/`; the exported API is unchanged. Examples are consolidated and the single provider OAuth examples are removed. Git hooks moved to `scripts/githooks/`, so rerun `sh scripts/install-hooks.sh` in existing clones.
+- The stability and versioning policy lives in `docs/STABILITY.md`, and `docs/RFC-CONFORMANCE.md` maps RFCs to tests.
+
 ## [2.14.0] - 2026-12-05
 
 ### Dependencies

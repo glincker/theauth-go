@@ -65,6 +65,13 @@ a, _ := theauth.New(theauth.Config{
 // POST /consent (behind your CSRF protection)
 func consentSubmit(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
+	// Tickets issued through /oauth/authorize are bound to the browser session.
+	// This assumes RequireAuth runs first; without the context CompleteConsent
+	// fails with "session mismatch".
+	sess, _ := theauth.SessionFromContext(r.Context())
+	ctx := theauth.WithAuthContext(r.Context(), theauth.AuthContext{
+		SessionID: sess.ID.String(), AuthTime: sess.AuthTime, AMR: sess.AuthMethods,
+	})
 	dec := theauth.ConsentDecision{Action: theauth.ConsentDeny}
 	if r.PostFormValue("decision") == "allow" {
 		dec = theauth.ConsentDecision{
@@ -73,7 +80,7 @@ func consentSubmit(w http.ResponseWriter, r *http.Request) {
 			MaxTTL:        7 * 24 * time.Hour,
 		}
 	}
-	res, err := a.CompleteConsent(r.Context(), r.PostFormValue("consent_ticket"), dec, user)
+	res, err := a.CompleteConsent(ctx, r.PostFormValue("consent_ticket"), dec, user)
 	if err != nil {
 		http.Error(w, "consent expired, start again", http.StatusBadRequest)
 		return

@@ -18,11 +18,11 @@ Use theauth-go as the authorization server for MCP clients, and the separate `mc
 
 ### Passkeys and WebAuthn
 
-Discoverable passkey login and TOTP with recovery codes, plus step-up checks with `RequireRecentAuth`. Example: [`examples/webauthn-passkey`](../examples/webauthn-passkey). Guide: [Enable passkeys](https://docs.theauth.dev/go/guides/webauthn-passkeys).
+Discoverable passkey login and TOTP with recovery codes, plus step-up checks with `RequireRecentAuth`. Example: [`examples/passkeys-mfa`](../examples/passkeys-mfa). Guide: [Enable passkeys](https://docs.theauth.dev/go/guides/webauthn-passkeys).
 
 ### Device login for Go CLIs
 
-RFC 8628 device authorization on the server and the `clientauth` package in your CLI. Example: [`examples/cli-login`](../examples/cli-login). Guide: [CLI login](https://docs.theauth.dev/go/guides/cli-login).
+RFC 8628 device authorization on the server and the `clientauth` package in your CLI. Example: [`examples/single-binary-sqlite/cmd/mycli`](../examples/single-binary-sqlite). Guide: [CLI login](https://docs.theauth.dev/go/guides/cli-login).
 
 ### SAML SSO and SCIM provisioning
 

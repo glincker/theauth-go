@@ -28,7 +28,7 @@
 #                   the script is invoked from /tmp during a base-commit
 #                   checkout. Defaults to the parent of the script's dir.
 #
-# Benchmark names are read from benchgate/curated.txt. Lines beginning with
+# Benchmark names are read from scripts/bench/curated.txt. Lines beginning with
 # '#' and blank lines are ignored. A line of the form:
 #   # gate:skip BenchmarkFoo -- reason
 # causes BenchmarkFoo to be excluded from the -run regex and from threshold
@@ -38,9 +38,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# BENCH_ROOT overrides where benchgate/curated.txt is found. Used when the
+# BENCH_ROOT overrides where scripts/bench/curated.txt is found. Used when the
 # script is invoked from /tmp during a base-commit checkout in CI (where
-# scripts/ and benchgate/ do not exist on the base branch). When unset, the
+# these files may not exist on the base commit). When unset, the
 # curated list is read from the parent of the script's own directory.
 CURATED_ROOT="${BENCH_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 
@@ -52,7 +52,7 @@ REPO_ROOT="$(pwd)"
 # CURATED_ROOT and the working directory is already correct. When invoked
 # from /tmp, the caller is responsible for setting the working directory to the
 # repo checkout (GitHub Actions does this automatically via GITHUB_WORKSPACE).
-CURATED="${CURATED_ROOT}/benchgate/curated.txt"
+CURATED="${CURATED_ROOT}/scripts/bench/curated.txt"
 THRESHOLD_PCT="${THRESHOLD_PCT:-25}"
 BENCH_TIME="${BENCH_TIME:-2s}"
 BENCH_COUNT="${BENCH_COUNT:-10}"
@@ -122,7 +122,7 @@ while IFS= read -r line; do
 done < "${CURATED}"
 
 if [[ ${#included[@]} -eq 0 ]]; then
-    echo "ERROR: benchgate/curated.txt is empty or all entries are skipped." >&2
+    echo "ERROR: scripts/bench/curated.txt is empty or all entries are skipped." >&2
     exit 1
 fi
 
