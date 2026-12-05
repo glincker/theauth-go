@@ -64,7 +64,7 @@ The compatibility rules and the stable and experimental lists are in [STABILITY.
 ## Limits and non-goals
 
 - Age. The repo is about four months old. Expect fewer deployed configurations, fewer third-party write-ups and fewer answered questions than older libraries have.
-- Maintainers. theauth-go is maintained by GLINR STUDIOS. [MAINTAINERS.md](../MAINTAINERS.md) names no individuals, so plan for a small team and check [GOVERNANCE.md](../GOVERNANCE.md) and recent commit history for yourself.
+- Maintainers. theauth-go is maintained by GLINR STUDIOS. [MAINTAINERS.md](../.github/MAINTAINERS.md) names no individuals, so plan for a small team and check [GOVERNANCE.md](../.github/GOVERNANCE.md) and recent commit history for yourself.
 - Experimental packages. Per the stability policy, these may change in a minor release: `storage/sqlite`, `clientauth`, `policy`, the agent identity and revocation APIs, `Doctor`, `Config.ProviderResolver` and the newer optional storage capabilities.
 - Storage backends differ in which features they support. The table is in [docs/STORAGE.md](./STORAGE.md). The MySQL gate for newer features is still off in CI.
 - No hosted service and no hosted login UI. It is a library you run yourself.

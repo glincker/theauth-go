@@ -26,23 +26,24 @@ exported name in the root stays there for the life of v2
 ## Root budget
 
 The target is at most 20 Go files in the root, tests included, and 9 other files.
-The tree does not meet this yet. The ceilings in
-[`.github/ci/root-budget.env`](../.github/ci/root-budget.env) start at today's
-counts (57 and 15), and each restructure phase lowers them in the commit that
-removes files. The `lint` job in [`ci.yml`](../.github/workflows/ci.yml) runs
-[`root-budget.sh`](../scripts/ci/root-budget.sh). At commit
-`ce135f2` it holds 57 Go files (9 of them tests), 15 other files and 31
-directories:
+The tree does not meet the Go target yet. The ceilings in
+[`.github/ci/root-budget.env`](../.github/ci/root-budget.env) match the current
+counts (25 and 8) and only go down, in the commit that removes files. The `lint`
+job in [`ci.yml`](../.github/workflows/ci.yml) runs
+[`root-budget.sh`](../scripts/ci/root-budget.sh), which counts tracked files:
 
 ```bash
-git ls-tree --name-only ce135f2 | grep -c '\.go$'        # 57
-git ls-tree --name-only ce135f2 | grep -c '_test\.go$'   # 9
-git ls-tree -d --name-only ce135f2 | wc -l               # 31
-git ls-tree --name-only ce135f2 | wc -l                  # 103 entries
+git ls-files | grep -v / | grep -c '\.go$'
+git ls-files | grep -v / | grep -vc '\.go$'
 ```
 
 Until the target is met, add to the file that already covers the theme and do not add a
 root file.
+
+Persistent sessions (`persistent_sessions.go`), email change (`email_change.go`),
+data export (`data_export.go`), SSO domains (`sso_domains.go`), `captcha.go`,
+`connected_apps.go` and `signin_notices.go` stay separate until their logic moves
+into `internal/`. They then join the target files below.
 
 ## Target Go files
 
@@ -67,7 +68,8 @@ path.
 
 ## Move map (history)
 
-The v2.6.0 restructure moved these files. Some of the new homes have changed since.
+The v2.6.0 restructure and the later root cleanup moved these files. Some of the new homes
+have changed since.
 
 | Old root files | New home |
 | --- | --- |
@@ -96,3 +98,20 @@ The v2.6.0 restructure moved these files. Some of the new homes have changed sin
 | `authevents.go`, `doctor.go` | `observability.go` |
 | `storage_caps_unsupported.go` | `internal/storagestub` |
 | `sqlc.yaml` | `storage/postgres/sqlc.yaml` |
+| `lifecycle_config.go` | `config.go` |
+| `storage_lifecycle.go`, `passkey_lifecycle.go` | `lifecycle.go` |
+| `device_attestation.go`, `provider_token.go` | `models.go` |
+| `errorresponder.go` | `errors.go` |
+| the five `*_storage.go` capability files | `storage.go` |
+| `authzen_mount.go` | `mounts.go` |
+| `token_vault.go`, `tool_approvals.go`, `agent_policy.go`, `admission.go`, `github_actions.go` | `apitokens.go` |
+| `shared_signals.go` | `enterprise.go` |
+| `persistent_intent.go`, `persistent_sessions_http.go` | `persistent_sessions.go` |
+| `email_change_http.go`, `email_change_undo.go` | `email_change.go` |
+| `data_export_sections.go`, `data_export_http.go` | `data_export.go` |
+| `sso_domains_http.go` | `sso_domains.go` |
+| eight `example_*_test.go`, `integration/examples_test.go`, `integration/examples_mcp_agent_test.go` | `example_test.go` |
+| `.goreleaser.yml`, `release-please-config.json`, `.release-please-manifest.json` | `.github/goreleaser.yml`, `.github/release-please/` |
+| `GOVERNANCE.md`, `MAINTAINERS.md` | `.github/` |
+| `.githooks/`, `benchgate/` | `scripts/githooks/`, `scripts/bench/` |
+| `go.work`, `go.work.sum` | untracked, written by `scripts/work.sh` |

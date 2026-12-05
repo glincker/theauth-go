@@ -40,3 +40,6 @@ require (
 
 // Local until the next mcpresource tag: the root module tests use cnf bound token support that v0.2.x lacks.
 replace github.com/glincker/theauth-go/mcpresource => ./mcpresource
+
+// go.mod lacked the /v2 suffix, so these versions never resolved.
+retract [v2.0.0-alpha.1, v2.5.0]

@@ -55,7 +55,7 @@ Other guides: [otp.md](otp.md), [enumeration-safe-passwordless.md](enumeration-s
 
 ## Development hooks
 
-Tracked git hooks live in `.githooks/`. Install them once per clone with `sh scripts/install-hooks.sh`.
+Tracked git hooks live in `scripts/githooks/`. Install them once per clone with `sh scripts/install-hooks.sh`.
 
 | Hook | What it checks |
 | --- | --- |

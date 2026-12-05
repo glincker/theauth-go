@@ -2,9 +2,15 @@ package theauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,8 +21,10 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/ratelimit"
+	"github.com/glincker/theauth-go/v2/internal/signinnotice"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 	"github.com/glincker/theauth-go/v2/signals"
+	"github.com/go-chi/chi/v5"
 )
 
 // EmailChangeConfig turns on self serve email change: a signed in user asks for a new address,
@@ -714,4 +722,344 @@ func (a *TheAuth) emitIdentifierChanged(ctx context.Context, from, to string) {
 			slog.Warn("theauth: shared signals emit failed", "action", emailChangeAuditChanged, "error", err)
 		}
 	})
+}
+
+// emailUndoRemoved counts what an undo removed, keyed by the audit metadata name.
+type emailUndoRemoved map[string]int
+
+// removeCredentialsSince removes every way back into the account that appeared at or after since:
+// whoever made the change being undone may have left one behind. Each kind runs even if another
+// fails, and running it twice is harmless.
+func (a *TheAuth) removeCredentialsSince(ctx context.Context, userID ULID, since time.Time, removed emailUndoRemoved) error {
+	// Stores keep microseconds.
+	since = since.Truncate(time.Microsecond)
+	added := func(at time.Time) bool { return !at.Before(since) }
+	err := errors.Join(
+		a.removePasskeysSince(ctx, userID, added, removed),
+		a.removeTOTPSince(ctx, userID, added, removed),
+		a.removeIdentitiesSince(ctx, userID, added, removed),
+		a.removeAPITokensSince(ctx, userID, added, removed),
+		a.removeConnectedAppsSince(ctx, userID, added, removed),
+	)
+	if err != nil {
+		return fmt.Errorf("theauth: email change: remove credentials: %w", err)
+	}
+	return nil
+}
+
+func (a *TheAuth) removePasskeysSince(ctx context.Context, userID ULID, added func(time.Time) bool, removed emailUndoRemoved) error {
+	if _, ok := a.storageRaw.(WebAuthnStorage); !ok {
+		return nil
+	}
+	creds, err := a.storage.WebAuthnCredentialsByUserID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list passkeys: %w", err)
+	}
+	var errs []error
+	for _, c := range creds {
+		if !added(c.CreatedAt) {
+			continue
+		}
+		switch err := a.webauthnSvc.DeleteCredential(ctx, c.ID, userID); {
+		case err == nil:
+			removed["passkeys_removed"]++
+		case !errors.Is(err, ErrStorageNotFound):
+			errs = append(errs, fmt.Errorf("delete passkey: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeTOTPSince drops an authenticator enrolled since, with its recovery codes. Recovery codes of
+// an older authenticator cannot be listed by age and may have been regenerated, so all of them go.
+func (a *TheAuth) removeTOTPSince(ctx context.Context, userID ULID, added func(time.Time) bool, removed emailUndoRemoved) error {
+	if _, ok := a.storageRaw.(TOTPStorage); !ok {
+		return nil
+	}
+	sec, err := a.storage.TOTPSecretByUserID(ctx, userID)
+	if errors.Is(err, ErrStorageNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load totp: %w", err)
+	}
+	switch {
+	case sec.ConfirmedAt == nil:
+		// A half finished enrollment grants nothing yet and may be the attacker's.
+		if err := a.storage.DeleteTOTPSecret(ctx, userID); err != nil {
+			return fmt.Errorf("delete pending totp: %w", err)
+		}
+	case added(*sec.ConfirmedAt) || added(sec.CreatedAt):
+		if err := a.totpSvc.Delete(ctx, userID); err != nil {
+			return fmt.Errorf("delete totp: %w", err)
+		}
+		removed["totp_removed"]++
+	default:
+		if rs, ok := a.storageRaw.(RecoveryCodeStorage); ok {
+			if err := rs.ReplaceRecoveryCodes(ctx, userID, nil); err != nil {
+				return fmt.Errorf("delete recovery codes: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// removeIdentitiesSince unlinks every provider that gained an identity since. Storage unlinks by
+// provider, so an older identity of the same provider goes with it.
+func (a *TheAuth) removeIdentitiesSince(ctx context.Context, userID ULID, added func(time.Time) bool, removed emailUndoRemoved) error {
+	if _, ok := a.storageRaw.(OAuthAccountStorage); !ok {
+		return nil
+	}
+	accts, err := a.storage.OAuthAccountsByUserID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list linked identities: %w", err)
+	}
+	var providers []string
+	rows := map[string]int{}
+	for _, acct := range accts {
+		rows[acct.Provider]++
+		if added(acct.CreatedAt) && !slices.Contains(providers, acct.Provider) {
+			providers = append(providers, acct.Provider)
+		}
+	}
+	var errs []error
+	for _, p := range providers {
+		// Some stores remove one row per call.
+		for range rows[p] {
+			err := a.storage.DeleteOAuthAccountByProvider(ctx, userID, p)
+			if errors.Is(err, ErrStorageNotFound) {
+				break
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("unlink identity: %w", err))
+				break
+			}
+		}
+		removed["identities_unlinked"]++
+		a.EmitAudit(ctx, "identity.unlinked", TargetRef{Type: "user", ID: userID.String()},
+			map[string]any{"provider": p, "method": "oauth", "via": emailChangeVia})
+	}
+	return errors.Join(errs...)
+}
+
+func (a *TheAuth) removeAPITokensSince(ctx context.Context, userID ULID, added func(time.Time) bool, removed emailUndoRemoved) error {
+	if a.apiTokens == nil {
+		return nil
+	}
+	tokens, err := a.ListAPITokens(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list api tokens: %w", err)
+	}
+	var errs []error
+	for _, t := range tokens {
+		if t.RevokedAt != nil || !added(t.CreatedAt) {
+			continue
+		}
+		if err := a.RevokeAPIToken(ctx, t.ID); err != nil {
+			errs = append(errs, fmt.Errorf("revoke api token: %w", err))
+			continue
+		}
+		removed["api_tokens_revoked"]++
+	}
+	return errors.Join(errs...)
+}
+
+// removeConnectedAppsSince revokes every client that got a new grant since. Grants are read from
+// storage so ConnectedAppsConfig.MaxApps cannot hide any.
+func (a *TheAuth) removeConnectedAppsSince(ctx context.Context, userID ULID, added func(time.Time) bool, removed emailUndoRemoved) error {
+	if a.connected == nil {
+		return nil
+	}
+	store, ok := a.storage.(ConnectedAppStorage)
+	if !ok {
+		return missingCapability("ConnectedAppStorage (required by Config.ConnectedApps)")
+	}
+	grants, err := store.ListUserOAuthGrants(ctx, userID, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("list oauth grants: %w", err)
+	}
+	var ids []string
+	for _, g := range grants {
+		if added(g.FirstIssuedAt) && !slices.Contains(ids, g.ClientID) {
+			ids = append(ids, g.ClientID)
+		}
+	}
+	var errs []error
+	for _, id := range ids {
+		switch _, err := a.RevokeConnectedApp(ctx, userID, id); {
+		case err == nil:
+			removed["connected_apps_revoked"]++
+		case !errors.Is(err, ErrConnectedAppNotFound):
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// emailChangeBodyLimit caps the request bodies of the email change routes.
+const emailChangeBodyLimit = 1 << 12
+
+func (a *TheAuth) mountEmailChange(r chi.Router) {
+	x := a.emailChange
+	if x == nil {
+		return
+	}
+	r.With(a.RateLimitByIP(a.rateLimitPerIP), a.RequireAuth()).Post(emailChangeRequestPath, a.handleEmailChangeRequest)
+	if x.cfg.AllowUndoCancel {
+		r.With(a.RateLimitByIP(a.rateLimitPerIP), a.RequireAuth()).Post(emailChangeCancelPath, a.handleEmailChangeCancelUndo)
+	}
+	limit := a.RateLimitByIP(x.cfg.ConfirmRateLimitPerIP)
+	confirm := emailLinkRoute{
+		kind: EmailChangeKindConfirm, page: emailchange.PageConfirm, done: emailchange.PageConfirmed,
+		apply: func(ctx context.Context, token string) error {
+			res, err := a.ConfirmEmailChange(ctx, token)
+			if err != nil && !res.ChangedAt.IsZero() {
+				slog.Error("theauth: email changed but revocation failed", "user_id", res.UserID.String(), "err", err.Error())
+			}
+			return err
+		},
+	}
+	undo := emailLinkRoute{kind: EmailChangeKindUndo, page: emailchange.PageUndo, done: emailchange.PageUndone, apply: a.UndoEmailChange}
+	for path, route := range map[string]emailLinkRoute{emailChangeConfirmPath: confirm, emailChangeUndoPath: undo} {
+		r.With(limit).Get(path, a.handleEmailLinkPage(route))
+		r.With(limit).Post(path, a.handleEmailLink(route))
+	}
+}
+
+func (a *TheAuth) handleEmailChangeRequest(w http.ResponseWriter, r *http.Request) {
+	sess, ok := SessionFromContext(r.Context())
+	if !ok {
+		a.jsonError(w, r, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, emailChangeBodyLimit)
+	var body struct {
+		NewEmail string `json:"newEmail"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		a.jsonError(w, r, http.StatusBadRequest, "invalid_request", "invalid body")
+		return
+	}
+	if err := a.RequestEmailChange(r.Context(), *sess, body.NewEmail); err != nil {
+		a.emailSessionFailure(w, r, sess.UserID, "request", err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
+}
+
+func (a *TheAuth) handleEmailChangeCancelUndo(w http.ResponseWriter, r *http.Request) {
+	sess, ok := SessionFromContext(r.Context())
+	if !ok {
+		a.jsonError(w, r, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	}
+	n, err := a.CancelEmailChangeUndo(r.Context(), *sess)
+	if err != nil {
+		a.emailSessionFailure(w, r, sess.UserID, "cancel undo", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"cancelled": n})
+}
+
+// emailSessionFailure answers a failed call of a session route.
+func (a *TheAuth) emailSessionFailure(w http.ResponseWriter, r *http.Request, userID ULID, op string, err error) {
+	var te *TheAuthError
+	switch {
+	case errors.Is(err, ErrSessionExpired):
+		a.jsonError(w, r, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return
+	case errors.As(err, &te):
+		switch te.Code {
+		case CodeReauthRequired:
+			// Same answer as RequireRecentAuth, so clients handle one shape.
+			a.problem(w, r, http.StatusForbidden, "auth.recent_auth_required", "Recent authentication required, POST "+a.pathPrefix+"/step-up", "")
+			return
+		case CodeRateLimited:
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(te.RetryAfter.Seconds()))))
+			a.jsonError(w, r, http.StatusTooManyRequests, te.Code, te.Message)
+			return
+		case CodeInvalidEmail, CodeEmailUnchanged:
+			a.jsonError(w, r, http.StatusBadRequest, te.Code, te.Message)
+			return
+		case CodeEmailChangeNotAllowed:
+			a.jsonError(w, r, http.StatusForbidden, te.Code, te.Message)
+			return
+		}
+	}
+	slog.Error("theauth: email change failed", "op", op, "user_id", userID.String(), "err", err.Error())
+	a.jsonError(w, r, http.StatusInternalServerError, "internal", "internal error")
+}
+
+// emailLinkRoute is one of the two emailed links: a page that changes nothing and a post that acts.
+type emailLinkRoute struct {
+	kind  string
+	page  string
+	done  string
+	apply func(context.Context, string) error
+}
+
+// handleEmailLinkPage renders the confirm page. It changes nothing, so mail scanners that follow
+// links cannot confirm or undo anything.
+func (a *TheAuth) handleEmailLinkPage(route emailLinkRoute) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token := r.URL.Query().Get("token")
+		rec, err := a.liveEmailChange(r.Context(), token, route.kind)
+		if err != nil {
+			status, _, page, _ := emailLinkFailure(err)
+			emailchange.WritePage(w, status, page, emailchange.PageData{})
+			return
+		}
+		emailchange.WritePage(w, http.StatusOK, route.page, emailchange.PageData{
+			Token: token, OldEmail: emailchange.Mask(rec.OldEmail), NewEmail: emailchange.Mask(rec.NewEmail),
+		})
+	}
+}
+
+// handleEmailLink answers a form post with a page and a JSON post with JSON.
+func (a *TheAuth) handleEmailLink(route emailLinkRoute) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, emailChangeBodyLimit)
+		ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		asJSON := ct == "application/json"
+		var token string
+		if asJSON {
+			var body struct {
+				Token string `json:"token"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) == nil {
+				token = body.Token
+			}
+		} else {
+			token = r.PostFormValue("token")
+		}
+		err := route.apply(r.Context(), token)
+		status, code, page, msg := http.StatusOK, "", route.done, ""
+		if err != nil {
+			status, code, page, msg = emailLinkFailure(err)
+		}
+		if !asJSON {
+			emailchange.WritePage(w, status, page, emailchange.PageData{})
+			return
+		}
+		signinnotice.SetPageHeaders(w.Header())
+		if err == nil {
+			writeJSON(w, status, map[string]bool{"ok": true})
+			return
+		}
+		a.jsonError(w, r, status, code, msg)
+	}
+}
+
+func emailLinkFailure(err error) (status int, code, page, message string) {
+	var te *TheAuthError
+	if errors.As(err, &te) {
+		switch te.Code {
+		case CodeEmailChangeInvalid:
+			return http.StatusGone, te.Code, emailchange.PageInvalid, te.Message
+		case CodeEmailChangeNotAllowed:
+			return http.StatusForbidden, te.Code, emailchange.PageInvalid, te.Message
+		}
+	}
+	slog.Error("theauth: email change link failed", "err", err.Error())
+	return http.StatusInternalServerError, "internal", emailchange.PageError, "internal error"
 }

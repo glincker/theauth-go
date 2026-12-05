@@ -3,7 +3,7 @@
 These are CPU micro-benchmarks against the in-memory adapter. For throughput and latency against Postgres under concurrent load, see [SCALE.md](SCALE.md).
 
 A curated benchmark suite and a regression gate (default threshold 25%) live
-in `scripts/bench-gate.sh` and `benchgate/curated.txt`. The `bench` GitHub
+in `scripts/bench-gate.sh` and `scripts/bench/curated.txt`. The `bench` GitHub
 Actions workflow runs the suite on manual dispatch and on a weekly schedule,
 not on every pull request. The normal `ci` workflow does run the
 `internal/bench` benchmarks on pull requests with `-benchtime=1x`, which only
@@ -31,7 +31,7 @@ broker paths, with their noise, are in [performance.md](performance.md).
 | `BenchmarkSessionLookup` | `internal/bench` | Cookie parse + token hash + map lookup. Floor cost for every authenticated request. |
 | `BenchmarkOAuthCallback` | `internal/bench` | AES-GCM encrypt + in-memory upsert. Covers the social-provider callback path. |
 
-The authoritative list lives in `benchgate/curated.txt`. Edit that file to
+The authoritative list lives in `scripts/bench/curated.txt`. Edit that file to
 add or remove benchmarks; the gate script and workflow pick it up
 automatically.
 
@@ -74,14 +74,14 @@ tighten the global threshold only after addressing the noise source.
 
 1. Write the benchmark in the appropriate package following the existing
    conventions (see `internal/bench/` for examples).
-2. Add the benchmark name to `benchgate/curated.txt` with a comment
+2. Add the benchmark name to `scripts/bench/curated.txt` with a comment
    explaining what regression it catches.
 3. Run `BENCH_TIME=1x BENCH_COUNT=1 ./scripts/bench-gate.sh` locally to
    confirm the new benchmark appears in the output and exits 0.
 
 ## Removing a benchmark
 
-Delete the name from `benchgate/curated.txt`. The benchmark function itself
+Delete the name from `scripts/bench/curated.txt`. The benchmark function itself
 may stay in the codebase for informational use; removing it from the curated
 list excludes it from the regression gate.
 
@@ -89,7 +89,7 @@ list excludes it from the regression gate.
 
 If a benchmark routinely produces more than 10% noise (common for
 wall-clock-sensitive tests on shared CI runners), add a `# gate:skip` line
-in `benchgate/curated.txt`:
+in `scripts/bench/curated.txt`:
 
 ```
 # gate:skip BenchmarkFoo: high variance on shared runners; tracked in issue #NNN

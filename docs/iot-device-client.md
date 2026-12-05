@@ -28,7 +28,7 @@ d := device.Evaluate(claims, "publish", "mqtt:sensors:temp:42", device.WithNow(n
 if !d.Allowed { /* d.Code is one of the TS decision codes */ }
 ```
 
-A full program is in `examples/device-client` (its own module, not in `go.work`; run with `GOWORK=off go run .`).
+A full program is in `examples/device-client` (its own module; run with `GOWORK=off go run .`).
 
 ## What `Evaluate` does
 

@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Scan each module on its own, the way consumers resolve it, not through go.work.
+  # Scan each module on its own, the way consumers resolve it, not through a workspace.
   GOWORK: off
 
 jobs:

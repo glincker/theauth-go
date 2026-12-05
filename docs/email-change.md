@@ -14,7 +14,7 @@ a, err := theauth.New(theauth.Config{
 })
 ```
 
-A runnable version is `Example_emailChange` in `example_email_change_test.go`.
+A runnable version is `Example_emailChange` in [`example_test.go`](../example_test.go).
 
 ## Configuration
 

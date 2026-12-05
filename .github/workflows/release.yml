@@ -35,7 +35,7 @@ jobs:
         with:
           syft-version: v1.54.1
 
-      # goreleaser invokes `syft` by name (see .goreleaser.yml sboms.cmd), so
+      # goreleaser invokes `syft` by name (see .github/goreleaser.yml sboms.cmd), so
       # expose the downloaded binary's directory on PATH for later steps.
       - name: Put syft on PATH
         env:
@@ -51,7 +51,7 @@ jobs:
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean
+          args: release --clean --config .github/goreleaser.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

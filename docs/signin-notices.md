@@ -14,7 +14,7 @@ a, err := theauth.New(theauth.Config{
 })
 ```
 
-A runnable version is `Example_signinNotices` in `example_signin_notices_test.go`.
+A runnable version is `Example_signinNotices` in [`example_test.go`](../example_test.go).
 
 ## Configuration
 

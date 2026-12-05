@@ -1,4 +1,4 @@
-# .goreleaser.yml
+# .github/goreleaser.yml, passed with --config from the repo root.
 # goreleaser v2.x config for theauth-go (library release, no binary)
 # Docs: https://goreleaser.com/customization/
 version: 2

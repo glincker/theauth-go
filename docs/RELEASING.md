@@ -19,8 +19,9 @@ first resolvable tag is `v2.6.0`.
 The sub-modules `storage/sqlite`, `mcpresource`, `audit/sinks/otlp` keep
 unversioned paths (major version 0 or 1 needs no suffix) and are tagged with a
 directory prefix. Examples are never tagged. In the repository they require the
-root through a placeholder version plus `go.work`, so local development works
-without any tag.
+root through a `replace` to the repository root, so they build without any tag.
+`go.work` is not tracked: `sh scripts/work.sh` writes one for editing several
+modules at once.
 
 `visitorsignal` and `adapters/{echo,fiber,gin}` have their own `go.mod` and no
 tag yet. Their first tags are releases and need the owner's approval. A library
@@ -29,9 +30,8 @@ graduates ([graduation](STABILITY.md#graduation)).
 
 ### Retracting v2.0.0-alpha.1 to v2.5.0
 
-These versions cannot be downloaded under the `/v2` path. The root `go.mod` is
-to gain `retract [v2.0.0-alpha.1, v2.5.0]` with a rationale comment, which is not
-in the file yet. A retraction takes effect only once a higher version that
+These versions cannot be downloaded under the `/v2` path. The root
+[`go.mod`](../go.mod) carries `retract [v2.0.0-alpha.1, v2.5.0]`. A retraction takes effect only once a higher version that
 contains it is tagged, and retracted versions then drop out of
 `go list -m -versions` unless `-retracted` is passed
 ([Go modules reference](https://go.dev/ref/mod#go-mod-file-retract), read
@@ -70,8 +70,7 @@ Use the next free version for each prefix if earlier tags exist. After
 pseudo-version to the tag in the next root release.
 
 `audit/sinks/otlp` has no `replace` directive today and builds with
-`GOWORK=off` from the proxy. Keep `go.work` for local development, and keep the
-`replace` in examples.
+`GOWORK=off` from the proxy. Keep the `replace` in examples.
 
 ### How consumers install
 
@@ -90,7 +89,7 @@ The old path stays frozen at v1.0.0. See https://docs.theauth.dev/go/migrations/
 `release-please` keeps one open PR that proposes the next version from the conventional commit titles on `main`.
 It is a convenience on top of the flow below, not a replacement for it:
 
-- It bumps `.release-please-manifest.json` and nothing else. `CHANGELOG.md` stays hand curated (`skip-changelog`),
+- It bumps [`.github/release-please/manifest.json`](../.github/release-please/manifest.json) and nothing else. `CHANGELOG.md` stays hand curated (`skip-changelog`),
   so add the dated `## [X.Y.Z]` section, with `### Upgrade notes` first, to the release PR branch before merging.
 - Merging the release PR creates the `vX.Y.Z` tag and the GitHub release, and the tag push starts `release.yml`.
 - The tag it creates is not a locally signed tag. If you want a signed or annotated tag from your own key, skip the
@@ -100,7 +99,7 @@ It is a convenience on top of the flow below, not a replacement for it:
 
 ### Nested modules that carry a `replace`
 
-`storage/sqlite` and the `adapters/*` modules require the root module. While a root release that contains the symbols they use is not tagged yet, each carries `replace github.com/glincker/theauth-go/v2 => ../..` so the module builds and `govulncheck` runs without `go.work`, the way the examples do. Before tagging one of these modules:
+`storage/sqlite` and the `adapters/*` modules require the root module. While a root release that contains the symbols they use is not tagged yet, each carries `replace github.com/glincker/theauth-go/v2 => ../..` so the module builds and `govulncheck` runs without a workspace, the way the examples do. Before tagging one of these modules:
 
 1. Tag and publish the root module first, and wait for the proxy to serve it.
 2. In the nested module, remove the `replace` line and set the `require` to the new root version.
@@ -235,7 +234,7 @@ gh attestation verify /tmp/release-check/theauth-go-vX.Y.Z.tar.gz \
 
 Tags with `-alpha`, `-beta`, or `-rc` suffixes (e.g. `v2.4.0-rc.1`) are
 published as pre-releases automatically (`prerelease: auto` in
-`.goreleaser.yml`). Follow the same tag procedure; GitHub marks the release
+[`.github/goreleaser.yml`](../.github/goreleaser.yml)). Follow the same tag procedure; GitHub marks the release
 as a pre-release.
 
 ## Rollback

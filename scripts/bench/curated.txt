@@ -1,4 +1,4 @@
-# benchgate/curated.txt
+# scripts/bench/curated.txt
 #
 # One benchmark name per line (matched as a fixed string against benchstat
 # output). Lines starting with '#' and blank lines are ignored.

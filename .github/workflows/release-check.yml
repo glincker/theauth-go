@@ -5,7 +5,7 @@ name: release-check
 on:
   pull_request:
     paths:
-      - ".goreleaser.yml"
+      - ".github/goreleaser.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/release-check.yml"
       - "scripts/release-smoke.sh"

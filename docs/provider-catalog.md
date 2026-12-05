@@ -45,6 +45,21 @@ p, err := generic.New(generic.Spec{
 
 Paths are dotted; a numeric segment indexes an array (`images.0.url`). The first non-empty alternative wins. Providers that need a second request for the email, a form-encoded token response or a signed ID token do not fit and keep their own package.
 
+## Providers with their own package
+
+Pass the value from `New` in `Config.Providers`, as [`examples/oauth-multi-provider`](../examples/oauth-multi-provider) does. The callback to register is `<BaseURL>/auth/providers/<name>/callback`, where `<name>` is the first column.
+
+| Name | Config fields | Where to register | Notes |
+|---|---|---|---|
+| `apple` | `TeamID`, `KeyID`, `BundleID` (the Services ID), `PrivateKey` | Apple Developer console, Sign In with Apple on a Services ID | `PrivateKey` is the parsed `.p8` file (PEM, PKCS#8 EC), which Apple lets you download once. The client secret is an ES256 JWT and the callback is a form POST. Apple requires HTTPS, so use a tunnel locally |
+| `bitbucket` | `ClientID`, `ClientSecret` | Workspace settings, OAuth consumers | Permissions: Account Read, Email |
+| `facebook` | `ClientID`, `ClientSecret` | https://developers.facebook.com/, add the Facebook Login product | |
+| `gitlab` | `ClientID`, `ClientSecret`, `BaseURL` | User Settings, Applications | Scopes `openid`, `email`, `profile`. Leave `BaseURL` empty for gitlab.com |
+| `linkedin` | `ClientID`, `ClientSecret` | https://www.linkedin.com/developers/apps | Add the product "Sign In with LinkedIn using OpenID Connect" |
+| `slack` | `ClientID`, `ClientSecret` | https://api.slack.com/apps | Enable "Sign in with Slack" under OAuth |
+| `twitch` | `ClientID`, `ClientSecret` | https://dev.twitch.tv/console/apps | |
+| `x` | `ClientID`, `ClientSecret` | The X developer portal | PKCE is required. Leave the secret empty for a public client. No email address without elevated API access |
+
 ## OIDC discovery overrides
 
 `provider/oidc` discovers endpoints from `<issuer>/.well-known/openid-configuration`. Two fields cover IdPs that do not follow that layout:

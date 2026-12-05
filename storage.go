@@ -642,3 +642,189 @@ func (a *TheAuth) ImportTOTPSecret(ctx context.Context, in ImportedTOTP) error {
 func (a *TheAuth) ImportWebAuthnCredential(ctx context.Context, in ImportedWebAuthnCredential) (WebAuthnCredential, error) {
 	return ImportWebAuthnCredentialTo(ctx, a.storage, in)
 }
+
+// SessionFamilyRecord is the stored state of one remembered device sign-in. Storage adapters read
+// and write it; applications use SessionFamily.
+type SessionFamilyRecord = models.SessionFamily
+
+// SessionFamilyToken is one row of a family's remember token hash history.
+type SessionFamilyToken = models.SessionFamilyToken
+
+// SessionFamilyAdvance is a conditional rotation of a session family.
+type SessionFamilyAdvance = models.SessionFamilyAdvance
+
+// PersistentSessionStorage is the optional capability behind Config.PersistentSessions. It is
+// detected by type assertion and is not part of Storage. Only hashes of remember tokens are
+// stored. AdvanceSessionFamily must be one conditional write so that several instances agree on
+// a single rotation; storagetest.RunPersistentSessions checks the contract.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type PersistentSessionStorage interface {
+	// CreateSessionFamily stores a new family and its first token history row.
+	CreateSessionFamily(ctx context.Context, f SessionFamilyRecord) error
+	SessionFamilyByID(ctx context.Context, id ULID) (*SessionFamilyRecord, error)
+	// SessionFamilyBySessionID returns the family whose current session is sessionID, or else the
+	// family whose session before its last advance or rebind was sessionID.
+	SessionFamilyBySessionID(ctx context.Context, sessionID ULID) (*SessionFamilyRecord, error)
+	// SessionFamilyTokenGeneration returns the generation of a hash in the family's history.
+	SessionFamilyTokenGeneration(ctx context.Context, familyID ULID, verifierHash []byte) (int64, error)
+	// AddSessionFamilyToken inserts a history row; an identical existing row is not an error.
+	AddSessionFamilyToken(ctx context.Context, t SessionFamilyToken) error
+	// AdvanceSessionFamily applies the rotation only while the family is at in.FromGeneration, is
+	// neither revoked nor forgotten, and (when in.Rerotate) RerotatedFrom differs from
+	// in.ParentGeneration. It sets UsedAt to nil and reports whether it applied.
+	AdvanceSessionFamily(ctx context.Context, in SessionFamilyAdvance) (bool, error)
+	// MarkSessionFamilyUsed sets UsedAt and LastUsedAt to at on the unrevoked family whose current
+	// session is sessionID, when UsedAt is nil.
+	MarkSessionFamilyUsed(ctx context.Context, sessionID ULID, at time.Time) error
+	// RebindSessionFamily moves an unrevoked family from session from to session to.
+	RebindSessionFamily(ctx context.Context, familyID, from, to ULID) (bool, error)
+	// RevokeSessionFamily sets RevokedAt and RevokeReason unless already revoked, and returns the row.
+	RevokeSessionFamily(ctx context.Context, id ULID, reason string, at time.Time) (*SessionFamilyRecord, error)
+	// RevokeUserSessionFamilies revokes the user's unrevoked families except the one whose current
+	// session is keepSession (zero for none) and returns the rows it revoked.
+	RevokeUserSessionFamilies(ctx context.Context, userID, keepSession ULID, reason string, at time.Time) ([]SessionFamilyRecord, error)
+	// ForgetSessionFamily sets ForgottenAt on an unrevoked family.
+	ForgetSessionFamily(ctx context.Context, id ULID, at time.Time) (bool, error)
+	RenameSessionFamily(ctx context.Context, id ULID, label string) error
+	// ListUserSessionFamilies returns the user's unrevoked families, forgotten ones included.
+	ListUserSessionFamilies(ctx context.Context, userID ULID) ([]SessionFamilyRecord, error)
+}
+
+// EmailChangeRecord is the stored state behind one confirm or undo link. Storage adapters read and
+// write it.
+type EmailChangeRecord = models.EmailChange
+
+// The kinds of an EmailChangeRecord.
+const (
+	EmailChangeKindConfirm = models.EmailChangeKindConfirm
+	EmailChangeKindUndo    = models.EmailChangeKindUndo
+)
+
+// ErrEmailChangeAddressTaken is returned by EmailChangeStorage when the unique email constraint
+// refuses the target address.
+var ErrEmailChangeAddressTaken = models.ErrEmailChangeAddressTaken
+
+// EmailChangeStorage is the optional capability behind Config.EmailChange. It is detected by type
+// assertion and is not part of Storage. Only token hashes are stored. ApplyEmailChange and
+// RevertEmailChange must each be one transaction; storagetest.RunEmailChange checks the contract.
+type EmailChangeStorage interface {
+	// CreateEmailChange stores a pending confirm record and removes the user's other confirm records.
+	CreateEmailChange(ctx context.Context, r EmailChangeRecord) error
+	// DeletePendingEmailChanges removes the user's confirm records and returns how many there were.
+	// Account recovery calls it.
+	DeletePendingEmailChanges(ctx context.Context, userID ULID) (int64, error)
+	// CancelEmailChangeUndos removes, atomically, the user's unused undo records that expire after at
+	// and whose NewEmail is newEmail (compared case insensitively), and returns the removed records.
+	CancelEmailChangeUndos(ctx context.Context, userID ULID, newEmail string, at time.Time) ([]EmailChangeRecord, error)
+	// EmailChangeByTokenHash returns the record in any state, or ErrStorageNotFound.
+	EmailChangeByTokenHash(ctx context.Context, tokenHash []byte) (*EmailChangeRecord, error)
+	// ApplyEmailChange spends an unused confirm record that expires after at, moves the user from
+	// OldEmail to NewEmail marked verified at at, stores undo when non nil, and deletes the user's
+	// password reset tokens and the magic links of both addresses. It returns ErrStorageNotFound when
+	// the record cannot be spent or the user no longer has OldEmail, and ErrEmailChangeAddressTaken
+	// when another account holds NewEmail. A failure changes nothing.
+	ApplyEmailChange(ctx context.Context, tokenHash []byte, at time.Time, undo *EmailChangeRecord) (*EmailChangeRecord, error)
+	// RevertEmailChange spends an unused undo record that expires after at, restores OldEmail with the
+	// record's OldEmailVerifiedAt (never marking it verified on its own), deletes the user's confirm records, the undo records created at or after this
+	// one, the user's password reset tokens and the magic links of the involved addresses. It returns
+	// the record and the address the user had just before. Errors are as for ApplyEmailChange.
+	RevertEmailChange(ctx context.Context, tokenHash []byte, at time.Time) (r *EmailChangeRecord, previousEmail string, err error)
+	// EmailReservedForUndo reports whether an unused undo record that expires after at holds email
+	// (compared case insensitively) for a user other than except.
+	EmailReservedForUndo(ctx context.Context, email string, except ULID, at time.Time) (bool, error)
+	// EmailChangeIdentityManaged reports whether an external directory owns the user's address: the
+	// user has a SAML identity or a SCIM external id, or belongs to an organization with a live SCIM
+	// token.
+	EmailChangeIdentityManaged(ctx context.Context, userID ULID) (bool, error)
+	// DeleteExpiredEmailChanges removes records that expired at or before the given time.
+	DeleteExpiredEmailChanges(ctx context.Context, before time.Time) (int64, error)
+}
+
+// The list capabilities behind sections of a data export. Each is optional, detected by type
+// assertion and not part of Storage: without one the section is reported unavailable. All return
+// only rows of the given user, and storagetest.RunDataExport checks the contract.
+
+// KnownDeviceRecord is one recognized device of a user, without its hash.
+type KnownDeviceRecord = models.KnownDevice
+
+// SAMLIdentityListStorage lists the SAML identities linked to a user.
+type SAMLIdentityListStorage interface {
+	// SAMLIdentitiesByUserID returns the user's SAML identities, oldest first.
+	SAMLIdentitiesByUserID(ctx context.Context, userID ULID) ([]SAMLIdentity, error)
+}
+
+// KnownDeviceListStorage lists what sign-in notices keep about a user.
+type KnownDeviceListStorage interface {
+	// ListKnownDevices returns the user's known devices, oldest first.
+	ListKnownDevices(ctx context.Context, userID ULID) ([]KnownDeviceRecord, error)
+	// ListSigninReports returns the user's stored report links in any state, oldest first. TokenHash
+	// and DeviceHash may be left empty.
+	ListSigninReports(ctx context.Context, userID ULID) ([]SigninReportRecord, error)
+}
+
+// EmailChangeListStorage lists the pending email changes of a user.
+type EmailChangeListStorage interface {
+	// ListPendingEmailChanges returns the user's unused confirm records that expire after at, newest
+	// first. TokenHash may be left empty.
+	ListPendingEmailChanges(ctx context.Context, userID ULID, at time.Time) ([]EmailChangeRecord, error)
+}
+
+// SigninReportRecord is the stored state behind one "this was not me" link. Storage adapters read
+// and write it; applications see SigninReport.
+type SigninReportRecord = models.SigninReport
+
+// KnownDeviceStorage is the optional capability behind Config.SigninNotices. It is detected by
+// type assertion and is not part of Storage. Only hashes of device ids and link tokens are stored;
+// storagetest.RunKnownDevices checks the contract.
+type KnownDeviceStorage interface {
+	// TouchKnownDevice reports whether the device is known for the user and, if so, moves its last
+	// seen time to at.
+	TouchKnownDevice(ctx context.Context, userID ULID, deviceHash []byte, at time.Time) (bool, error)
+	// RecordKnownDevice stores the device for the user; recording it again only moves its last seen time.
+	RecordKnownDevice(ctx context.Context, userID ULID, deviceHash []byte, at time.Time) error
+	// ForgetKnownDevice removes one device of the user. A missing device is not an error.
+	ForgetKnownDevice(ctx context.Context, userID ULID, deviceHash []byte) error
+	// DeleteStaleKnownDevices removes devices of every user last seen before the given time.
+	DeleteStaleKnownDevices(ctx context.Context, lastSeenBefore time.Time) (int64, error)
+	CreateSigninReport(ctx context.Context, r SigninReportRecord) error
+	// SigninReportByTokenHash returns the report in any state, or ErrStorageNotFound.
+	SigninReportByTokenHash(ctx context.Context, tokenHash []byte) (*SigninReportRecord, error)
+	// ConsumeSigninReport sets UsedAt to at in one conditional write, only while the report is unused
+	// and expires after at, and returns the row. Otherwise it returns ErrStorageNotFound.
+	ConsumeSigninReport(ctx context.Context, tokenHash []byte, at time.Time) (*SigninReportRecord, error)
+	// DeleteExpiredSigninReports removes reports that expired at or before the given time.
+	DeleteExpiredSigninReports(ctx context.Context, before time.Time) (int64, error)
+}
+
+// SSODomain is one email domain claimed by a SAML connection, with the TXT record that proves it.
+type SSODomain = models.SSODomain
+
+// ErrSSODomainExists is returned by SSODomainStorage when the connection already lists the domain.
+var ErrSSODomainExists = models.ErrSSODomainExists
+
+// SSODomainStorage is the optional capability behind Config.SSODomains. It is detected by type
+// assertion and is not part of Storage. Rows go away with their connection. At most one row per
+// domain may be verified, enforced by the database; storagetest.RunSSODomains checks the contract.
+type SSODomainStorage interface {
+	// CreateSSODomain stores a claim, or returns ErrSSODomainExists for the same connection and domain.
+	CreateSSODomain(ctx context.Context, d SSODomain) error
+	SSODomainByID(ctx context.Context, id ULID) (*SSODomain, error)
+	// SSODomainsByConnection returns the connection's claims ordered by domain.
+	SSODomainsByConnection(ctx context.Context, connectionID ULID) ([]SSODomain, error)
+	// SSODomainsByName returns every claim on a domain, the verified one first, then oldest first.
+	SSODomainsByName(ctx context.Context, domain string) ([]SSODomain, error)
+	// MarkSSODomainVerified sets VerifiedAt (keeping an earlier value) and LastCheckedAt and clears
+	// FailedChecks. It returns ErrSSODomainTaken when another row holds the verified claim.
+	MarkSSODomainVerified(ctx context.Context, id ULID, at time.Time) (SSODomain, error)
+	// SSODomainsDueForRecheck returns the verified rows last checked at or before checkedBefore.
+	SSODomainsDueForRecheck(ctx context.Context, checkedBefore time.Time) ([]SSODomain, error)
+	// ClaimSSODomainRecheck sets LastCheckedAt to at in one conditional write if the row is still due,
+	// and reports whether it did.
+	ClaimSSODomainRecheck(ctx context.Context, id ULID, checkedBefore, at time.Time) (bool, error)
+	// RecordSSODomainFailure atomically adds one failed check to a verified row and clears VerifiedAt
+	// when the count reaches grace; the bool reports that this call cleared it. An unverified row is
+	// returned unchanged.
+	RecordSSODomainFailure(ctx context.Context, id ULID, grace int) (SSODomain, bool, error)
+	DeleteSSODomain(ctx context.Context, id ULID) error
+}

@@ -4,16 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
 	accounthandlers "github.com/glincker/theauth-go/v2/internal/account"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
+	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/trusteddevice"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-webauthn/webauthn/protocol"
 )
 
 // accountLifecycle backs sign-in gating, forced password change and trusted device revocation.
@@ -435,4 +438,80 @@ func (a *TheAuth) rememberTrustedDevice(ctx context.Context, userID ULID, userAg
 	}
 	a.EmitAudit(ctx, "trusted_device.created", TargetRef{Type: "user", ID: userID.String()}, nil)
 	return val, exp, nil
+}
+
+// AccountState holds per-user lifecycle flags (forced password change, disabled).
+type AccountState = models.AccountState
+
+// TrustedDevice is a remember-this-device record.
+type TrustedDevice = models.TrustedDevice
+
+// AccountStateStorage is the optional capability behind forced password change and account disable.
+// Without it those features return ErrStorageMissingCapability and sign-in is unchanged.
+type AccountStateStorage interface {
+	AccountStateByUserID(ctx context.Context, userID ULID) (AccountState, error)
+	SetMustChangePassword(ctx context.Context, userID ULID, required bool) error
+	SetUserDisabledAt(ctx context.Context, userID ULID, at *time.Time) error
+}
+
+// AccountDeleteStorage is the optional capability behind account deletion. DeleteUserCascade
+// removes the user and every row that belongs to it, so nothing is left behind.
+type AccountDeleteStorage interface {
+	DeleteUserCascade(ctx context.Context, userID ULID) error
+}
+
+// TrustedDeviceStorage is the optional capability behind Config.TrustedDevices.
+type TrustedDeviceStorage interface {
+	InsertTrustedDevice(ctx context.Context, d TrustedDevice) error
+	TrustedDeviceByTokenHash(ctx context.Context, userID ULID, hash []byte) (*TrustedDevice, error)
+	// ListTrustedDevices returns the user's unrevoked, unexpired devices, newest first.
+	ListTrustedDevices(ctx context.Context, userID ULID) ([]TrustedDevice, error)
+	TouchTrustedDevice(ctx context.Context, id ULID, at time.Time) error
+	RevokeTrustedDevice(ctx context.Context, userID, id ULID) error
+	RevokeUserTrustedDevices(ctx context.Context, userID ULID) (int, error)
+}
+
+// PasskeySignals is what a page passes to PublicKeyCredential.signalAllAcceptedCredentials and
+// signalCurrentUserDetails. Byte values are unpadded base64url. See docs/passkey-signals.md.
+type PasskeySignals = models.PasskeySignals
+
+// Error codes of the passkey lifecycle responses.
+const (
+	CodePasskeyUnknown              = models.CodePasskeyUnknown
+	CodeConditionalCreateDisabled   = models.CodeConditionalCreateDisabled
+	CodeConditionalCreateNotAllowed = models.CodeConditionalCreateNotAllowed
+)
+
+// Passkey lifecycle errors. Match them with errors.Is.
+var (
+	// ErrPasskeyUnknown is wrapped by a login whose credential id is not stored.
+	ErrPasskeyUnknown              = models.ErrPasskeyUnknown
+	ErrConditionalCreateDisabled   = models.ErrConditionalCreateDisabled
+	ErrConditionalCreateNotAllowed = models.ErrConditionalCreateNotAllowed
+)
+
+// PasskeySignals returns the signal data of a user. Send it only to that user, signed in. It
+// fails rather than return a partial list, which would make a provider hide valid passkeys.
+func (a *TheAuth) PasskeySignals(ctx context.Context, userID ULID) (PasskeySignals, error) {
+	return a.webauthnSvc.PasskeySignals(ctx, userID)
+}
+
+// BeginConditionalPasskeyRegistration starts a conditional create (automatic passkey upgrade) for
+// a session the caller has already validated. It needs WebAuthnConfig.AllowConditionalCreate and a
+// password sign-in in that session within ConditionalCreateWindow.
+func (a *TheAuth) BeginConditionalPasskeyRegistration(ctx context.Context, sess *Session) (*protocol.CredentialCreation, string, error) {
+	if sess == nil {
+		return nil, "", ErrConditionalCreateNotAllowed
+	}
+	return a.webauthnSvc.BeginConditionalRegistration(ctx, *sess)
+}
+
+// FinishConditionalPasskeyRegistration completes a ceremony begun with
+// BeginConditionalPasskeyRegistration, from the same session. FinishPasskeyRegistration does too
+// when ctx carries the session, as it does behind RequireAuth.
+func (a *TheAuth) FinishConditionalPasskeyRegistration(ctx context.Context, sess *Session, challengeToken, name string, body io.Reader) (WebAuthnCredential, error) {
+	if sess == nil {
+		return WebAuthnCredential{}, ErrConditionalCreateNotAllowed
+	}
+	return a.finishPasskeyRegistration(ctx, sess.UserID, sess, challengeToken, name, body)
 }

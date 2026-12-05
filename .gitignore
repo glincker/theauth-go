@@ -11,6 +11,10 @@
 /examples/totp-stepup/totp-stepup
 /examples/webauthn-passkey/webauthn-passkey
 
+# local workspace, generate with: sh scripts/work.sh
+/go.work
+/go.work.sum
+
 # IDE
 .idea/
 .vscode/

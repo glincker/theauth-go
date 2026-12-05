@@ -138,7 +138,7 @@ SAML SSO, SCIM, organizations and RBAC are Beta: the API is listed stable and th
 - Minor releases are monthly. Patch releases ship when a fix needs one. Security fixes ship as soon as they are ready.
 - Only the latest v2 minor is promised security fixes ([security policy](../.github/SECURITY.md#supported-versions)).
 - Experimental changes are listed separately in the release notes.
-- `v2.0.0-alpha.1` to `v2.5.0` cannot be downloaded, because their `go.mod` lacks the `/v2` suffix. The first usable v2 tag is `v2.6.0` ([RELEASING.md](RELEASING.md#module-path-and-sub-module-tagging)). A `retract` line for that range is planned and is not in `go.mod` yet.
+- `v2.0.0-alpha.1` to `v2.5.0` cannot be downloaded, because their `go.mod` lacks the `/v2` suffix. The first usable v2 tag is `v2.6.0` ([RELEASING.md](RELEASING.md#module-path-and-sub-module-tagging)). [`go.mod`](../go.mod) retracts that range, which takes effect with the next tagged release.
 - Library modules in subdirectories have their own version numbers and tags. While experimental they stay at `v0.x`, and one that graduates moves to `v1.0.0`. From v1 on they follow the no new major rule too. `mcpresource` and `audit/sinks/otlp` are experimental until their `v1.0.0`.
 
 Release steps are in [RELEASING.md](RELEASING.md).

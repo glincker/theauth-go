@@ -10,6 +10,7 @@ import (
 	adminhandlers "github.com/glincker/theauth-go/v2/internal/admin"
 	agenthandlers "github.com/glincker/theauth-go/v2/internal/agent/handlers"
 	ashandlers "github.com/glincker/theauth-go/v2/internal/as/handlers"
+	"github.com/glincker/theauth-go/v2/internal/doctor"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/identitylink"
 	"github.com/glincker/theauth-go/v2/internal/models"
@@ -583,3 +584,21 @@ func (a *TheAuth) emitSCIMAuditExternal(ctx context.Context, action string, orgI
 	}
 	a.EmitAudit(ctx, action, TargetRef{Type: "user", ID: resourceID.String()}, meta)
 }
+
+// DoctorAuthZENNoRateLimit reports an AuthZEN decision point mounted without a rate limit.
+const DoctorAuthZENNoRateLimit = doctor.DoctorAuthZENNoRateLimit
+
+// DoctorAuthZENNoAuthorize reports an AuthZEN decision point mounted without an Authorize hook.
+const DoctorAuthZENNoAuthorize = doctor.DoctorAuthZENNoAuthorize
+
+// RecordAuthZENMount is called by authzen.Mount so Doctor can report a decision point mounted on
+// this instance without a rate limit. Hosts do not need to call it.
+func (a *TheAuth) RecordAuthZENMount(rateLimited bool) {
+	if !rateLimited {
+		a.authzenUnlimited.Store(true)
+	}
+}
+
+// RecordAuthZENNoAuthorize is called by authzen.Mount when it mounts without Config.Authorize, so
+// Doctor can report it. Hosts do not need to call it.
+func (a *TheAuth) RecordAuthZENNoAuthorize() { a.authzenNoAuthorize.Store(true) }
