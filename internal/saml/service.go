@@ -332,9 +332,11 @@ func (s *Service) FinishLogin(ctx context.Context, connectionID models.ULID, sam
 	if err != nil {
 		return "", models.Session{}, false, fmt.Errorf("theauth: sp acs url invalid: %w", err)
 	}
-	// crewjam/saml skips InResponseTo matching while AllowIDPInitiated is
-	// on, so the tracker below is what enforces it.
-	assertion, err := sp.ParseXMLResponse(rawBytes, nil, *acsURL)
+	// crewjam/saml v0.6 rejects a response whose InResponseTo matches none of
+	// the expected ids, v0.5 skips the check under AllowIDPInitiated. Hand it
+	// the ids the response claims so both accept; enforceReplay below is what
+	// checks they were issued by this SP and consumes them once.
+	assertion, err := sp.ParseXMLResponse(rawBytes, claimedRequestIDs(rawBytes), *acsURL)
 	if err != nil {
 		return "", models.Session{}, false, errors.Join(ErrSAMLInvalidAssertion, err)
 	}
@@ -548,6 +550,32 @@ func rawHasAssertionSignature(raw []byte) bool {
 	}
 	subtree := s[open : open+closeIdx]
 	return indexOpenTag(subtree, "Signature") >= 0
+}
+
+// claimedRequestIDs returns the distinct InResponseTo values carried by the
+// Response and SubjectConfirmationData elements, or nil for an IdP-initiated
+// response. The values are untrusted: the tracker decides whether each one
+// was really issued.
+func claimedRequestIDs(raw []byte) []string {
+	dec := xml.NewDecoder(strings.NewReader(string(raw)))
+	var ids []string
+	seen := map[string]bool{}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ids
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok || (el.Name.Local != "Response" && el.Name.Local != "SubjectConfirmationData") {
+			continue
+		}
+		for _, at := range el.Attr {
+			if at.Name.Local == "InResponseTo" && at.Value != "" && !seen[at.Value] {
+				seen[at.Value] = true
+				ids = append(ids, at.Value)
+			}
+		}
+	}
 }
 
 // indexOpenTag returns the index of the first opening tag with the given

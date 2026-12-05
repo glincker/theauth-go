@@ -64,7 +64,7 @@ func TestCursorRejectsBadInput(t *testing.T) {
 		{"bad base64", CursorPrefix + "***." + checksum("x")},
 		{"flipped payload byte", string(flip)},
 		{"truncated", good[:len(good)-3]},
-		{"wrong checksum", good[:len(good)-2] + "AA"},
+		{"wrong checksum", good[:strings.LastIndex(good, ".")+1] + checksum("other")},
 		{"extra segment", enc("1:" + id.String() + ":d:9")},
 		{"negative position", enc("-1:" + id.String() + ":d")},
 		{"non numeric position", enc("abc:" + id.String() + ":d")},
