@@ -1,14 +1,20 @@
-package theauth
+package signinnotice
 
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
+// samlHost is the part of Host that OnlyCarryCookie reads.
+type samlHost struct{ Host }
+
+func (samlHost) SAML() (time.Duration, bool) { return 0, true }
+func (samlHost) PathPrefix() string          { return "/auth" }
+
 func TestOnlyCarryCookieMatchesTheACSRouteExactly(t *testing.T) {
-	a := &TheAuth{pathPrefix: "/auth", samlCfg: &SAMLConfig{},
-		notices: &noticeExt{cfg: SigninNoticesConfig{DeviceCookieName: defaultDeviceCookie}}}
-	name, _ := a.carryCookie()
+	x := &Service{cfg: Settings{DeviceCookieName: defaultDeviceCookie}, host: samlHost{}}
+	name, _ := x.carryCookie()
 	const id = "01HZZZZZZZZZZZZZZZZZZZZZZZ"
 	cases := []struct {
 		method, target string
@@ -30,7 +36,7 @@ func TestOnlyCarryCookieMatchesTheACSRouteExactly(t *testing.T) {
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, c.target, nil)
 		r.Header.Set("Cookie", name+"=x")
-		if got := a.onlyCarryCookie(r); got != c.want {
+		if got := x.OnlyCarryCookie(r); got != c.want {
 			t.Errorf("%s %s = %v, want %v", c.method, c.target, got, c.want)
 		}
 	}

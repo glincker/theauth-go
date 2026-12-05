@@ -16,7 +16,10 @@ import (
 	internalas "github.com/glincker/theauth-go/v2/internal/as"
 	internalaudit "github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/bootstrap"
+	"github.com/glincker/theauth-go/v2/internal/captcha"
+	"github.com/glincker/theauth-go/v2/internal/connectedapps"
 	"github.com/glincker/theauth-go/v2/internal/delegation"
+	"github.com/glincker/theauth-go/v2/internal/emailchange"
 	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/httpsec"
 	"github.com/glincker/theauth-go/v2/internal/identitylink"
@@ -25,11 +28,14 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/organizations"
 	"github.com/glincker/theauth-go/v2/internal/password"
 	"github.com/glincker/theauth-go/v2/internal/pathprefix"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/ratelimit"
 	"github.com/glincker/theauth-go/v2/internal/rbac"
 	internalsaml "github.com/glincker/theauth-go/v2/internal/saml"
 	internalscim "github.com/glincker/theauth-go/v2/internal/scim"
 	"github.com/glincker/theauth-go/v2/internal/session"
+	"github.com/glincker/theauth-go/v2/internal/signinnotice"
+	"github.com/glincker/theauth-go/v2/internal/ssodomain"
 	"github.com/glincker/theauth-go/v2/internal/testhooks"
 	"github.com/glincker/theauth-go/v2/internal/throttle"
 	internaltotp "github.com/glincker/theauth-go/v2/internal/totp"
@@ -406,19 +412,19 @@ type TheAuth struct {
 	// authzenNoAuthorize is set when one is mounted without an Authorize hook.
 	authzenNoAuthorize atomic.Bool
 	// captcha is non-nil when Config.Captcha is set.
-	captcha *captchaExt
+	captcha *captcha.Guard
 	// notices is non-nil when Config.SigninNotices is set.
-	notices *noticeExt
+	notices *signinnotice.Service
 	// persist is non-nil when Config.PersistentSessions is set.
-	persist *persistExt
+	persist *persist.Web
 	// emailChange is non-nil when Config.EmailChange is set.
-	emailChange *emailChangeExt
+	emailChange *emailchange.Service
 	// ssoDomains is non-nil when Config.SSODomains is set.
-	ssoDomains *ssoDomainsExt
+	ssoDomains *ssodomain.Feature
 	// dataExport is non-nil when Config.DataExport is set.
 	dataExport *dataExportExt
 	// connected is non-nil when Config.ConnectedApps is set.
-	connected   *connectedExt
+	connected   *connectedapps.Service
 	passwordSvc *password.Service
 	totpSvc     *internaltotp.Service
 	webauthnSvc *internalwebauthn.Service
@@ -638,12 +644,12 @@ func init() {
 	}
 	testhooks.FlushSigninNotices = func(a any) {
 		if n := a.(*TheAuth).notices; n != nil {
-			n.wg.Wait()
+			n.Flush()
 		}
 	}
 	testhooks.FlushEmailChange = func(a any) {
 		if x := a.(*TheAuth).emailChange; x != nil {
-			x.wg.Wait()
+			x.Flush()
 		}
 	}
 	testhooks.SetAPITokenClock = func(a any, now func() time.Time) { a.(*TheAuth).apiTokens.SetClock(now) }
@@ -654,7 +660,7 @@ func init() {
 			t.totpSvc.SetClock(now)
 		}
 		if t.persist != nil {
-			t.persist.svc.SetClock(now)
+			t.persist.Svc.SetClock(now)
 		}
 	}
 }

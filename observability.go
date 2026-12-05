@@ -14,6 +14,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/authevents"
 	"github.com/glincker/theauth-go/v2/internal/doctor"
 	"github.com/glincker/theauth-go/v2/internal/observability"
+	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -347,9 +348,9 @@ func (a *TheAuth) gatherDoctorInput(ctx context.Context, now time.Time) doctor.I
 		in.CaptchaFailOpen, in.CaptchaNoHostname = cfg.Captcha.FailOpen, cfg.Captcha.Hostname == ""
 	}
 	if cfg.PersistentSessions != nil {
-		ps := *cfg.PersistentSessions
-		applyPersistentDefaults(&ps)
-		in.PersistentEnabled, in.PersistentIdle, in.PersistentAbsolute = true, ps.IdleTimeout, ps.AbsoluteLifetime
+		ps := cfg.PersistentSessions
+		idle, absolute := persist.Lifetimes(ps.IdleTimeout, ps.AbsoluteLifetime)
+		in.PersistentEnabled, in.PersistentIdle, in.PersistentAbsolute = true, idle, absolute
 	}
 	if as := cfg.AuthorizationServer; cfg.ConnectedApps != nil && as != nil {
 		_, denylist := cfg.storageRaw.(internalas.AccessTokenDenylistStorage)

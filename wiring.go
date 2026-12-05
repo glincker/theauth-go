@@ -429,11 +429,11 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	if err := a.setupDataExport(&cfg); err != nil {
 		return err
 	}
-	captchaExt, err := newCaptchaExt(cfg.Captcha)
+	guard, err := newCaptchaGuard(a, cfg.Captcha)
 	if err != nil {
 		return err
 	}
-	a.captcha = captchaExt
+	a.captcha = guard
 	if err := a.setupSharedSignals(&cfg); err != nil {
 		return err
 	}
@@ -492,8 +492,8 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	if err := a.setupSSODomains(&cfg); err != nil {
 		return err
 	}
-	if samlCfg != nil && a.ssoDomains != nil && a.ssoDomains.cfg.RequireVerified {
-		samlCfg.EmailGate = a.ssoDomains.svc.RequireVerifiedEmail
+	if samlCfg != nil && a.ssoDomains != nil && a.ssoDomains.Settings.RequireVerified {
+		samlCfg.EmailGate = a.ssoDomains.Svc.RequireVerifiedEmail
 	}
 	a.samlSvc = internalsaml.NewService(cfg.Storage, a.sessionSvc, a, samlCfg)
 	if a.emailChange != nil {

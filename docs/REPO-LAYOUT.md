@@ -26,9 +26,8 @@ exported name in the root stays there for the life of v2
 ## Root budget
 
 The target is at most 20 Go files in the root, tests included, and 9 other files.
-The tree does not meet the Go target yet. The ceilings in
-[`.github/ci/root-budget.env`](../.github/ci/root-budget.env) match the current
-counts (25 and 8) and only go down, in the commit that removes files. The `lint`
+The ceilings in [`.github/ci/root-budget.env`](../.github/ci/root-budget.env) match the
+current counts (18 and 8) and only go down, in the commit that removes files. The `lint`
 job in [`ci.yml`](../.github/workflows/ci.yml) runs
 [`root-budget.sh`](../scripts/ci/root-budget.sh), which counts tracked files:
 
@@ -37,13 +36,7 @@ git ls-files | grep -v / | grep -c '\.go$'
 git ls-files | grep -v / | grep -vc '\.go$'
 ```
 
-Until the target is met, add to the file that already covers the theme and do not add a
-root file.
-
-Persistent sessions (`persistent_sessions.go`), email change (`email_change.go`),
-data export (`data_export.go`), SSO domains (`sso_domains.go`), `captcha.go`,
-`connected_apps.go` and `signin_notices.go` stay separate until their logic moves
-into `internal/`. They then join the target files below.
+Add to the file that already covers the theme and do not add a root file.
 
 ## Target Go files
 
@@ -110,6 +103,13 @@ have changed since.
 | `email_change_http.go`, `email_change_undo.go` | `email_change.go` |
 | `data_export_sections.go`, `data_export_http.go` | `data_export.go` |
 | `sso_domains_http.go` | `sso_domains.go` |
+| `persistent_sessions.go` | logic in `internal/persist` (`web.go`); facade in `sessions.go` |
+| `email_change.go` | logic in `internal/emailchange` (`service.go`); facade in `account.go` |
+| `data_export.go` | assembly, audit merge and route in `internal/dataexport`; section types and facade in `account.go` |
+| `connected_apps.go` | `internal/connectedapps`; facade in `account.go` |
+| `signin_notices.go`, `signin_notices_internal_test.go` | `internal/signinnotice` (`service.go`, `service_test.go`); facade in `account.go` |
+| `captcha.go` | `internal/captcha` (`guard.go`); facade in `account.go` |
+| `sso_domains.go` | settings and routes in `internal/ssodomain` (`feature.go`); facade in `enterprise.go` |
 | eight `example_*_test.go`, `integration/examples_test.go`, `integration/examples_mcp_agent_test.go` | `example_test.go` |
 | `.goreleaser.yml`, `release-please-config.json`, `.release-please-manifest.json` | `.github/goreleaser.yml`, `.github/release-please/` |
 | `GOVERNANCE.md`, `MAINTAINERS.md` | `.github/` |

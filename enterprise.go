@@ -9,13 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glincker/theauth-go/v2/internal/doctor"
 	"github.com/glincker/theauth-go/v2/internal/jwt"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/organizations"
 	"github.com/glincker/theauth-go/v2/internal/persist"
 	"github.com/glincker/theauth-go/v2/internal/rbac"
 	internalscim "github.com/glincker/theauth-go/v2/internal/scim"
+	"github.com/glincker/theauth-go/v2/internal/ssodomain"
 	"github.com/glincker/theauth-go/v2/signals"
+	"github.com/go-chi/chi/v5"
 	oklogulid "github.com/oklog/ulid/v2"
 )
 
@@ -491,3 +494,172 @@ func (a *TheAuth) sharedSignalsTap(ctx context.Context, action string, target Ta
 		}
 	}()
 }
+
+// SSODomainsConfig turns on domain ownership proof for SAML connections and home realm discovery.
+// Nil (the default) mounts no routes and changes nothing. It needs Config.SAML, and storage must
+// implement SSODomainStorage. See docs/sso-domains.md.
+type SSODomainsConfig struct {
+	// TXTPrefix is put in front of the domain to form the record name (default "_theauth-challenge").
+	TXTPrefix string
+	// Resolver looks up TXT records (default the system resolver through net.Resolver).
+	Resolver SSODomainResolver
+	// LookupTimeout bounds one lookup (default 5s).
+	LookupTimeout time.Duration
+	// RecheckInterval is how old a verified domain's last check must be before RecheckSSODomains
+	// looks it up again. Zero (the default) never rechecks. Nothing rechecks on its own.
+	RecheckInterval time.Duration
+	// GraceFailures is how many consecutive rechecks finding no matching record remove verification
+	// (default 3). Failed lookups do not count.
+	GraceFailures int
+	// MaxDomainsPerConnection caps the claims, verified or not, one connection may hold (default 50).
+	MaxDomainsPerConnection int
+	// RequireVerified refuses any SAML sign-in whose email domain is not verified for that
+	// connection. Off by default so existing connections keep working; verify their domains before
+	// turning it on. Discovery routes by verified domains whatever this says.
+	RequireVerified bool
+	// DiscoveryRateLimitPerIP is the per-IP per-minute budget of POST /sso/discover (default 10).
+	DiscoveryRateLimitPerIP int
+}
+
+// SSODomainResolver looks up TXT records. LookupTXT must honor the context deadline.
+type SSODomainResolver = ssodomain.Resolver
+
+// SSORecheckResult counts one RecheckSSODomains pass.
+type SSORecheckResult = ssodomain.RecheckResult
+
+// Errors of SSO domain verification.
+var (
+	// ErrSSODomainsDisabled is returned by the domain methods when Config.SSODomains is nil.
+	ErrSSODomainsDisabled = errors.New("theauth: sso domains are not enabled")
+	// ErrSSODomainInvalid refuses a name that cannot be claimed.
+	ErrSSODomainInvalid = ssodomain.ErrInvalidDomain
+	// ErrSSODomainNotFound is returned for an unknown domain id.
+	ErrSSODomainNotFound = ssodomain.ErrNotFound
+	// ErrSSODomainUnproven means the TXT record is missing or holds another value.
+	ErrSSODomainUnproven = ssodomain.ErrUnproven
+	// ErrSSODomainLookupFailed means DNS gave no usable answer.
+	ErrSSODomainLookupFailed = ssodomain.ErrLookupFailed
+	// ErrSSODomainLimit refuses a claim beyond MaxDomainsPerConnection.
+	ErrSSODomainLimit = ssodomain.ErrLimit
+	// ErrSSODomainTaken means another connection holds the verified claim.
+	ErrSSODomainTaken = models.ErrSSODomainTaken
+	// ErrSSODomainUnverified is returned by FinishSAMLLogin under RequireVerified.
+	ErrSSODomainUnverified = models.ErrSSODomainUnverified
+)
+
+// CodeSSOConnectionNotFound is returned, with status 404, by POST /sso/discover for every address
+// that routes nowhere.
+const CodeSSOConnectionNotFound = ssodomain.CodeConnectionNotFound
+
+// DoctorSSODomainsUnverifiedRouting is the SSO domains doctor finding ID.
+const DoctorSSODomainsUnverifiedRouting = doctor.DoctorSSODomainsUnverifiedRouting
+
+// setupSSODomains validates Config.SSODomains. It runs before the SAML service is built.
+func (a *TheAuth) setupSSODomains(cfg *Config) error {
+	if cfg.SSODomains == nil {
+		return nil
+	}
+	c := *cfg.SSODomains
+	if cfg.SAML == nil {
+		return errors.New("theauth: Config.SSODomains requires Config.SAML")
+	}
+	store, ok := cfg.storageRaw.(SSODomainStorage)
+	if !ok {
+		return missingCapability("SSODomainStorage (required by Config.SSODomains)")
+	}
+	f, err := ssodomain.NewFeature(ssodomain.Settings{
+		TXTPrefix: c.TXTPrefix, Resolver: c.Resolver, LookupTimeout: c.LookupTimeout, RecheckInterval: c.RecheckInterval,
+		GraceFailures: c.GraceFailures, MaxDomainsPerConnection: c.MaxDomainsPerConnection,
+		RequireVerified: c.RequireVerified, DiscoveryRateLimitPerIP: c.DiscoveryRateLimitPerIP,
+	}, store, cfg.Storage, a, ssoDomainHost{a})
+	if err != nil {
+		return err
+	}
+	a.ssoDomains = f
+	return nil
+}
+
+// ssoDomainHost is the unexported adapter internal/ssodomain reaches the root through.
+type ssoDomainHost struct{ a *TheAuth }
+
+func (h ssoDomainHost) RateLimitByIP(n int) func(http.Handler) http.Handler {
+	return h.a.RateLimitByIP(n)
+}
+func (h ssoDomainHost) AdminRateLimit() func(http.Handler) http.Handler {
+	return h.a.RateLimitByIP(h.a.rateLimitPerIP)
+}
+func (h ssoDomainHost) RequireSAMLAdmin() func(http.Handler) http.Handler {
+	return h.a.RequirePermission(PermissionSAMLAdmin)
+}
+func (h ssoDomainHost) SAMLConnectionByID(r *http.Request, id ULID) (*SAMLConnection, error) {
+	return h.a.SAMLConnectionByID(r.Context(), id)
+}
+func (h ssoDomainHost) WriteError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	h.a.jsonError(w, r, status, code, message)
+}
+func (h ssoDomainHost) LoginURL(id ULID) string {
+	return ssodomain.LoginURL(h.a.baseURL, h.a.pathPrefix, id)
+}
+
+// AddSSODomain claims an email domain for a SAML connection and returns the TXT record to publish
+// (RecordName and RecordValue). Adding it again returns the same token. A new claim beyond
+// MaxDomainsPerConnection returns ErrSSODomainLimit. The caller authorizes.
+func (a *TheAuth) AddSSODomain(ctx context.Context, connectionID ULID, domain string) (SSODomain, error) {
+	if a.ssoDomains == nil {
+		return SSODomain{}, ErrSSODomainsDisabled
+	}
+	return a.ssoDomains.Svc.Add(ctx, connectionID, domain)
+}
+
+// VerifySSODomain looks up the TXT record and marks the domain verified on an exact value match.
+// It returns ErrSSODomainUnproven, ErrSSODomainLookupFailed or ErrSSODomainTaken otherwise. When
+// another connection holds the domain, the holder's record is looked up again and a holder that no
+// longer publishes it is released.
+func (a *TheAuth) VerifySSODomain(ctx context.Context, id ULID) (SSODomain, error) {
+	if a.ssoDomains == nil {
+		return SSODomain{}, ErrSSODomainsDisabled
+	}
+	return a.ssoDomains.Svc.Verify(ctx, id)
+}
+
+// ListSSODomains returns the connection's domains.
+func (a *TheAuth) ListSSODomains(ctx context.Context, connectionID ULID) ([]SSODomain, error) {
+	if a.ssoDomains == nil {
+		return nil, ErrSSODomainsDisabled
+	}
+	return a.ssoDomains.Svc.List(ctx, connectionID)
+}
+
+// RemoveSSODomain deletes a domain claim.
+func (a *TheAuth) RemoveSSODomain(ctx context.Context, id ULID) error {
+	if a.ssoDomains == nil {
+		return ErrSSODomainsDisabled
+	}
+	return a.ssoDomains.Svc.Remove(ctx, id)
+}
+
+// SSOConnectionForEmail is home realm discovery: it returns the SAML connection for the address's
+// domain. Only the verified holder routes; unverified claims never do. Subdomains do not match.
+func (a *TheAuth) SSOConnectionForEmail(ctx context.Context, email string) (SAMLConnection, bool, error) {
+	if a.ssoDomains == nil {
+		return SAMLConnection{}, false, ErrSSODomainsDisabled
+	}
+	// Not normalizeEmail: lowercasing first would fold some non ASCII letters into another domain.
+	return a.ssoDomains.Svc.ConnectionForEmail(ctx, email)
+}
+
+// RecheckSSODomains looks up the verified domains due under RecheckInterval. A domain whose record is
+// definitely missing or wrong GraceFailures checks in a row loses verification; failed lookups do not
+// count. Call it on a schedule.
+func (a *TheAuth) RecheckSSODomains(ctx context.Context) (SSORecheckResult, error) {
+	if a.ssoDomains == nil {
+		return SSORecheckResult{}, ErrSSODomainsDisabled
+	}
+	return a.ssoDomains.Svc.Recheck(ctx)
+}
+
+// mountSSODiscovery mounts the public home realm discovery route under PathPrefix.
+func (a *TheAuth) mountSSODiscovery(r chi.Router) { a.ssoDomains.MountDiscovery(r) }
+
+// mountAdminSSODomains wires the domain routes under the org-scoped admin tree.
+func (a *TheAuth) mountAdminSSODomains(r chi.Router) { a.ssoDomains.MountAdmin(r) }

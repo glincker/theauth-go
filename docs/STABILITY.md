@@ -55,7 +55,7 @@ This replaces the earlier docs site wording, which announced deprecations one mi
 ## Experimental APIs
 
 - A new exported API is experimental, including one added to a stable package, unless the pull request records the owner's approval to ship it as stable.
-- New experimental symbols carry an `Experimental:` doc comment, as [`persistent_sessions.go`](../persistent_sessions.go) does. Some older ones are listed only in this file.
+- New experimental symbols carry an `Experimental:` doc comment, as `PersistentSessionsConfig` in [`sessions.go`](../sessions.go) does. Some older ones are listed only in this file.
 - An experimental API may change in a minor release. The CHANGELOG entry says "Changed (experimental)". Where it is cheap, the old name stays as a deprecated alias, which is then kept like any deprecated symbol.
 
 ## Graduation
