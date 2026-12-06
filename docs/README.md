@@ -49,7 +49,7 @@ Agents and audit:
 - [shared-signals.md](shared-signals.md).
 - [audit-query.md](audit-query.md) and [audit-provenance.md](audit-provenance.md) (input provenance, rotating pseudonyms).
 
-Evaluating: [RFC-CONFORMANCE.md](RFC-CONFORMANCE.md), [COMPARISON.md](COMPARISON.md), [WHEN-NOT-TO-USE.md](WHEN-NOT-TO-USE.md), [PROOF.md](PROOF.md) and [THREAT-MODEL.md](THREAT-MODEL.md).
+Evaluating: [RFC-CONFORMANCE.md](RFC-CONFORMANCE.md), [COMPARISON.md](COMPARISON.md), [Choosing theAuth](WHEN-NOT-TO-USE.md), [PROOF.md](PROOF.md) and [THREAT-MODEL.md](THREAT-MODEL.md).
 
 Other guides: [otp.md](otp.md), [enumeration-safe-passwordless.md](enumeration-safe-passwordless.md), [passkey-attestation.md](passkey-attestation.md), [hooks.md](hooks.md), [create-user.md](create-user.md), [provider-catalog.md](provider-catalog.md), [cli.md](cli.md) and [MIGRATING-FROM-KEYCLOAK.md](MIGRATING-FROM-KEYCLOAK.md).
 

@@ -122,7 +122,7 @@ Order matters because sub-modules can only pin the root after the proxy serves i
 
 ## Signing status
 
-Releases v2.10.0 to v2.13.0 have no signed assets, SBOM or provenance attestation, because the release workflow failed at the goreleaser step. The signing configuration has since been repaired and is rehearsed offline by the `release-check` workflow. No tag has been released with it yet, so check the assets of the next release (steps 5 and 6) before announcing it.
+Which releases carry signed assets is listed under [Verify releases](./INSTALL.md#verify-releases). The `release-check` workflow rehearses the signing configuration offline. Check the assets of each new release (steps 5 and 6) before announcing it.
 
 ## Prerequisites
 

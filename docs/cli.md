@@ -4,7 +4,7 @@
 go install github.com/glincker/theauth-go/v2/cmd/theauth-go@v2.13.0
 ```
 
-`go install` and `go run` reject the v2.14.0 CLI because that tag's `go.mod` has a `replace` directive. To use anything newer than v2.13.0, build from a clone: `go run ./cmd/theauth-go`.
+To run the CLI from source, clone the repository and use `go run ./cmd/theauth-go`.
 
 | Command | Purpose |
 |---|---|
@@ -12,9 +12,9 @@ go install github.com/glincker/theauth-go/v2/cmd/theauth-go@v2.13.0
 | `theauth-go openapi` | Print an OpenAPI 3.1 document for the default route set. Flags: `--base-url`, `--title`, `--version`, `--out` |
 | `theauth-go db status` | List applied and pending migrations. Flags: `--driver postgres\|mysql`, `--dsn` (or `$THEAUTH_DATABASE_URL`), `--json`, `--exit-code` |
 | `theauth-go db migrate` | Apply pending migrations through the backend's own `Migrate`. Flags: `--driver`, `--dsn`, `--dry-run` (print the pending SQL), `--json` |
-| `theauth-go init` | Scaffold `main.go` and `.env.example`. Flags: `--dir`, `--storage memory\|sqlite\|postgres\|mysql`, `--framework stdlib\|chi\|gin\|echo\|fiber`, `--print`, `--force`, `--with-postgres`, `--seed-email`, `--seed-name` |
+| `theauth-go init` | Scaffold `main.go` and `.env.example`. Flags: `--dir`, `--storage memory\|postgres\|mysql`, `--print`, `--force`, `--with-postgres`, `--seed-email`, `--seed-name` |
 | `theauth-go policy test <suite.json>` | Run a policy test suite and print failures with their explanation. Exit 1 on failure. See [policy-explain.md](policy-explain.md) |
-| `theauth-go device attest <format>` | Check hardware attestation evidence offline. Formats: `android`, `apple`, `tpm`, `tpm-certify`, `apple-assertion`, `apple-receipt`. Exit 0 accepted, 1 refused, 2 usage error. Not in v2.13.0: build from a clone with `go run ./cmd/theauth-go device attest ...`. See [device-attestation.md](device-attestation.md) |
+| `theauth-go device attest <format>` | Check hardware attestation evidence offline. Formats: `android`, `apple`, `tpm`, `tpm-certify`, `apple-assertion`, `apple-receipt`. Exit 0 accepted, 1 refused, 2 usage error. Added in v2.14.0; run it from a clone with `go run ./cmd/theauth-go device attest ...`. See [device-attestation.md](device-attestation.md) |
 
 ## Database migrations
 
@@ -44,17 +44,6 @@ mkdir myapp && cd myapp && go mod init example.com/myapp
 theauth-go init --storage postgres --with-postgres
 go get github.com/glincker/theauth-go/v2@latest && go mod tidy
 ```
-
-`--storage sqlite` and `--framework` are in no release up to v2.14.0.
-
-| Flag value | What the scaffold uses | Extra module in the printed `go get` line |
-|---|---|---|
-| `--framework stdlib` (default) | `http.ServeMux` and `a.Handler()` | none |
-| `--framework chi` | `a.Mount(router)` | none |
-| `--framework gin`, `echo`, `fiber` | the matching `adapters/*` module | the adapter, pinned to a commit (no tag yet) |
-| `--storage sqlite` | `storage/sqlite`, migrated at startup, file `THEAUTH_SQLITE_PATH` (default `app.db`) | `storage/sqlite` pinned to a commit, with root v2.14.0 |
-
-Every scaffold guards `GET /me` with `RequireAuth`. Gin scaffolds use `gin.New` with the recovery middleware, because the default request logger records query strings and magic links carry their token there.
 
 To record an operator address in `main.go`, pass the seed address:
 

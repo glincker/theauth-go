@@ -6,7 +6,7 @@ Nothing changes for your users until you set `Config.PersistentSessions`.
 
 ## 1. Upgrade
 
-Move to the next release of `github.com/glincker/theauth-go/v2`. If you use SQLite, upgrade `github.com/glincker/theauth-go/storage/sqlite` with it.
+Move to v2.14.0 or newer of `github.com/glincker/theauth-go/v2`. If you use SQLite, pin `github.com/glincker/theauth-go/storage/sqlite` as shown in [Install](INSTALL.md).
 
 If you maintain your own storage adapter, implement `theauth.PersistentSessionStorage` and run `storagetest.RunPersistentSessions` against it. `New` fails at startup when the feature is configured and the capability is missing.
 

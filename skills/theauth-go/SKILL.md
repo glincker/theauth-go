@@ -59,8 +59,8 @@ Experimental means the API may change in a minor release. The README status tabl
 
 ## Common tasks
 
-- New project: `theauth-go init` writes `main.go` and `.env.example` and prints the `go get` line to run. `--storage sqlite` and `--framework stdlib|chi|gin|echo|fiber` are newer than v2.14.0; check `theauth-go init -h`.
-- SQLite: `go get github.com/glincker/theauth-go/v2@v2.14.0 github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459`. The `storage/sqlite` v0.3.0 tag does not compile with v2.12.0 to v2.14.0. Then `sqlite.Migrate(ctx, db)` and `sqlite.New(db)`.
+- New project: `theauth-go init` writes `main.go` and `.env.example` and prints the `go get` line to run. `--storage postgres` or `--storage mysql` picks a database.
+- SQLite: `go get github.com/glincker/theauth-go/v2@v2.14.0 github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459`. Use these two versions together. Then `sqlite.Migrate(ctx, db)` and `sqlite.New(db)`.
 - Postgres: `Storage: postgres.New(pool)` after `postgres.Migrate(ctx, pool)`.
 - Social login: add `github.New(github.Config{ClientID: id, ClientSecret: secret})` from `provider/github` to `Config.Providers` and set `Config.EncryptionKey`. Routes: `/auth/providers/{name}/start` and `/callback`.
 - Passkeys: set `Config.WebAuthn` with `RPID`, `RPDisplayName` and `RPOrigins`.
@@ -96,7 +96,7 @@ Never:
 - [RFC conformance](https://github.com/glincker/theauth-go/blob/main/docs/RFC-CONFORMANCE.md): which tests check which RFC behavior, and the gaps.
 - [Stability](https://github.com/glincker/theauth-go/blob/main/docs/STABILITY.md): compatibility rules and experimental list.
 - [Storage capabilities](https://github.com/glincker/theauth-go/blob/main/docs/storage-capabilities.md)
-- [When not to use it](https://github.com/glincker/theauth-go/blob/main/docs/WHEN-NOT-TO-USE.md) and [comparison with sources](https://github.com/glincker/theauth-go/blob/main/docs/COMPARISON.md)
+- [Choosing theAuth](https://github.com/glincker/theauth-go/blob/main/docs/WHEN-NOT-TO-USE.md) and [comparison with sources](https://github.com/glincker/theauth-go/blob/main/docs/COMPARISON.md)
 - [CHANGELOG](https://github.com/glincker/theauth-go/blob/main/CHANGELOG.md)
 
 ## Examples
