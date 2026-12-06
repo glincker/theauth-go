@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+### Added
+
+- `theauth-go init` takes `--storage sqlite` and `--framework stdlib|chi|gin|echo|fiber`. Every scaffold guards `GET /me`, and the printed `go get` line pins versions that build together.
+- `skills/theauth-go/SKILL.md`, a copy of `llms.txt` for agent tools, and `context7.json`.
+
+### Fixed
+
+- The MySQL `.env.example` quotes the DSN, so a shell can load the file.
+
 ### Changed
 
 - Repository layout: root files are merged and account features moved into `internal/`; the exported API is unchanged. Examples are consolidated and the single provider OAuth examples are removed. Git hooks moved to `scripts/githooks/`, so rerun `sh scripts/install-hooks.sh` in existing clones.

@@ -10,7 +10,7 @@ Feature guides for the OAuth server, agents and shared state are kept here until
 
 Running it:
 
-- [dev-mode.md](dev-mode.md): `go run .../cmd/theauth-dev@latest` starts a seeded in-memory server and walks through an agent, a delegation, an allowed and a denied tool call, and a verified audit chain.
+- [dev-mode.md](dev-mode.md): `theauth-dev` starts a seeded in-memory server and walks through an agent, a delegation, an allowed and a denied tool call, and a verified audit chain.
 - [mcpresource-step-up.md](mcpresource-step-up.md): step-up (RFC 9470) and sender constrained tokens (DPoP RFC 9449, mTLS RFC 8705) on the Go resource server.
 - [mcp-oauth-sqlite.md](mcp-oauth-sqlite.md): the OAuth 2.1 authorization server on SQLite for an MCP server, including mounting under a path prefix and revocation with `mcpresource`.
 - [approvals.md](approvals.md): HTTP inbox to list, approve and deny agent tool approvals with four-eyes and audit.

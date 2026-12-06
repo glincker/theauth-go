@@ -1,0 +1,15 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "theauth-go",
+  "description": "Go authentication library that runs inside your net/http or chi app: sign-in, sessions, passkeys, TOTP, an OAuth 2.1 authorization server and MCP authorization.",
+  "folders": ["docs", "examples"],
+  "excludeFolders": ["**/testdata", "**/internal"],
+  "excludeFiles": ["release-notes-v2.6.0.md", "release-notes-v2.7.1.md"],
+  "rules": [
+    "The module path is github.com/glincker/theauth-go/v2 and needs Go 1.26 or newer.",
+    "Create one instance with theauth.New at startup and call Close on shutdown.",
+    "storage/memory and email.Noop are for development only.",
+    "Mount a.Handler() on net/http or call a.Mount(r) on a chi router, and guard routes with a.RequireAuth().",
+    "Never log session cookies, tokens, DPoP proofs, client secrets or Config.EncryptionKey."
+  ]
+}

@@ -34,6 +34,49 @@ func TestAssistantDocsAreCopiesOfLLMSTxt(t *testing.T) {
 	}
 }
 
+// skills/theauth-go/SKILL.md is llms.txt behind a front matter block naming the skill.
+func TestAgentSkillIsDerivedFromLLMSTxt(t *testing.T) {
+	want, err := os.ReadFile("../llms.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../skills/theauth-go/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)\A---\nname: theauth-go\ndescription: [^\n]{40,1000}\n---\n\n(.*)\z`).FindSubmatch(got)
+	if m == nil {
+		t.Fatal("SKILL.md must start with front matter holding name: theauth-go and a one line description")
+	}
+	if !bytes.Equal(m[1], want) {
+		t.Error("SKILL.md body differs from llms.txt: copy llms.txt below the front matter")
+	}
+}
+
+// Context7 reads context7.json from the default branch; a folder it names must exist.
+func TestContext7Config(t *testing.T) {
+	b, err := os.ReadFile("../context7.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Title       string   `json:"projectTitle"`
+		Description string   `json:"description"`
+		Folders     []string `json:"folders"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Title == "" || len(cfg.Description) < 10 || len(cfg.Description) > 500 || len(cfg.Folders) == 0 {
+		t.Errorf("title, description (10 to 500 characters) and folders are required: %+v", cfg)
+	}
+	for _, f := range cfg.Folders {
+		if st, err := os.Stat(filepath.Join("..", f)); err != nil || !st.IsDir() {
+			t.Errorf("context7.json names a missing folder: %s", f)
+		}
+	}
+}
+
 // The first Go program in README.md and in llms.txt must compile against this tree. The file
 // is supplied through a build overlay, so nothing is written into the repository.
 func TestQuickStartsCompile(t *testing.T) {
