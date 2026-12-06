@@ -219,3 +219,37 @@ func TestAdminAPISuperAdminSessionNeedsSuperAdmin(t *testing.T) {
 		t.Fatalf("revoke a super_admin session as a delegate: status %d, want 403: %s", resp.StatusCode, out)
 	}
 }
+
+func TestAdminAPICannotRemoveOrRoleChangeASuperAdmin(t *testing.T) {
+	fx := newAdminFixture(t)
+	delegate(t, fx)
+	ctx := t.Context()
+	sup, err := fx.store.RoleByOrgAndName(ctx, nil, theauth.SystemRoleSuperAdmin)
+	if err != nil {
+		s2, ierr := fx.store.InsertRole(ctx, theauth.Role{ID: internalulid.New(), Name: theauth.SystemRoleSuperAdmin})
+		if ierr != nil {
+			t.Fatalf("insert super_admin role: %v", ierr)
+		}
+		sup = &s2
+	}
+	target, err := fx.store.CreateUser(ctx, theauth.User{ID: internalulid.New(), Email: "root@example.test"})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := fx.store.UpsertOrganizationMember(ctx, theauth.OrganizationMember{OrganizationID: fx.orgID, UserID: target.ID, Role: theauth.OrgRoleMember}); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+	if err := fx.store.GrantUserRole(ctx, theauth.UserRole{UserID: target.ID, RoleID: sup.ID}); err != nil {
+		t.Fatalf("grant super_admin: %v", err)
+	}
+	base := "/admin/v1/organizations/" + fx.orgID.String() + "/users/" + target.ID.String()
+	if resp, out := fx.do(t, "DELETE", base, fx.memberTok, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("remove a super_admin as a delegate: status %d, want 403: %s", resp.StatusCode, out)
+	}
+	if resp, out := fx.do(t, "PATCH", base, fx.memberTok, map[string]any{"roleIds": []string{}}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("change a super_admin's roles as a delegate: status %d, want 403: %s", resp.StatusCode, out)
+	}
+	if _, err := fx.store.OrganizationMemberRole(ctx, fx.orgID, target.ID); err != nil {
+		t.Fatalf("membership after refusals: %v", err)
+	}
+}

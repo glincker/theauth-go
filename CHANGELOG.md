@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Permission checks (`HasPermission`, `RequirePermission`) now require the user to be a member of the organization. Add the member before granting a role, or the check returns false.
+- `UpdateSAMLConnection` returns `ErrNotFound` when the organization in the input differs from the stored one. Custom stores that implement `SAMLConnectionOrgStorage` or `SCIMTokenOrgStorage` get the scoped update and revoke.
+- `RemoveOrganizationMember` also revokes the member's organization roles and clears their active organization on sessions.
+- Introspection reports a token inactive when the subject user no longer exists. Custom stores must return a zero account state, not `ErrNotFound`, for a user without a state row.
+- The admin API applies the caller's own permissions as a ceiling to invites, role changes, removals and forced password resets. Owners and super_admins are exempt. Only a super_admin can change or remove a super_admin.
+
 ## [2.14.0] - 2026-12-05
 
 ### Dependencies

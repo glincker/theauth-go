@@ -499,6 +499,10 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request) {
 
 // roleChanges validates the wanted role set and returns what to grant and revoke. It writes the refusal.
 func (h *Handler) roleChanges(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, roleIDs []string) (grant, revoke []models.ULID, ok bool) {
+	if !h.isSuperAdmin(r) && h.userHoldsSuperAdmin(r, userID) {
+		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "only a super_admin can change a super_admin", "")
+		return nil, nil, false
+	}
 	current, err := h.storage.RolesForUser(r.Context(), userID, &orgID)
 	if err != nil {
 		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
@@ -759,6 +763,10 @@ func (h *Handler) removeUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return
+	}
+	if !h.isSuperAdmin(r) && h.userHoldsSuperAdmin(r, userID) {
+		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "only a super_admin can remove a super_admin", "")
 		return
 	}
 	if role == models.OrgRoleOwner && !h.mayRemoveOwner(w, r, orgID) {
