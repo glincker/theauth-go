@@ -1,6 +1,7 @@
 package integration
 
 import (
+	internalulid "github.com/glincker/theauth-go/v2/internal/ulid"
 	"github.com/glincker/theauth-go/v2/storage/memory"
 	"net/http"
 	"slices"
@@ -168,5 +169,53 @@ func TestAdminAPIOwnerRemovesMemberHoldingAppPermission(t *testing.T) {
 	resp, body := fx.do(t, "DELETE", path, fx.ownerTok, nil)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("owner removes member: status %d, want 204: %s", resp.StatusCode, body)
+	}
+}
+
+func TestAdminAPIForcedResetFollowsTheCeiling(t *testing.T) {
+	fx := newAdminFixtureWithStorage(t, func(s *memory.Store) theauth.Storage { return s }, func(c *theauth.Config) { c.AccountState = true })
+	delegate(t, fx)
+	base := "/admin/v1/organizations/" + fx.orgID.String() + "/users/"
+	body := map[string]any{"mustChangePassword": true}
+
+	resp, out := fx.do(t, "PATCH", base+fx.ownerUser.ID.String(), fx.memberTok, body)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("delegate forces a reset on a wider user: status %d, want 403: %s", resp.StatusCode, out)
+	}
+	resp, out = fx.do(t, "PATCH", base+fx.memberUser.ID.String(), fx.ownerTok, body)
+	if resp.StatusCode >= 300 {
+		t.Fatalf("owner forces a reset on a narrower user: status %d: %s", resp.StatusCode, out)
+	}
+}
+
+func TestAdminAPISuperAdminSessionNeedsSuperAdmin(t *testing.T) {
+	fx := newAdminFixture(t)
+	delegate(t, fx)
+	ctx := t.Context()
+	killer, err := fx.auth.CreateRole(ctx, fx.orgID, "session-killer", "", []string{theauth.PermissionSessionsRevoke, theauth.PermissionUsersRead})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	if err := fx.auth.GrantRole(ctx, fx.ownerUser.ID, fx.memberUser.ID, killer.ID); err != nil {
+		t.Fatalf("grant role: %v", err)
+	}
+	sup, err := fx.store.RoleByOrgAndName(ctx, nil, theauth.SystemRoleSuperAdmin)
+	if err != nil {
+		sup2, ierr := fx.store.InsertRole(ctx, theauth.Role{ID: internalulid.New(), Name: theauth.SystemRoleSuperAdmin})
+		if ierr != nil {
+			t.Fatalf("insert super_admin role: %v", ierr)
+		}
+		sup = &sup2
+	}
+	if err := fx.store.GrantUserRole(ctx, theauth.UserRole{UserID: fx.ownerUser.ID, RoleID: sup.ID}); err != nil {
+		t.Fatalf("grant super_admin: %v", err)
+	}
+	sessions, err := fx.store.ListUserSessions(ctx, fx.ownerUser.ID)
+	if err != nil || len(sessions) == 0 {
+		t.Fatalf("owner sessions: %v %d", err, len(sessions))
+	}
+	resp, out := fx.do(t, "DELETE", "/admin/v1/organizations/"+fx.orgID.String()+"/sessions/"+sessions[0].ID.String(), fx.memberTok, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("revoke a super_admin session as a delegate: status %d, want 403: %s", resp.StatusCode, out)
 	}
 }

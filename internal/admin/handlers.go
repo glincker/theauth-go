@@ -468,7 +468,7 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !h.applyLifecycle(w, r, userID, body.MustChangePassword, body.Disabled) {
+	if !h.applyLifecycle(w, r, orgID, userID, body.MustChangePassword, body.Disabled) {
 		return
 	}
 	for _, id := range grant {
@@ -621,9 +621,43 @@ func (h *Handler) isSuperAdmin(r *http.Request) bool {
 	return false
 }
 
+// mayForceReset passes super_admin, an owner of orgID, or a caller whose permissions cover the target's.
+// Only super_admin may act on a super_admin. It writes the refusal.
+func (h *Handler) mayForceReset(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
+	if h.isSuperAdmin(r) {
+		return true
+	}
+	if h.userHoldsSuperAdmin(r, userID) {
+		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "only a super_admin can change a super_admin", "")
+		return false
+	}
+	if h.callerOwnsOrg(r, orgID) {
+		return true
+	}
+	perms, err := h.storage.PermissionsForUser(r.Context(), userID, &orgID)
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return false
+	}
+	return h.withinCeiling(w, r, orgID, perms)
+}
+
+func (h *Handler) userHoldsSuperAdmin(r *http.Request, userID models.ULID) bool {
+	roles, err := h.storage.RolesForUser(r.Context(), userID, nil)
+	if err != nil {
+		return true // fail closed: treat an unreadable target as protected
+	}
+	for _, role := range roles {
+		if role.Name == models.SystemRoleSuperAdmin {
+			return true
+		}
+	}
+	return false
+}
+
 // applyLifecycle applies the optional mustChangePassword and disabled fields
 // of a PATCH body. It writes the error response and returns false on failure.
-func (h *Handler) applyLifecycle(w http.ResponseWriter, r *http.Request, userID models.ULID, must, disabled *bool) bool {
+func (h *Handler) applyLifecycle(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, must, disabled *bool) bool {
 	if must == nil && disabled == nil {
 		return true
 	}
@@ -637,6 +671,10 @@ func (h *Handler) applyLifecycle(w http.ResponseWriter, r *http.Request, userID 
 	}
 	ctx := r.Context()
 	if must != nil {
+		// Forcing a reset locks the account out everywhere, so it passes the same ceiling as a role change.
+		if !h.mayForceReset(w, r, orgID, userID) {
+			return false
+		}
 		if err := h.lifecycle.SetMustChangePassword(ctx, userID, *must); err != nil {
 			h.lifecycleError(w, err)
 			return false
@@ -840,6 +878,10 @@ func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !h.userInOrg(w, r, sess.UserID) {
+			return
+		}
+		if h.userHoldsSuperAdmin(r, sess.UserID) {
+			admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "only a super_admin can revoke a super_admin session", "")
 			return
 		}
 	}
