@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"github.com/glincker/theauth-go/v2/storage/memory"
 	"net/http"
 	"slices"
 	"testing"
@@ -146,5 +147,26 @@ func TestAdminAPICannotRemoveAMemberWhoHoldsMore(t *testing.T) {
 	resp, body = fx.do(t, "DELETE", base+fx.memberUser.ID.String(), fx.ownerTok, nil)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("remove a narrower member: status %d: %s", resp.StatusCode, body)
+	}
+}
+
+func TestAdminAPIOwnerRemovesMemberHoldingAppPermission(t *testing.T) {
+	fx := newAdminFixtureWithStorage(t, func(s *memory.Store) theauth.Storage { return s }, func(c *theauth.Config) {
+		c.RBAC.Permissions = []theauth.Permission{{Name: "docs:write"}}
+	})
+	if err := fx.store.UpsertOrganizationMember(t.Context(), theauth.OrganizationMember{OrganizationID: fx.orgID, UserID: fx.ownerUser.ID, Role: theauth.OrgRoleOwner}); err != nil {
+		t.Fatalf("make owner an org owner: %v", err)
+	}
+	role, err := fx.auth.CreateRole(t.Context(), fx.orgID, "editor", "", []string{"docs:write"})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	if err := fx.auth.GrantRole(t.Context(), fx.ownerUser.ID, fx.memberUser.ID, role.ID); err != nil {
+		t.Fatalf("grant role: %v", err)
+	}
+	path := "/admin/v1/organizations/" + fx.orgID.String() + "/users/" + fx.memberUser.ID.String()
+	resp, body := fx.do(t, "DELETE", path, fx.ownerTok, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("owner removes member: status %d, want 204: %s", resp.StatusCode, body)
 	}
 }

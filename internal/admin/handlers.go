@@ -718,13 +718,16 @@ func (h *Handler) removeUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Removal takes away the member's permissions, so it passes the same ceiling as revoking them.
-	perms, err := h.storage.PermissionsForUser(r.Context(), userID, &orgID)
-	if err != nil {
-		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
-		return
-	}
-	if !h.withinCeiling(w, r, orgID, perms) {
-		return
+	// An org owner may remove any member, as on the organizations route, so the ceiling applies to other callers.
+	if !h.callerOwnsOrg(r, orgID) {
+		perms, err := h.storage.PermissionsForUser(r.Context(), userID, &orgID)
+		if err != nil {
+			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+			return
+		}
+		if !h.withinCeiling(w, r, orgID, perms) {
+			return
+		}
 	}
 	if err := h.removeMember(r.Context(), orgID, userID, role); err != nil {
 		if errors.Is(err, models.ErrLastOwner) {
@@ -742,6 +745,19 @@ func (h *Handler) removeUser(w http.ResponseWriter, r *http.Request) {
 		"org_id": orgID.String(),
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// callerOwnsOrg reports whether the caller is super_admin or an owner of orgID, without writing a response.
+func (h *Handler) callerOwnsOrg(r *http.Request, orgID models.ULID) bool {
+	if h.isSuperAdmin(r) {
+		return true
+	}
+	actor, _ := h.userFromCtx(r)
+	if actor == nil {
+		return false
+	}
+	role, err := h.storage.OrganizationMemberRole(r.Context(), orgID, actor.ID)
+	return err == nil && role == models.OrgRoleOwner
 }
 
 // mayRemoveOwner passes super_admin or an owner of orgID. It writes the refusal.
