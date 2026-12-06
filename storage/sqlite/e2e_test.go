@@ -194,6 +194,8 @@ func TestEnterpriseEndToEnd(t *testing.T) {
 		SPEntityID:     "https://sp.e2e.test/saml",
 		SPACSURL:       "https://sp.e2e.test/auth/saml/acs",
 		AttributeMap:   theauth.DefaultSAMLAttributeMap(),
+		// The test identity provider sends unsolicited responses.
+		AllowIDPInitiated: true,
 	})
 	if err != nil {
 		t.Fatalf("CreateSAMLConnection: %v", err)

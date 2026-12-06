@@ -55,13 +55,13 @@ func (s *stubConnectionService) Update(_ context.Context, id models.ULID, in han
 	return s.conn, nil
 }
 
-func (s *stubConnectionService) Delete(_ context.Context, _ models.ULID) error {
+func (s *stubConnectionService) Delete(_ context.Context, _, _ models.ULID) error {
 	s.deleted = true
 	return s.err
 }
 
 func (s *stubConnectionService) ByID(_ context.Context, _ models.ULID) (*models.SAMLConnection, error) {
-	if s.err != nil {
+	if s.err != nil && s.conn.ID == (models.ULID{}) {
 		return nil, s.err
 	}
 	c := s.conn
@@ -406,7 +406,7 @@ func TestCRUDUpdate_BadJSON(t *testing.T) {
 // TestCRUDUpdate_ServiceError verifies that a service error returns 400.
 func TestCRUDUpdate_ServiceError(t *testing.T) {
 	orgID := ulid.New()
-	svc := &stubConnectionService{err: errStub}
+	svc := &stubConnectionService{conn: minimalConn(orgID), err: errStub}
 	user := &models.User{ID: ulid.New()}
 	srv := buildCRUDRouter(svc, true, user)
 	defer srv.Close()

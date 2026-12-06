@@ -24,8 +24,8 @@ func (s *Store) InsertSAMLConnection(ctx context.Context, c theauth.SAMLConnecti
 	_, err = s.db.ExecContext(ctx, `
 INSERT INTO saml_connections
     (id, organization_id, idp_entity_id, idp_sso_url, idp_x509_cert,
-     sp_entity_id, sp_acs_url, attribute_map, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     sp_entity_id, sp_acs_url, attribute_map, created_at, updated_at, allow_idp_initiated)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ulidToBytes(c.ID),
 		ulidToBytes(c.OrganizationID),
 		c.IdPEntityID,
@@ -36,6 +36,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		attrMap,
 		timeUTCOrNow(c.CreatedAt),
 		timeUTCOrNow(c.UpdatedAt),
+		c.AllowIDPInitiated,
 	)
 	if err != nil {
 		return theauth.SAMLConnection{}, err
@@ -59,12 +60,12 @@ func (s *Store) UpdateSAMLConnectionRow(ctx context.Context, c theauth.SAMLConne
 UPDATE saml_connections SET
     idp_entity_id = ?, idp_sso_url = ?, idp_x509_cert = ?,
     sp_entity_id = ?, sp_acs_url = ?,
-    attribute_map = ?, updated_at = ?
-WHERE id = ?`,
+    attribute_map = ?, updated_at = ?, allow_idp_initiated = ?
+WHERE id = ? AND organization_id = ?`,
 		c.IdPEntityID, c.IdPSSOURL, c.IdPX509Cert,
 		c.SPEntityID, c.SPACSURL,
-		attrMap, timeUTC(time.Now()),
-		ulidToBytes(c.ID),
+		attrMap, timeUTC(time.Now()), c.AllowIDPInitiated,
+		ulidToBytes(c.ID), ulidToBytes(c.OrganizationID),
 	)
 	if err != nil {
 		return err
@@ -89,10 +90,25 @@ func (s *Store) DeleteSAMLConnection(ctx context.Context, id theauth.ULID) error
 	return nil
 }
 
+// DeleteSAMLConnectionInOrg removes the connection only when it belongs to orgID.
+func (s *Store) DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id theauth.ULID) error {
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM saml_connections WHERE id = ? AND organization_id = ?`,
+		ulidToBytes(id), ulidToBytes(orgID))
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) SAMLConnectionByID(ctx context.Context, id theauth.ULID) (*theauth.SAMLConnection, error) {
 	row := s.db.QueryRowContext(ctx, `
 SELECT id, organization_id, idp_entity_id, idp_sso_url, idp_x509_cert,
-       sp_entity_id, sp_acs_url, attribute_map, created_at, updated_at
+       sp_entity_id, sp_acs_url, attribute_map, created_at, updated_at, allow_idp_initiated
 FROM saml_connections WHERE id = ?`, ulidToBytes(id))
 	c, err := scanSAMLConnection(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -107,7 +123,7 @@ FROM saml_connections WHERE id = ?`, ulidToBytes(id))
 func (s *Store) SAMLConnectionsByOrg(ctx context.Context, orgID theauth.ULID) ([]theauth.SAMLConnection, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, organization_id, idp_entity_id, idp_sso_url, idp_x509_cert,
-       sp_entity_id, sp_acs_url, attribute_map, created_at, updated_at
+       sp_entity_id, sp_acs_url, attribute_map, created_at, updated_at, allow_idp_initiated
 FROM saml_connections WHERE organization_id = ? ORDER BY created_at ASC`, ulidToBytes(orgID))
 	if err != nil {
 		return nil, err
@@ -131,10 +147,11 @@ func scanSAMLConnection(row interface{ Scan(...interface{}) error }) (theauth.SA
 		spEntity, spAcs            string
 		attrMapJSON                []byte
 		createdAt, updatedAt       time.Time
+		idpInitiated               bool
 	)
 	if err := row.Scan(
 		&idB, &orgIDB, &idpEntity, &idpSSO, &idpCert,
-		&spEntity, &spAcs, &attrMapJSON, &createdAt, &updatedAt,
+		&spEntity, &spAcs, &attrMapJSON, &createdAt, &updatedAt, &idpInitiated,
 	); err != nil {
 		return theauth.SAMLConnection{}, err
 	}
@@ -143,16 +160,17 @@ func scanSAMLConnection(row interface{ Scan(...interface{}) error }) (theauth.SA
 		_ = json.Unmarshal(attrMapJSON, &attrMap)
 	}
 	return theauth.SAMLConnection{
-		ID:             bytesToULID(idB),
-		OrganizationID: bytesToULID(orgIDB),
-		IdPEntityID:    idpEntity,
-		IdPSSOURL:      idpSSO,
-		IdPX509Cert:    idpCert,
-		SPEntityID:     spEntity,
-		SPACSURL:       spAcs,
-		AttributeMap:   attrMap,
-		CreatedAt:      createdAt.UTC(),
-		UpdatedAt:      updatedAt.UTC(),
+		AllowIDPInitiated: idpInitiated,
+		ID:                bytesToULID(idB),
+		OrganizationID:    bytesToULID(orgIDB),
+		IdPEntityID:       idpEntity,
+		IdPSSOURL:         idpSSO,
+		IdPX509Cert:       idpCert,
+		SPEntityID:        spEntity,
+		SPACSURL:          spAcs,
+		AttributeMap:      attrMap,
+		CreatedAt:         createdAt.UTC(),
+		UpdatedAt:         updatedAt.UTC(),
 	}, nil
 }
 

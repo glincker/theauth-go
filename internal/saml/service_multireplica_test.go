@@ -97,6 +97,8 @@ func setupReplicas(t *testing.T, shared bool) (a, b *theauth.TheAuth, conn theau
 		SPEntityID:     "https://sp.example.test/saml",
 		SPACSURL:       "https://sp.example.test/auth/saml/acs",
 		AttributeMap:   theauth.DefaultSAMLAttributeMap(),
+
+		AllowIDPInitiated: true,
 	})
 	if err != nil {
 		t.Fatal(err)

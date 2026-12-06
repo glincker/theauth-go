@@ -52,6 +52,8 @@ func seedSAMLConnection(t *testing.T, a *theauth.TheAuth, store *memory.Store) (
 		SPEntityID:     "https://sp.example.test/saml",
 		SPACSURL:       "https://sp.example.test/auth/saml/acs",
 		AttributeMap:   theauth.DefaultSAMLAttributeMap(),
+
+		AllowIDPInitiated: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +86,9 @@ func TestSAMLFindOrCreate_NewUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user.EmailVerifiedAt == nil {
-		t.Fatal("expected email verified on SAML-created user")
+	// No verified SSO domain, so the IdP's word does not verify the address.
+	if user.EmailVerifiedAt != nil {
+		t.Fatal("SAML-created user must stay unverified without a proven domain")
 	}
 	if _, err := store.OrganizationMemberRole(context.Background(), conn.OrganizationID, user.ID); err != nil {
 		t.Fatalf("user not added to org: %v", err)

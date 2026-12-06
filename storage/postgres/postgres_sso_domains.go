@@ -62,6 +62,9 @@ func (s *Store) CreateSSODomain(ctx context.Context, d theauth.SSODomain) error 
 	if isUniqueViolation(err, "uq_sso_domains_connection_domain") {
 		return theauth.ErrSSODomainExists
 	}
+	if isUniqueViolation(err, "uq_sso_domains_verified") {
+		return theauth.ErrSSODomainTaken
+	}
 	if err != nil {
 		return fmt.Errorf("postgres: create sso domain: %w", err)
 	}

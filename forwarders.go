@@ -878,6 +878,11 @@ type SAMLConnectionInput struct {
 	SPEntityID     string
 	SPACSURL       string
 	AttributeMap   SAMLAttributeMap
+	// AllowIDPInitiated accepts sign-ins started at the identity provider. Off by default, and an
+	// update that leaves it false turns it off.
+	//
+	// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+	AllowIDPInitiated bool
 }
 
 func (in SAMLConnectionInput) toInternal() internalsaml.SAMLConnectionInput {
@@ -889,6 +894,8 @@ func (in SAMLConnectionInput) toInternal() internalsaml.SAMLConnectionInput {
 		SPEntityID:     in.SPEntityID,
 		SPACSURL:       in.SPACSURL,
 		AttributeMap:   in.AttributeMap,
+
+		AllowIDPInitiated: in.AllowIDPInitiated,
 	}
 }
 

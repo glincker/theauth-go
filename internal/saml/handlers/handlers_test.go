@@ -418,6 +418,8 @@ func TestHandleACS_SignedResponseIntegration(t *testing.T) {
 		IdPX509Cert: samltest.IdPCertPEM(),
 		SPEntityID:  spEntityID,
 		SPACSURL:    spACSURL,
+
+		AllowIDPInitiated: true,
 		AttributeMap: models.SAMLAttributeMap{
 			Email:      "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
 			GivenName:  "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname",
@@ -496,6 +498,8 @@ func TestHandleACS_UnsignedResponseIntegration(t *testing.T) {
 		IdPX509Cert: samltest.IdPCertPEM(),
 		SPEntityID:  spEntityID,
 		SPACSURL:    spACSURL,
+
+		AllowIDPInitiated: true,
 		AttributeMap: models.SAMLAttributeMap{
 			Email: "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
 		},
@@ -552,6 +556,8 @@ func TestHandleACS_ExpiredNotOnOrAfterIntegration(t *testing.T) {
 		IdPX509Cert: samltest.IdPCertPEM(),
 		SPEntityID:  spEntityID,
 		SPACSURL:    spACSURL,
+
+		AllowIDPInitiated: true,
 		AttributeMap: models.SAMLAttributeMap{
 			Email: "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
 		},
@@ -610,6 +616,8 @@ func TestHandleACS_WrongAudienceIntegration(t *testing.T) {
 		IdPX509Cert: samltest.IdPCertPEM(),
 		SPEntityID:  spEntityID,
 		SPACSURL:    spACSURL,
+
+		AllowIDPInitiated: true,
 		AttributeMap: models.SAMLAttributeMap{
 			Email: "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
 		},

@@ -276,7 +276,7 @@ func (s *Store) UpdateSAMLConnectionRow(_ context.Context, c theauth.SAMLConnect
 	defer s.mu.Unlock()
 	v := s.ensureV07()
 	existing, ok := v.samlConnections[c.ID]
-	if !ok {
+	if !ok || existing.OrganizationID != c.OrganizationID {
 		return storage.ErrNotFound
 	}
 	c.CreatedAt = existing.CreatedAt
@@ -292,6 +292,23 @@ func (s *Store) DeleteSAMLConnection(_ context.Context, id theauth.ULID) error {
 	if _, ok := v.samlConnections[id]; !ok {
 		return storage.ErrNotFound
 	}
+	s.deleteSAMLConnectionLocked(v, id)
+	return nil
+}
+
+// DeleteSAMLConnectionInOrg removes the connection only when it belongs to orgID.
+func (s *Store) DeleteSAMLConnectionInOrg(_ context.Context, orgID, id theauth.ULID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.ensureV07()
+	if c, ok := v.samlConnections[id]; !ok || c.OrganizationID != orgID {
+		return storage.ErrNotFound
+	}
+	s.deleteSAMLConnectionLocked(v, id)
+	return nil
+}
+
+func (s *Store) deleteSAMLConnectionLocked(v *v07State, id theauth.ULID) {
 	delete(v.samlConnections, id)
 	s.dropSSODomains(id)
 	for identID, ident := range v.samlIdentities {
@@ -299,7 +316,6 @@ func (s *Store) DeleteSAMLConnection(_ context.Context, id theauth.ULID) error {
 			delete(v.samlIdentities, identID)
 		}
 	}
-	return nil
 }
 
 func (s *Store) SAMLConnectionByID(_ context.Context, id theauth.ULID) (*theauth.SAMLConnection, error) {
@@ -418,6 +434,21 @@ func (s *Store) SCIMTokensByOrg(_ context.Context, orgID theauth.ULID) ([]theaut
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+// RevokeSCIMTokenInOrg revokes the token only when it belongs to orgID.
+func (s *Store) RevokeSCIMTokenInOrg(_ context.Context, orgID, id theauth.ULID, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.ensureV07()
+	t, ok := v.scimTokens[id]
+	if !ok || t.OrganizationID != orgID {
+		return storage.ErrNotFound
+	}
+	tt := at
+	t.RevokedAt = &tt
+	v.scimTokens[id] = t
+	return nil
 }
 
 func (s *Store) RevokeSCIMTokenByID(_ context.Context, id theauth.ULID, at time.Time) error {

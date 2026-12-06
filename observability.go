@@ -364,7 +364,7 @@ func (a *TheAuth) gatherDoctorInput(ctx context.Context, now time.Time) doctor.I
 	if ec := cfg.EmailChange; ec != nil {
 		in.EmailChangeEnabled = true
 		_, in.EmailChangeUndeliverable = cfg.EmailSender.(email.Noop)
-		in.EmailChangeNoForcedReset = !ec.DisableOldAddressNotice && !cfg.AccountState
+		in.EmailChangeNoForcedReset = !ec.DisableOldAddressNotice && !cfg.AccountState && cfg.SCIM == nil
 	}
 	if sd := cfg.SSODomains; sd != nil {
 		in.SSODomainsEnabled, in.SSODomainsRequireVerified = true, sd.RequireVerified

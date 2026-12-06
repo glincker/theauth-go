@@ -100,6 +100,8 @@ type SAMLConnectionInput struct {
 	SPEntityID     string
 	SPACSURL       string
 	AttributeMap   models.SAMLAttributeMap
+
+	AllowIDPInitiated bool
 }
 
 // Sentinels re-exported via root errors.go.
@@ -125,6 +127,10 @@ type Service struct {
 	auditEm  audit.Emitter
 	cfg      *Config
 	reserved func(ctx context.Context, email string) (bool, error)
+	// proof nil means no asserted address counts as verified.
+	proof EmailProof
+	// orgDeleter is nil when the store has no scoped delete.
+	orgDeleter OrgDeleter
 
 	// tracker holds outstanding AuthnRequest ids and seen assertion ids.
 	tracker RequestTracker
@@ -228,6 +234,8 @@ func (s *Service) CreateConnection(ctx context.Context, in SAMLConnectionInput) 
 		SPEntityID:     in.SPEntityID,
 		SPACSURL:       in.SPACSURL,
 		AttributeMap:   in.AttributeMap,
+
+		AllowIDPInitiated: in.AllowIDPInitiated,
 	}
 	return s.storage.InsertSAMLConnection(ctx, c)
 }
@@ -240,6 +248,10 @@ func (s *Service) UpdateConnection(ctx context.Context, id models.ULID, in SAMLC
 	if err := validateInput(&in); err != nil {
 		return models.SAMLConnection{}, err
 	}
+	// Checked here too because a custom store may key the write by id alone.
+	if _, err := s.connectionInOrg(ctx, in.OrganizationID, id); err != nil {
+		return models.SAMLConnection{}, err
+	}
 	c := models.SAMLConnection{
 		ID:             id,
 		OrganizationID: in.OrganizationID,
@@ -249,6 +261,8 @@ func (s *Service) UpdateConnection(ctx context.Context, id models.ULID, in SAMLC
 		SPEntityID:     in.SPEntityID,
 		SPACSURL:       in.SPACSURL,
 		AttributeMap:   in.AttributeMap,
+
+		AllowIDPInitiated: in.AllowIDPInitiated,
 	}
 	if err := s.storage.UpdateSAMLConnectionRow(ctx, c); err != nil {
 		return models.SAMLConnection{}, err
@@ -263,6 +277,36 @@ func (s *Service) UpdateConnection(ctx context.Context, id models.ULID, in SAMLC
 // DeleteConnection removes the connection + cascades its identities.
 func (s *Service) DeleteConnection(ctx context.Context, id models.ULID) error {
 	return s.storage.DeleteSAMLConnection(ctx, id)
+}
+
+// OrgDeleter is the optional store capability that deletes a connection within one organization.
+type OrgDeleter interface {
+	DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id models.ULID) error
+}
+
+// SetOrgDeleter installs the scoped delete. Without it the connection is read and checked first.
+func (s *Service) SetOrgDeleter(d OrgDeleter) { s.orgDeleter = d }
+
+// DeleteConnectionInOrg removes the connection only when it belongs to orgID.
+func (s *Service) DeleteConnectionInOrg(ctx context.Context, orgID, id models.ULID) error {
+	if s.orgDeleter != nil {
+		return s.orgDeleter.DeleteSAMLConnectionInOrg(ctx, orgID, id)
+	}
+	if _, err := s.connectionInOrg(ctx, orgID, id); err != nil {
+		return err
+	}
+	return s.storage.DeleteSAMLConnection(ctx, id)
+}
+
+func (s *Service) connectionInOrg(ctx context.Context, orgID, id models.ULID) (*models.SAMLConnection, error) {
+	c, err := s.storage.SAMLConnectionByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.OrganizationID != orgID {
+		return nil, models.ErrStorageNotFound
+	}
+	return c, nil
 }
 
 // ConnectionByID looks up one connection.
@@ -339,6 +383,11 @@ func (s *Service) FinishLogin(ctx context.Context, connectionID models.ULID, sam
 	assertion, err := sp.ParseXMLResponse(rawBytes, claimedRequestIDs(rawBytes), *acsURL)
 	if err != nil {
 		return "", models.Session{}, false, errors.Join(ErrSAMLInvalidAssertion, err)
+	}
+
+	// Judged on the signed assertion; enforceReplay then proves the request it names was ours.
+	if !conn.AllowIDPInitiated && !answersRequest(assertion) {
+		return "", models.Session{}, false, errors.Join(ErrSAMLInvalidAssertion, errors.New("IdP-initiated sign-in is not enabled for this connection"))
 	}
 
 	if err := s.enforceReplay(ctx, connectionID.String(), assertion); err != nil {
@@ -459,7 +508,7 @@ func (s *Service) serviceProviderFor(conn *models.SAMLConnection) (*saml.Service
 		MetadataURL:       mdURL,
 		AcsURL:            *acsURL,
 		IDPMetadata:       idpMD,
-		AllowIDPInitiated: true,
+		AllowIDPInitiated: conn.AllowIDPInitiated,
 		SignatureMethod:   signatureRSASHA256,
 	}
 	return sp, nil
@@ -647,6 +696,12 @@ func isNameChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.'
 }
 
+// EmailProof reports whether an address asserted for orgID counts as verified.
+type EmailProof func(ctx context.Context, orgID models.ULID, email string) (bool, error)
+
+// SetEmailProof installs the check behind a new account's verified flag.
+func (s *Service) SetEmailProof(p EmailProof) { s.proof = p }
+
 // findOrCreateUser resolves the find-or-create cascade documented in
 // section 8 of the v0.7 spec.
 func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnection, assertion *saml.Assertion, mapped mappedAttrs) (models.User, bool, error) {
@@ -717,7 +772,16 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 		}
 	}
 	now := time.Now()
-	verified := now
+	var verified *time.Time
+	if s.proof != nil {
+		proven, err := s.proof(ctx, conn.OrganizationID, mapped.Email)
+		if err != nil {
+			return models.User{}, false, err
+		}
+		if proven {
+			verified = &now
+		}
+	}
 	displayName := mapped.Name
 	if displayName == "" {
 		if mapped.GivenName != "" || mapped.FamilyName != "" {
@@ -734,7 +798,7 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 	u := models.User{
 		ID:              ulid.New(),
 		Email:           mapped.Email,
-		EmailVerifiedAt: &verified,
+		EmailVerifiedAt: verified,
 		Name:            displayName,
 		GivenName:       mapped.GivenName,
 		FamilyName:      mapped.FamilyName,
@@ -797,10 +861,23 @@ func (s *Service) requestTTL() time.Duration {
 	return 10 * time.Minute
 }
 
+// answersRequest reports whether the assertion names a request it responds to.
+func answersRequest(a *saml.Assertion) bool {
+	if a.Subject == nil {
+		return false
+	}
+	for _, sc := range a.Subject.SubjectConfirmations {
+		if sc.SubjectConfirmationData != nil && sc.SubjectConfirmationData.InResponseTo != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // enforceReplay rejects an assertion whose InResponseTo was not issued for
 // this connection or was already used, and an assertion id seen before. An
-// assertion with no InResponseTo is an IdP-initiated login and is allowed,
-// but its id is still one-time. Tracker failures fail closed.
+// assertion with no InResponseTo is an IdP-initiated login, which reaches here
+// only on a connection that allows it; its id is still one-time. Tracker failures fail closed.
 func (s *Service) enforceReplay(ctx context.Context, connID string, a *saml.Assertion) error {
 	if a.Subject != nil {
 		seen := map[string]bool{}

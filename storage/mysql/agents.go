@@ -125,6 +125,29 @@ func (s *Store) UpdateAgentStatus(ctx context.Context, id theauth.ULID, status s
 	return nil
 }
 
+// UpdateAgentStatusUnlessRevoked sets status unless the agent is revoked.
+func (s *Store) UpdateAgentStatusUnlessRevoked(ctx context.Context, id theauth.ULID, status string, _ time.Time) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE agents SET status = ? WHERE id = ? AND status <> ?`,
+		status, ulidToBytes(id), theauth.AgentStatusRevoked,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	// MySQL reports no affected row for an unchanged status too, so read it back.
+	a, err := s.AgentByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if a.Status == theauth.AgentStatusRevoked {
+		return theauth.ErrAgentInactive
+	}
+	return nil
+}
+
 func (s *Store) UpdateAgentExpiry(ctx context.Context, id theauth.ULID, expiresAt *time.Time) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE agents SET expires_at = ? WHERE id = ?`,
@@ -294,22 +317,8 @@ func (s *Store) InsertDelegationGrant(ctx context.Context, g theauth.DelegationG
 	}
 	scopeJSON, _ := json.Marshal(nilToEmptySlice(g.Scope))
 
-	// Check uniqueness on (user_id, agent_id, resource) - enforced at app layer
-	// since resource is TEXT and cannot be part of a MySQL unique index.
-	var existingID []byte
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id FROM delegation_grants WHERE user_id = ? AND agent_id = ? AND resource = ? AND revoked_at IS NULL`,
-		ulidToBytes(g.UserID), ulidToBytes(g.AgentID), g.Resource,
-	).Scan(&existingID)
-	if err == nil {
-		// Conflict: unique constraint violation.
-		return theauth.DelegationGrant{}, storage.ErrNotFound
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return theauth.DelegationGrant{}, err
-	}
-
-	_, err = s.db.ExecContext(ctx, `
+	// uq_delegation_grants_live refuses a second live grant for the tuple.
+	_, err := s.db.ExecContext(ctx, `
 INSERT INTO delegation_grants
     (id, user_id, agent_id, organization_id, scope_grant, resource,
      max_duration_seconds, created_at, expires_at)
@@ -324,6 +333,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		timeUTC(created),
 		timePtrToNull(g.ExpiresAt),
 	)
+	if isMySQL1062(err) {
+		return theauth.DelegationGrant{}, storage.ErrNotFound
+	}
 	if err != nil {
 		return theauth.DelegationGrant{}, err
 	}
@@ -352,7 +364,8 @@ func (s *Store) DelegationGrantByUserAgentResource(ctx context.Context, userID, 
 	g, err := scanDelegationGrant(s.db.QueryRowContext(ctx, `
 SELECT id, user_id, agent_id, organization_id, scope_grant, resource,
        max_duration_seconds, created_at, expires_at, revoked_at, revocation_note
-FROM delegation_grants WHERE user_id = ? AND agent_id = ? AND resource = ?`,
+FROM delegation_grants WHERE user_id = ? AND agent_id = ? AND resource = ?
+ORDER BY (revoked_at IS NULL) DESC, created_at DESC, id DESC LIMIT 1`,
 		ulidToBytes(userID), ulidToBytes(agentID), resource))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, storage.ErrNotFound
@@ -441,3 +454,5 @@ func scanDelegationGrant(row interface{ Scan(...interface{}) error }) (theauth.D
 		RevocationNote:     note,
 	}, nil
 }
+
+var _ theauth.AgentStatusGuardStorage = (*Store)(nil)

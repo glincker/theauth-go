@@ -164,6 +164,8 @@ type Config struct {
 	Signup              string
 	AllowedEmailDomains []string
 	InviteCheck         func(ctx context.Context, email string) (bool, error)
+	// RequireVerifiedLink refuses an email match on an account that never verified the address.
+	RequireVerifiedLink bool
 	// PathPrefix is the route prefix of the callback URI. Empty means "/auth".
 	PathPrefix string
 	// RedirectURI overrides the redirect URI built at Start. r is the
@@ -603,6 +605,9 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 		if err == nil && u != nil {
 			if !pu.EmailVerified {
 				return nil, 0, ErrUnverifiedEmailLink
+			}
+			if s.cfg.RequireVerifiedLink && u.EmailVerifiedAt == nil {
+				return nil, 0, fmt.Errorf("%w: the account has not verified the address", ErrUnverifiedEmailLink)
 			}
 			return u, foundByEmail, nil
 		}

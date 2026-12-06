@@ -157,6 +157,32 @@ func (s *Store) UpdateAgentStatus(ctx context.Context, id theauth.ULID, status s
 	return requireRows("update agent status", res)
 }
 
+// UpdateAgentStatusUnlessRevoked sets status unless the agent is revoked.
+func (s *Store) UpdateAgentStatusUnlessRevoked(ctx context.Context, id theauth.ULID, status string, _ time.Time) error {
+	const op = "update agent status"
+	switch status {
+	case theauth.AgentStatusActive, theauth.AgentStatusSuspended, theauth.AgentStatusRevoked:
+	default:
+		return fmt.Errorf("theauth sqlite: %s: invalid status %q", op, status)
+	}
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_agents SET status = ? WHERE id = ? AND status <> ?`),
+		status, idStr(id), theauth.AgentStatusRevoked)
+	if err != nil {
+		return wrap(op, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return wrap(op, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := s.AgentByID(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("theauth sqlite: %s: %w", op, theauth.ErrAgentInactive)
+}
+
 // UpdateAgentExpiry sets or clears (nil) the agent expiry.
 func (s *Store) UpdateAgentExpiry(ctx context.Context, id theauth.ULID, expiresAt *time.Time) error {
 	res, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_agents SET expires_at = ? WHERE id = ?`), toNullMicro(expiresAt), idStr(id))

@@ -281,6 +281,39 @@ func testSAML(t *testing.T, s EnterpriseSuiteStorage) {
 		ghost := conn
 		ghost.ID = newID()
 		wantNotFound(t, "update missing", s.UpdateSAMLConnectionRow(ctx, ghost))
+		other := mustOrg(t, s, "saml-other")
+		moved := conn
+		moved.OrganizationID, moved.IdPSSOURL = other.ID, "https://other.example/sso"
+		wantNotFound(t, "update under another organization", s.UpdateSAMLConnectionRow(ctx, moved))
+		got, _ = s.SAMLConnectionByID(ctx, conn.ID)
+		if got == nil || got.OrganizationID != conn.OrganizationID || got.IdPSSOURL != conn.IdPSSOURL {
+			t.Fatalf("connection changed by another organization: %+v", got)
+		}
+	})
+
+	t.Run("IdPInitiatedFlag", func(t *testing.T) {
+		got, err := s.SAMLConnectionByID(ctx, conn.ID)
+		if err != nil || got.AllowIDPInitiated {
+			t.Fatalf("default: %+v, %v", got, err)
+		}
+		for _, want := range []bool{true, false} {
+			c := *got
+			c.AllowIDPInitiated = want
+			if err := s.UpdateSAMLConnectionRow(ctx, c); err != nil {
+				t.Fatalf("UpdateSAMLConnectionRow: %v", err)
+			}
+			if got, err = s.SAMLConnectionByID(ctx, conn.ID); err != nil || got.AllowIDPInitiated != want {
+				t.Fatalf("AllowIDPInitiated = %+v, %v, want %v", got, err, want)
+			}
+		}
+		enabled, err := s.InsertSAMLConnection(ctx, theauth.SAMLConnection{
+			ID: newID(), OrganizationID: mustOrg(t, s, "saml-idp-initiated").ID, IdPEntityID: "https://idp.example/other",
+			IdPSSOURL: "https://idp.example/sso", IdPX509Cert: conn.IdPX509Cert, SPEntityID: "https://sp.example/meta",
+			SPACSURL: "https://sp.example/acs", AttributeMap: am, CreatedAt: now, UpdatedAt: now, AllowIDPInitiated: true,
+		})
+		if err != nil || !enabled.AllowIDPInitiated {
+			t.Fatalf("insert enabled: %+v, %v", enabled, err)
+		}
 	})
 
 	t.Run("Identities", func(t *testing.T) {
@@ -306,6 +339,27 @@ func testSAML(t *testing.T, s EnterpriseSuiteStorage) {
 		}
 		_, err = s.SAMLIdentityByConnectionAndNameID(ctx, conn.ID, "NAME-1")
 		wantNotFound(t, "name id is case sensitive", err)
+	})
+
+	t.Run("DeleteInOrganization", func(t *testing.T) {
+		scoped, ok := s.(theauth.SAMLConnectionOrgStorage)
+		if !ok {
+			t.Skip("store does not implement SAMLConnectionOrgStorage")
+		}
+		o := mustOrg(t, s, "saml-scoped")
+		c, err := s.InsertSAMLConnection(ctx, theauth.SAMLConnection{ID: newID(), OrganizationID: o.ID, CreatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantNotFound(t, "delete under another organization", scoped.DeleteSAMLConnectionInOrg(ctx, org.ID, c.ID))
+		if _, err := s.SAMLConnectionByID(ctx, c.ID); err != nil {
+			t.Fatalf("connection removed by another organization: %v", err)
+		}
+		if err := scoped.DeleteSAMLConnectionInOrg(ctx, o.ID, c.ID); err != nil {
+			t.Fatalf("DeleteSAMLConnectionInOrg: %v", err)
+		}
+		_, err = s.SAMLConnectionByID(ctx, c.ID)
+		wantNotFound(t, "connection after scoped delete", err)
 	})
 
 	t.Run("DeleteCascades", func(t *testing.T) {
@@ -373,6 +427,28 @@ func testSCIM(t *testing.T, s EnterpriseSuiteStorage) {
 		wantNotFound(t, "revoke missing", s.RevokeSCIMTokenByID(ctx, newID(), used))
 	})
 
+	t.Run("RevokeInOrganization", func(t *testing.T) {
+		scoped, ok := s.(theauth.SCIMTokenOrgStorage)
+		if !ok {
+			t.Skip("store does not implement SCIMTokenOrgStorage")
+		}
+		hash := sha256Hash([]byte("scoped-token"))
+		tok, err := s.InsertSCIMToken(ctx, theauth.SCIMToken{ID: newID(), OrganizationID: orgA.ID, TokenHash: hash, Name: "scoped", CreatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantNotFound(t, "revoke under another organization", scoped.RevokeSCIMTokenInOrg(ctx, orgB.ID, tok.ID, now))
+		if got, err := s.SCIMTokenByHash(ctx, hash); err != nil || got.RevokedAt != nil {
+			t.Fatalf("token revoked by another organization: %v", err)
+		}
+		if err := scoped.RevokeSCIMTokenInOrg(ctx, orgA.ID, tok.ID, now); err != nil {
+			t.Fatalf("RevokeSCIMTokenInOrg: %v", err)
+		}
+		if got, err := s.SCIMTokenByHash(ctx, hash); err != nil || got.RevokedAt == nil {
+			t.Fatalf("after scoped revoke: %v", err)
+		}
+	})
+
 	t.Run("UserListingIsOrgScoped", func(t *testing.T) {
 		var users []theauth.User
 		for i := 0; i < 3; i++ {
@@ -417,6 +493,29 @@ func testSCIM(t *testing.T, s EnterpriseSuiteStorage) {
 		_, err = s.UserByExternalIDInOrg(ctx, orgB.ID, "ext-1")
 		wantNotFound(t, "external id of another org", err)
 		wantNotFound(t, "update missing user", s.UpdateUserSCIM(ctx, theauth.User{ID: newID(), Email: "nobody@storagetest.example"}))
+	})
+
+	t.Run("EmailVerifiedFlag", func(t *testing.T) {
+		flags, ok := s.(theauth.UserEmailVerificationStorage)
+		if !ok {
+			t.Skip("store does not implement UserEmailVerificationStorage")
+		}
+		u := mustUser(t, s, "scim-flag@storagetest.example")
+		at := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+		// Each value is written twice: an unchanged write is not an error.
+		for _, want := range []*time.Time{&at, &at, nil, nil} {
+			if err := flags.SetUserEmailVerifiedAt(ctx, u.ID, want); err != nil {
+				t.Fatalf("SetUserEmailVerifiedAt(%v): %v", want, err)
+			}
+			got, err := s.UserByID(ctx, u.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (got.EmailVerifiedAt == nil) != (want == nil) || (want != nil && !got.EmailVerifiedAt.Equal(*want)) {
+				t.Fatalf("EmailVerifiedAt = %v, want %v", got.EmailVerifiedAt, want)
+			}
+		}
+		wantNotFound(t, "unknown user", flags.SetUserEmailVerifiedAt(ctx, newID(), nil))
 	})
 
 	t.Run("Groups", func(t *testing.T) {

@@ -335,6 +335,9 @@ type SAMLConnection struct {
 	AttributeMap   SAMLAttributeMap `json:"attributeMap"`
 	CreatedAt      time.Time        `json:"createdAt"`
 	UpdatedAt      time.Time        `json:"updatedAt"`
+	// AllowIDPInitiated accepts assertions that answer no request of this service provider. Off by
+	// default. Experimental.
+	AllowIDPInitiated bool `json:"allowIdpInitiated"`
 }
 
 // SAMLIdentity links a successful SAML login to a user. Lookup key is

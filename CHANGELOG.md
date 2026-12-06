@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+### Changed behavior (read before upgrading)
+
+- SAML connections refuse IdP-initiated sign-in unless `AllowIDPInitiated` is set. Existing connections are off after the migration (SQLite 0048, Postgres 0051, MySQL 0052). If your users start from the identity provider's dashboard, enable it per connection. The connection update replaces the whole record, so send `allowIdpInitiated` on every update. Custom stores must persist the field before it can be enabled.
+- An email asserted by a SAML IdP or a SCIM token is marked verified only when a connection of that organization holds a verified SSO domain claim on it (`Config.SSODomains`). A SCIM email change follows the same rule, and a custom store needs `UserEmailVerificationStorage` before SCIM can move a verified account to an unproven address. Existing accounts are not rewritten.
+- While `Config.SAML` or `Config.SCIM` is set, social sign-in no longer links by email into an account whose address was never verified. A magic link verifies it. `Config.TrustAssertedEmails` restores the previous behavior for this and the item above.
+- SCIM deprovisioning blocks sign-in without `Config.AccountState`, using the same disable as `DisableUser`; `EnableUser` lifts it, and provisioning the user again does not. SCIM also turns on the other account state checks, so an email change undo forces a password reset. A store without `AccountStateStorage` now gets an error response when the last organization deprovisions a user.
+- SCIM deprovisioning refuses to remove the last owner of an organization (409), and removes the user from that organization's SCIM groups.
+- `HasPermission` with an organization returns false for a user who is not its member, unless they are super_admin.
+- Admin API callers can revoke a role, delete it or remove its permissions only when they hold every permission involved.
+- `MintAgentToken` and agent tokens with an `AgentID` require a registered, active, unexpired agent that the user owns or whose organization the user belongs to. The token expires no later than the agent.
+- Token exchange rechecks the subject user and the subject token's delegation grant. A grant with an organization works only while that organization owns the agent and the user is a member. `JWTBearerConfig.MaxActorChainDepth` can lower the exchange chain depth but no longer raise it above `AgentConfig.MaxChainDepth`.
+- A revoked agent cannot be suspended or resumed. Custom stores need `AgentStatusGuardStorage` to resume a suspended agent.
+- `UpdateSAMLConnection` returns `ErrNotFound` when the organization in the input differs from the stored one. Custom stores that implement `SAMLConnectionOrgStorage` or `SCIMTokenOrgStorage` get the scoped update and revoke.
+- `RemoveOrganizationMember` also revokes the member's organization roles and clears their active organization on sessions.
+- Introspection reports a token inactive when the subject user no longer exists. Custom stores must return a zero account state, not `ErrNotFound`, for a user without a state row.
+- The admin API applies the caller's own permissions as a ceiling to invites, role changes, removals and forced password resets. Owners and super_admins are exempt. Only a super_admin can change or remove a super_admin.
+- MySQL: run migration 0051. It revokes duplicate live delegation grants, keeping the newest.
+
 ### Added
 
 - `theauth-go init` takes `--storage sqlite` and `--framework stdlib|chi|gin|echo|fiber`. Every scaffold guards `GET /me`, and the printed `go get` line pins versions that build together.

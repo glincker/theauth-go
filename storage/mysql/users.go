@@ -230,3 +230,22 @@ func (s *Store) ListUsersByOrganization(ctx context.Context, orgID theauth.ULID,
 	}
 	return out, total, rows.Err()
 }
+
+// SetUserEmailVerifiedAt sets or clears (nil) the verified email time.
+func (s *Store) SetUserEmailVerifiedAt(ctx context.Context, userID theauth.ULID, at *time.Time) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE users SET email_verified_at = ? WHERE id = ?`,
+		timePtrToNull(at), ulidToBytes(userID),
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	// MySQL reports no affected row for an unchanged value too, so read the user back.
+	_, err = s.UserByID(ctx, userID)
+	return err
+}
+
+var _ theauth.UserEmailVerificationStorage = (*Store)(nil)

@@ -171,6 +171,16 @@ func TestAgentRevokeCascadeMatchesByAgentID(t *testing.T) {
 		return u
 	}
 	org := ulid.New()
+	if _, err := store.InsertOrganization(ctx, theauth.Organization{ID: org, Name: "Acme", Slug: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	// An organization agent acts only for members of that organization.
+	join := func(u theauth.User) theauth.User {
+		if err := store.UpsertOrganizationMember(ctx, theauth.OrganizationMember{OrganizationID: org, UserID: u.ID, Role: theauth.OrgRoleMember}); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
 	mkAgent := func() theauth.Agent {
 		ag, _, err := a.CreateAgent(ctx, theauth.CreateAgentInput{
 			Owner: theauth.AgentOwner{OrganizationID: &org}, Name: "triage", Scope: []string{"read"},
@@ -190,9 +200,9 @@ func TestAgentRevokeCascadeMatchesByAgentID(t *testing.T) {
 		}
 		return raw
 	}
-	rawA := mint(mkUser("a@x.test"), &agentA.ID)
-	rawB := mint(mkUser("b@x.test"), &agentB.ID)
-	rawLegacy := mint(mkUser("legacy@x.test"), nil)
+	rawA := mint(join(mkUser("a@x.test")), &agentA.ID)
+	rawB := mint(join(mkUser("b@x.test")), &agentB.ID)
+	rawLegacy := mint(join(mkUser("legacy@x.test")), nil)
 
 	r := chi.NewRouter()
 	r.With(a.RequireAbility("read")).Get("/r", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

@@ -2,8 +2,11 @@ package apitokens
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/glincker/theauth-go/v2/internal/models"
 )
 
 // WithActorChain adds the acting agent and its human to audit metadata so one
@@ -39,6 +42,54 @@ type MintAgentTokenInput struct {
 	Abilities []string
 	// TTL defaults to Config.APITokens.AgentTTL.
 	TTL time.Duration
+}
+
+// agentReader and memberReader are the optional store reads behind the agent liveness check.
+type agentReader interface {
+	AgentByID(ctx context.Context, id ULID) (*models.Agent, error)
+}
+
+type memberReader interface {
+	OrganizationMemberRole(ctx context.Context, orgID, userID ULID) (string, error)
+}
+
+// liveAgent returns the registered agent when it is active, unexpired and may act for userID: the
+// user owns it, or is a member of the organization that does. It fails closed on a store that
+// cannot answer.
+func (s *Service) liveAgent(ctx context.Context, agentID, userID ULID) (*models.Agent, error) {
+	if s.agents == nil {
+		return nil, fmt.Errorf("%w: agent tokens with an AgentID need agent storage", models.ErrStorageMissingCapability)
+	}
+	ag, err := s.agents.AgentByID(ctx, agentID)
+	if errors.Is(err, models.ErrStorageNotFound) || (err == nil && ag == nil) {
+		return nil, models.ErrAgentNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("theauth: load agent: %w", err)
+	}
+	switch {
+	case ag.OwnerUserID != nil:
+		if *ag.OwnerUserID != userID {
+			return nil, models.ErrAgentNotFound
+		}
+	case ag.OrganizationID != nil && s.members != nil:
+		_, err := s.members.OrganizationMemberRole(ctx, *ag.OrganizationID, userID)
+		if errors.Is(err, models.ErrStorageNotFound) {
+			return nil, models.ErrAgentNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("theauth: load agent organization membership: %w", err)
+		}
+	default:
+		return nil, models.ErrAgentNotFound
+	}
+	if ag.Status != models.AgentStatusActive {
+		return nil, models.ErrAgentInactive
+	}
+	if ag.AgentExpired(s.now()) {
+		return nil, models.ErrAgentExpired
+	}
+	return ag, nil
 }
 
 // MintAgentToken mints an agent-kind API token acting for UserID. It returns ErrAbilityNotHeld when

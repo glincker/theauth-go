@@ -191,6 +191,14 @@ type Config struct {
 	// SCIM enables the /scim/v2 endpoints when non-nil. Requires Organizations.
 	SCIM *SCIMConfig
 
+	// TrustAssertedEmails marks every address an organization's SAML IdP or SCIM token asserts as
+	// verified, and lets social sign-in link by email into any account. Off by default: such an address
+	// counts as verified only when a connection of the organization holds a verified SSO domain claim
+	// on it, and social sign-in never links into an unverified account while SAML or SCIM is set.
+	//
+	// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+	TrustAssertedEmails bool
+
 	// RBAC enables organization-scoped role and permission management when non-nil. Consumers extend,
 	// never shrink, the seeded lists. New fails if Admin is set without RBAC, since admin endpoints
 	// are permission-gated.
@@ -251,7 +259,7 @@ type Config struct {
 	EmailNFKC bool
 
 	// AccountState enforces per-user lifecycle flags (forced password change, disabled users) at every
-	// sign-in. Needs AccountStateStorage.
+	// sign-in. Needs AccountStateStorage. SCIM turns the same checks on when the store has it.
 	AccountState bool
 
 	// AccountDeletion mounts DELETE /account when non-nil. The session must have authenticated recently.
@@ -356,8 +364,9 @@ type TheAuth struct {
 
 	orgsCfg *OrganizationsConfig
 	// samlCfg is the original Config.SAML, kept as the nil signal for mount(). Runtime state lives on samlSvc.
-	samlCfg *SAMLConfig
-	scimCfg *SCIMConfig
+	samlCfg             *SAMLConfig
+	trustAssertedEmails bool
+	scimCfg             *SCIMConfig
 
 	rbacCfg          *RBACConfig
 	auditCfg         *AuditConfig
@@ -507,6 +516,7 @@ func New(cfg Config) (*TheAuth, error) {
 		orgsCfg:                    cfg.Organizations,
 		samlCfg:                    cfg.SAML,
 		scimCfg:                    cfg.SCIM,
+		trustAssertedEmails:        cfg.TrustAssertedEmails,
 		rbacCfg:                    cfg.RBAC,
 		auditCfg:                   cfg.Audit,
 		adminCfg:                   cfg.Admin,

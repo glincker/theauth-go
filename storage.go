@@ -309,6 +309,7 @@ type OrganizationStorage interface {
 // SAMLStorage covers SAML connections and identities.
 type SAMLStorage interface {
 	InsertSAMLConnection(ctx context.Context, c SAMLConnection) (SAMLConnection, error)
+	// UpdateSAMLConnectionRow returns ErrNotFound unless c.ID is a connection of c.OrganizationID.
 	UpdateSAMLConnectionRow(ctx context.Context, c SAMLConnection) error
 	DeleteSAMLConnection(ctx context.Context, id ULID) error
 	SAMLConnectionByID(ctx context.Context, id ULID) (*SAMLConnection, error)
@@ -317,6 +318,44 @@ type SAMLStorage interface {
 	UpsertSAMLIdentity(ctx context.Context, i SAMLIdentity) (SAMLIdentity, error)
 	SAMLIdentityByConnectionAndNameID(ctx context.Context, connectionID ULID, nameID string) (*SAMLIdentity, error)
 	TouchSAMLIdentityLastLogin(ctx context.Context, id ULID, at time.Time) error
+}
+
+// SAMLConnectionOrgStorage is an optional capability of SAMLStorage that deletes a connection in one
+// conditional write. Without it the connection is read and checked before DeleteSAMLConnection.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type SAMLConnectionOrgStorage interface {
+	// DeleteSAMLConnectionInOrg returns ErrNotFound when id is not a connection of orgID.
+	DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id ULID) error
+}
+
+// SCIMTokenOrgStorage is an optional capability of SCIMStorage that revokes a token in one
+// conditional write. Without it the organization's tokens are listed and checked first.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type SCIMTokenOrgStorage interface {
+	// RevokeSCIMTokenInOrg returns ErrNotFound when id is not a token of orgID.
+	RevokeSCIMTokenInOrg(ctx context.Context, orgID, id ULID, at time.Time) error
+}
+
+// AgentStatusGuardStorage is an optional capability that keeps revoked agents revoked. Without it
+// a suspended agent cannot be resumed.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type AgentStatusGuardStorage interface {
+	// UpdateAgentStatusUnlessRevoked sets status in one atomic step. It returns ErrAgentInactive
+	// when the agent is revoked and ErrNotFound when it does not exist.
+	UpdateAgentStatusUnlessRevoked(ctx context.Context, id ULID, status string, at time.Time) error
+}
+
+// UserEmailVerificationStorage is an optional capability that sets or clears a user's verified
+// email flag. Without it SCIM refuses to move a verified account to an unproven address.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type UserEmailVerificationStorage interface {
+	// SetUserEmailVerifiedAt sets the time, or clears it with nil. It returns ErrNotFound for an
+	// unknown user.
+	SetUserEmailVerifiedAt(ctx context.Context, userID ULID, at *time.Time) error
 }
 
 // SCIMStorage covers SCIM tokens, organization-scoped user lookups and groups.

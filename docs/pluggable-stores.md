@@ -133,6 +133,6 @@ What is stored, under the `saml:authn:` and `saml:assert:` prefixes:
 - a one-time "used" marker written with `SetNX`, so of N concurrent responses exactly one wins
 - TTLs: the request record lives for `SAMLConfig.AuthnRequestTTL` (default 10 minutes); assertion ids live until the assertion's `NotOnOrAfter` plus clock skew (between 1 minute and 1 hour)
 
-A cache error fails the login closed. IdP-initiated logins (no `InResponseTo`) are still allowed, and their assertion id is one-time too. Some IdPs put a non-empty `InResponseTo` on IdP-initiated responses; those are rejected because no matching request exists.
+A cache error fails the login closed. IdP-initiated logins (no `InResponseTo`) are refused unless the connection sets `AllowIDPInitiated`; where they are allowed, their assertion id is one-time too. Some IdPs put a non-empty `InResponseTo` on IdP-initiated responses; those are rejected because no matching request exists.
 
 `theauth doctor` reports `saml.tracker_in_memory` (low) when SAML is enabled and `Stores.Cache` is nil. Ignore it on a single instance.

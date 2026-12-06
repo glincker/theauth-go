@@ -234,8 +234,8 @@ type accountStateReader interface {
 }
 
 // subjectActiveLookup reports whether the token subject may still act. Agent subjects must be
-// active and user subjects must not be disabled; other subjects pass. Lookup failures other than
-// not-found fail closed.
+// active, user subjects must exist and not be disabled, and other subjects pass. Lookup failures,
+// not-found included, fail closed.
 func (s *Service) subjectActiveLookup(ctx context.Context, sub string) bool {
 	if strings.HasPrefix(sub, models.AgentSubjectPrefix) {
 		ag, err := s.lookupAgent(ctx, sub)
@@ -244,19 +244,20 @@ func (s *Service) subjectActiveLookup(ctx context.Context, sub string) bool {
 	if s.Users == nil || sub == "" {
 		return true
 	}
-	rd, ok := s.Users.(accountStateReader)
-	if !ok {
-		return true
-	}
 	var uid models.ULID
 	if err := uid.UnmarshalText([]byte(sub)); err != nil {
 		return true
 	}
-	st, err := rd.AccountStateByUserID(ctx, uid)
-	if err != nil {
-		return errors.Is(err, models.ErrStorageNotFound)
+	// The account state of a missing user reads as empty, so existence is checked on its own.
+	if u, err := s.Users.UserByID(ctx, uid); err != nil || u == nil {
+		return false
 	}
-	return st.DisabledAt == nil
+	rd, ok := s.Users.(accountStateReader)
+	if !ok {
+		return true
+	}
+	st, err := rd.AccountStateByUserID(ctx, uid)
+	return err == nil && st.DisabledAt == nil
 }
 
 // chainStillActive walks the actor chain and checks that each agent is active and the delegation
