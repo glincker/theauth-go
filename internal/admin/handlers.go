@@ -594,10 +594,10 @@ func (h *Handler) withinCeiling(w http.ResponseWriter, r *http.Request, orgID mo
 			continue
 		}
 		if h.knownPermission != nil && !h.knownPermission(p) {
-			admin.Write(w, http.StatusBadRequest, admin.CodeUnknownPermission, "unknown permission: "+p, "")
+			admin.Write(w, http.StatusBadRequest, admin.CodeUnknownPermission, "unknown permission", "")
 			return false
 		}
-		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "caller cannot grant a permission they do not hold: "+p, "")
+		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "caller cannot grant or remove a permission they do not hold", "")
 		return false
 	}
 	return true

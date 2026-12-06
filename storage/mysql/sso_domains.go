@@ -63,6 +63,9 @@ func (s *Store) CreateSSODomain(ctx context.Context, d theauth.SSODomain) error 
 	if isMySQL1062(err) && strings.Contains(err.Error(), "uq_sso_domains_connection_domain") {
 		return theauth.ErrSSODomainExists
 	}
+	if isMySQL1062(err) {
+		return theauth.ErrSSODomainTaken
+	}
 	if err != nil {
 		return fmt.Errorf("mysql: create sso domain: %w", err)
 	}

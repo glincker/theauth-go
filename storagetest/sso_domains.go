@@ -136,8 +136,8 @@ func RunSSODomains(t *testing.T, store SSODomainSuiteStorage) {
 		a, b := connection(t, "pre-a"), connection(t, "pre-b")
 		verify(t, add(t, a.ID, "preset.example", now).ID, now)
 		second := theauth.SSODomain{ID: newID(), ConnectionID: b.ID, Domain: "preset.example", Token: "t", CreatedAt: now, VerifiedAt: &now}
-		if err := store.CreateSSODomain(ctx, second); err == nil {
-			t.Fatal("a second verified claim was stored")
+		if err := store.CreateSSODomain(ctx, second); !errors.Is(err, theauth.ErrSSODomainTaken) {
+			t.Fatalf("a second verified claim: err = %v, want ErrSSODomainTaken", err)
 		}
 	})
 
