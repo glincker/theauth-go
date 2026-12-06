@@ -75,3 +75,76 @@ func TestAdminAPICannotExceedTheCallersPermissions(t *testing.T) {
 		t.Fatalf("owner grants owner: status %d: %s", resp.StatusCode, body)
 	}
 }
+
+func TestAdminAPICannotTakeAwayMoreThanTheCallerHolds(t *testing.T) {
+	fx := newAdminFixture(t)
+	ctx := t.Context()
+	own := delegate(t, fx)
+	owner, member := fx.roles[theauth.OrgRoleOwner], fx.roles[theauth.OrgRoleMember]
+	billing, err := fx.auth.CreateRole(ctx, fx.orgID, "billing", "", []string{theauth.PermissionUsersRead, theauth.PermissionBillingAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.auth.GrantRole(ctx, fx.ownerUser.ID, fx.ownerUser.ID, billing.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := "/admin/v1/organizations/" + fx.orgID.String()
+	target := base + "/users/" + fx.ownerUser.ID.String()
+	before, err := fx.store.PermissionsForUser(ctx, fx.ownerUser.ID, &fx.orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, method, path string
+		body               any
+		want               int
+	}{
+		{"revoke every role of a wider user", "PATCH", target, map[string]any{"roleIds": []string{}}, http.StatusForbidden},
+		{"swap a wider role for a narrower one", "PATCH", target, map[string]any{"roleIds": []string{member.ID.String()}}, http.StatusForbidden},
+		{"empty a wider role", "PATCH", base + "/roles/" + owner.ID.String(), map[string]any{"permissions": []string{}}, http.StatusForbidden},
+		{"remove one wider permission", "PATCH", base + "/roles/" + billing.ID.String(), map[string]any{"permissions": []string{theauth.PermissionUsersRead}}, http.StatusForbidden},
+		{"delete a wider role", "DELETE", base + "/roles/" + billing.ID.String(), nil, http.StatusForbidden},
+		{"keep the wider roles and add a held one", "PATCH", target, map[string]any{"roleIds": []string{owner.ID.String(), billing.ID.String(), own.ID.String()}}, http.StatusOK},
+		{"revoke a role within the own rights", "PATCH", target, map[string]any{"roleIds": []string{owner.ID.String(), billing.ID.String()}}, http.StatusOK},
+		{"remove a held permission from a wider role", "PATCH", base + "/roles/" + billing.ID.String(), map[string]any{"permissions": []string{theauth.PermissionBillingAdmin}}, http.StatusOK},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := fx.do(t, tc.method, tc.path, fx.memberTok, tc.body)
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status %d, want %d: %s", resp.StatusCode, tc.want, body)
+			}
+		})
+	}
+	after, err := fx.store.PermissionsForUser(ctx, fx.ownerUser.ID, &fx.orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(before, after) {
+		t.Errorf("target permissions changed from %v to %v", before, after)
+	}
+
+	resp, body := fx.do(t, "DELETE", base+"/roles/"+billing.ID.String(), fx.ownerTok, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("a holder deletes the role: status %d: %s", resp.StatusCode, body)
+	}
+}
+
+func TestAdminAPICannotRemoveAMemberWhoHoldsMore(t *testing.T) {
+	fx := newAdminFixture(t)
+	delegate(t, fx)
+	base := "/admin/v1/organizations/" + fx.orgID.String() + "/users/"
+
+	resp, body := fx.do(t, "DELETE", base+fx.ownerUser.ID.String(), fx.memberTok, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("remove a wider member: status %d, want 403: %s", resp.StatusCode, body)
+	}
+	if _, err := fx.store.OrganizationMemberRole(t.Context(), fx.orgID, fx.ownerUser.ID); err != nil {
+		t.Fatalf("membership after a refused removal: %v", err)
+	}
+
+	resp, body = fx.do(t, "DELETE", base+fx.memberUser.ID.String(), fx.ownerTok, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove a narrower member: status %d: %s", resp.StatusCode, body)
+	}
+}

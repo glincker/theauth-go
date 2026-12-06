@@ -42,6 +42,10 @@ func (s *Store) CreateSSODomain(_ context.Context, d theauth.SSODomain) error {
 		if have.ConnectionID == d.ConnectionID && have.Domain == d.Domain {
 			return theauth.ErrSSODomainExists
 		}
+		// The SQL stores reject this with their unique index on verified domains.
+		if d.VerifiedAt != nil && have.VerifiedAt != nil && have.Domain == d.Domain {
+			return theauth.ErrSSODomainTaken
+		}
 	}
 	if s.ssoDomains == nil {
 		s.ssoDomains = map[theauth.ULID]theauth.SSODomain{}

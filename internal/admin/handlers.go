@@ -717,6 +717,15 @@ func (h *Handler) removeUser(w http.ResponseWriter, r *http.Request) {
 	if role == models.OrgRoleOwner && !h.mayRemoveOwner(w, r, orgID) {
 		return
 	}
+	// Removal takes away the member's permissions, so it passes the same ceiling as revoking them.
+	perms, err := h.storage.PermissionsForUser(r.Context(), userID, &orgID)
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return
+	}
+	if !h.withinCeiling(w, r, orgID, perms) {
+		return
+	}
 	if err := h.removeMember(r.Context(), orgID, userID, role); err != nil {
 		if errors.Is(err, models.ErrLastOwner) {
 			admin.Write(w, http.StatusConflict, admin.CodeRoleInUse, "cannot remove the last owner", "")
