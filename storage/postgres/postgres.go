@@ -196,6 +196,22 @@ func (s *Store) MarkEmailVerified(ctx context.Context, userID theauth.ULID) erro
 	return nil
 }
 
+// SetUserEmailVerifiedAt sets or clears (nil) the verified email time.
+func (s *Store) SetUserEmailVerifiedAt(ctx context.Context, userID theauth.ULID, at *time.Time) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE users SET email_verified_at = $2, updated_at = now() WHERE id = $1`,
+		ulidToPgUUID(userID), timePtrToTs(at))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+var _ theauth.UserEmailVerificationStorage = (*Store)(nil)
+
 func (s *Store) RevokeSession(ctx context.Context, id theauth.ULID) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE sessions SET revoked_at = now() WHERE id = $1`, ulidToPgUUID(id))

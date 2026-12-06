@@ -190,7 +190,8 @@ func (a *TheAuth) ConfirmEmailChange(ctx context.Context, token string) (EmailCh
 // UndoEmailChange spends an undo link: the previous address comes back, even after further changes,
 // later undo links and the pending change are cancelled, every session and device ends again, and
 // credentials added since the change was requested are removed (see docs/email-change.md).
-// With Config.AccountState the account must also reset its password before the next sign-in. It
+// With Config.AccountState or Config.SCIM the account must also reset its password before the next
+// sign-in. It
 // fails with CodeEmailChangeInvalid when another account now holds the address.
 func (a *TheAuth) UndoEmailChange(ctx context.Context, token string) error {
 	if a.emailChange == nil {

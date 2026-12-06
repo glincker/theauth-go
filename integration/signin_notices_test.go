@@ -535,6 +535,7 @@ func TestSigninNoticeSAML(t *testing.T) {
 		OrganizationID: org.ID, IdPEntityID: samltest.IdPEntityID(), IdPSSOURL: samltest.IdPSSOURL(),
 		IdPX509Cert: samltest.IdPCertPEM(), SPEntityID: "https://sp.example.test/saml",
 		SPACSURL: "https://sp.example.test/auth/saml/acs", AttributeMap: theauth.DefaultSAMLAttributeMap(),
+		AllowIDPInitiated: true,
 	})
 	if err != nil {
 		t.Fatal(err)

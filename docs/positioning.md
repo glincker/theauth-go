@@ -24,14 +24,12 @@ delegation chains (RFC 8693) on top. The job of the auth layer is no longer
 5. Publish discovery documents (RFC 8414, RFC 9728) so a fresh MCP client
    can find every piece of the stack without out-of-band configuration.
 
-Every piece above is a separate spec. Every piece is required. Most existing
-Go auth libraries stop at step 1; the rest leave you to glue together five
-RFCs in a deployment you cannot afford to get wrong.
+Every piece above is a separate spec, and every piece is required.
 
 ## What theauth-go ships
 
-`theauth-go` v2.0 is the first Go auth library where every layer above ships
-in a single module, with a single import, behind one stable surface:
+`theauth-go` v2 puts these layers in one module. Stability differs by area,
+see the [stability policy](STABILITY.md).
 
 - A drop-in OAuth 2.1 AS with mandatory PKCE S256, RFC 8707 audience
   binding, RFC 9068 EdDSA JWT access tokens, RFC 9700 refresh rotation
@@ -128,8 +126,8 @@ specs:
 
 ## Positioning, one sentence
 
-`theauth-go` v2.0 is the first Go auth library where OAuth 2.1 MCP AS,
-agent identities, and revocable delegation chains are a single import.
+`theauth-go` puts an OAuth 2.1 authorization server for MCP, agent identities
+and revocable delegation chains in one Go module.
 
 ## Where it goes next
 

@@ -96,6 +96,11 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 	)
 	h.WithLifecycle(adminLifecycleAdapter{a: a})
 	h.WithAttachGate(a.mayAttachMember)
+	h.WithMemberRemover(a.RemoveOrganizationMember)
+	h.WithPermissionCatalog(func(name string) bool {
+		_, ok := a.permIndex[name]
+		return ok
+	})
 	h.Mount(
 		r,
 		a.RequireAuth(),
@@ -469,8 +474,8 @@ func (s samlConnectionServiceAdapter) Update(ctx context.Context, id models.ULID
 	return s.a.UpdateSAMLConnection(ctx, id, samlConnectionFromHandlers(in))
 }
 
-func (s samlConnectionServiceAdapter) Delete(ctx context.Context, id models.ULID) error {
-	return s.a.DeleteSAMLConnection(ctx, id)
+func (s samlConnectionServiceAdapter) Delete(ctx context.Context, orgID, id models.ULID) error {
+	return s.a.samlSvc.DeleteConnectionInOrg(ctx, orgID, id)
 }
 
 func (s samlConnectionServiceAdapter) ByID(ctx context.Context, id models.ULID) (*models.SAMLConnection, error) {
@@ -490,6 +495,8 @@ func samlConnectionFromHandlers(in samlhandlers.SAMLConnectionInput) SAMLConnect
 		SPEntityID:     in.SPEntityID,
 		SPACSURL:       in.SPACSURL,
 		AttributeMap:   in.AttributeMap,
+
+		AllowIDPInitiated: in.AllowIDPInitiated,
 	}
 }
 
@@ -530,8 +537,8 @@ func (s scimTokenServiceAdapter) CreateToken(ctx context.Context, orgID models.U
 	return s.a.CreateSCIMToken(ctx, orgID, name)
 }
 
-func (s scimTokenServiceAdapter) RevokeToken(ctx context.Context, id models.ULID) error {
-	return s.a.RevokeSCIMToken(ctx, id)
+func (s scimTokenServiceAdapter) RevokeToken(ctx context.Context, orgID, id models.ULID) error {
+	return s.a.scimSvc.RevokeTokenInOrg(ctx, orgID, id)
 }
 
 func (s scimTokenServiceAdapter) ListTokens(ctx context.Context, orgID models.ULID) ([]models.SCIMToken, error) {
@@ -544,13 +551,15 @@ func (a *TheAuth) newSCIMHandler() *scimhandlers.Handler {
 	if a.scimCfg != nil {
 		maxPage = a.scimCfg.MaxPageSize
 	}
-	return scimhandlers.New(
+	h := scimhandlers.New(
 		a.storage,
 		scimTokenServiceAdapter{a: a},
 		scimhandlers.Config{
 			BaseURL:     a.baseURL,
 			MaxPageSize: maxPage,
 			Email:       a.emailNorm,
+
+			TrustAssertedEmails: a.trustAssertedEmails,
 		},
 		a.emitSCIMAuditExternal,
 		a.ensureOrgMembership,
@@ -558,7 +567,12 @@ func (a *TheAuth) newSCIMHandler() *scimhandlers.Handler {
 		userFromRequest,
 		scimOrgFromContext,
 		scimTokenIDFromContext,
-	)
+	).WithAccessEnder(a.orgsSvc.EndAccess).WithRemovalGuard(a.orgsSvc.CheckRemovable)
+	h.WithEmailProof(a.assertedEmailVerified)
+	if a.acct != nil && a.acct.state != nil {
+		h.WithDisabler(a.DisableUser)
+	}
+	return h
 }
 
 // mountSCIM wires the /scim/v2 endpoints. The auth middleware stays in root because it owns

@@ -12,10 +12,10 @@ there.
 - Provide auth building blocks for Go services: sessions, OAuth 2.1 and MCP
   authorization, passkeys, SAML, SCIM and agent identity.
 - Keep the public API stable under Semantic Versioning.
-- Be plain about what is and is not covered. Known limits are listed in
-  [docs/WHEN-NOT-TO-USE.md](../docs/WHEN-NOT-TO-USE.md), and the
-  [threat model](https://docs.theauth.dev/go/security/threat-model) and
-  compliance pages say what they do not claim.
+- Be plain about scope. What the library is for is in
+  [Choosing theAuth](../docs/WHEN-NOT-TO-USE.md), and the
+  [threat model](https://docs.theauth.dev/go/security/threat-model) describes
+  what it defends against.
 
 ## Roles
 

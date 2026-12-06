@@ -6,7 +6,7 @@ Persistent sessions are the "keep me signed in" checkbox. A sign-in that asks fo
 
 Use it when people come back after your session TTL has passed (24 hours by default) and you would rather not stretch that TTL to weeks. Skip it for kiosks, shared terminals and anything where a returning browser should always prove who it is again.
 
-The feature is off unless you set `Config.PersistentSessions`, and it ships in the next release. If you are adding it to a running app, start with [MIGRATING-TO-PERSISTENT-SESSIONS.md](MIGRATING-TO-PERSISTENT-SESSIONS.md).
+The feature is off unless you set `Config.PersistentSessions`, and it is available from v2.14.0. If you are adding it to a running app, start with [MIGRATING-TO-PERSISTENT-SESSIONS.md](MIGRATING-TO-PERSISTENT-SESSIONS.md).
 
 ## Enabling it
 

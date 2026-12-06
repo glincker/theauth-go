@@ -162,6 +162,10 @@ func (h *Handler) patchAgent(w http.ResponseWriter, r *http.Request) {
 			admin.Write(w, http.StatusConflict, admin.CodeValidationInvalid, err.Error(), "")
 			return
 		}
+		if errors.Is(err, models.ErrStorageMissingCapability) {
+			admin.Write(w, http.StatusNotImplemented, admin.CodeUnsupportedAction, "storage does not support this action", "")
+			return
+		}
 		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
 		return
 	}
@@ -264,6 +268,10 @@ func (h *Handler) createDelegation(w http.ResponseWriter, r *http.Request) {
 	// could mint a grant for any user.
 	if _, err := h.orgs.OrganizationMemberRole(r.Context(), orgID, userID); err != nil {
 		admin.Write(w, http.StatusForbidden, admin.CodeUserNotInOrg, "user is not a member of this organization", "")
+		return
+	}
+	if err := h.ensureAgentInOrg(r.Context(), agentID, orgID); err != nil {
+		admin.Write(w, http.StatusNotFound, admin.CodeNotFound, err.Error(), "")
 		return
 	}
 	orgIDCp := orgID

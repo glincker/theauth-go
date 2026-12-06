@@ -87,8 +87,11 @@ type Service struct {
 	dev   DeviceCodeStorage
 	rbac  RoleLister
 	users UserLookup
-	now   func() time.Time
-	fails *attemptLimiter
+	// agents and members are nil when the store lacks them.
+	agents  agentReader
+	members memberReader
+	now     func() time.Time
+	fails   *attemptLimiter
 
 	// responder, when set, replaces the built-in middleware error bodies.
 	responder func(w http.ResponseWriter, r *http.Request, status int, code, message string)
@@ -127,6 +130,8 @@ func New(host Host, cfg *Config, raw any, users UserLookup, baseURL string) (*Se
 	}
 	s := &Service{host: host, cfg: c, store: ts, users: users, now: time.Now, fails: newAttemptLimiter(5, 15*time.Minute)}
 	s.rbac, _ = raw.(RoleLister)
+	s.agents, _ = raw.(agentReader)
+	s.members, _ = raw.(memberReader)
 	if c.Device != nil {
 		ds, ok := raw.(DeviceCodeStorage)
 		if !ok {
@@ -286,6 +291,7 @@ func (s *Service) Mint(ctx context.Context, in MintAPITokenInput) (string, APITo
 	}
 	maxTTL, defTTL := s.cfg.MaxTTL, s.cfg.DefaultTTL
 	var delegatedBy, agentID *ULID
+	var notAfter *time.Time
 	agentName := ""
 	switch kind {
 	case APITokenKindPersonal:
@@ -305,11 +311,16 @@ func (s *Service) Mint(ctx context.Context, in MintAPITokenInput) (string, APITo
 		}
 		owner := in.OwnerID
 		delegatedBy = &owner
+		maxTTL, defTTL = s.cfg.AgentMaxTTL, s.cfg.AgentTTL
 		if in.AgentID != nil {
 			id := *in.AgentID
 			agentID = &id
+			ag, err := s.liveAgent(ctx, id, owner)
+			if err != nil {
+				return "", APIToken{}, err
+			}
+			notAfter = ag.ExpiresAt
 		}
-		maxTTL, defTTL = s.cfg.AgentMaxTTL, s.cfg.AgentTTL
 	default:
 		return "", APIToken{}, fmt.Errorf("theauth: unknown token kind %q", kind)
 	}
@@ -332,6 +343,10 @@ func (s *Service) Mint(ctx context.Context, in MintAPITokenInput) (string, APITo
 	raw := s.cfg.Prefix + "_" + secret
 	now := s.now().UTC()
 	exp := now.Add(ttl)
+	// The token never outlives the agent.
+	if notAfter != nil && exp.After(*notAfter) {
+		exp = notAfter.UTC()
+	}
 	t := APIToken{
 		ID: ulid.New(), OwnerID: in.OwnerID, OwnerKind: in.OwnerKind, Name: name,
 		Abilities: slices.Clone(in.Abilities), TokenHash: hashToken(raw),
@@ -441,6 +456,15 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (*Principal, err
 	}
 	if !active {
 		return nil, ErrAPITokenInvalid
+	}
+	// Checked on every use, so a status change that missed the revocation cascade still cuts the token.
+	if tok.Kind == APITokenKindAgent && tok.AgentID != nil {
+		switch _, err := s.liveAgent(ctx, *tok.AgentID, tok.OwnerID); {
+		case errors.Is(err, models.ErrAgentNotFound), errors.Is(err, models.ErrAgentInactive):
+			return nil, ErrAPITokenInvalid
+		case err != nil:
+			return nil, err
+		}
 	}
 	abilities := tok.Abilities
 	if user != nil {

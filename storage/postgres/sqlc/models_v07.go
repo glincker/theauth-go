@@ -36,6 +36,8 @@ type SamlConnection struct {
 	AttributeMap   []byte
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	// AllowIdpInitiated is last: ALTER TABLE appends it.
+	AllowIdpInitiated bool
 }
 
 type SamlIdentity struct {

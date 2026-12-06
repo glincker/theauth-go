@@ -18,6 +18,12 @@ import (
 	oklogulid "github.com/oklog/ulid/v2"
 )
 
+// statusGuard is the optional store capability that changes a status only while the agent is not
+// revoked, in one atomic step.
+type statusGuard interface {
+	UpdateAgentStatusUnlessRevoked(ctx context.Context, id models.ULID, status string, at time.Time) error
+}
+
 // ChainDepthCeiling is the v2.0 hard cap on the actor chain length. The spec forbids raising it above 3.
 const ChainDepthCeiling = 3
 
@@ -449,7 +455,7 @@ func (s *Service) changeAgentStatus(ctx context.Context, agentID models.ULID, st
 		return models.ErrAgentNotFound
 	}
 	now := time.Now().UTC()
-	if err := s.storage.UpdateAgentStatus(ctx, agentID, status, now); err != nil {
+	if err := s.storeStatus(ctx, *cur, status, now); err != nil {
 		return fmt.Errorf("update agent status: %w", err)
 	}
 	// A suspended or revoked agent must not authenticate from the verified-client cache, nor show
@@ -469,6 +475,24 @@ func (s *Service) changeAgentStatus(ctx context.Context, agentID models.ULID, st
 		return s.cascadeAgentRevocation(ctx, *cur, status, reason, now)
 	}
 	return nil
+}
+
+// storeStatus writes status. Revoked is terminal: leaving it is refused atomically by the store,
+// and without that capability a resume is refused altogether.
+func (s *Service) storeStatus(ctx context.Context, cur models.Agent, status string, at time.Time) error {
+	if status == models.AgentStatusRevoked {
+		return s.storage.UpdateAgentStatus(ctx, cur.ID, status, at)
+	}
+	if cur.Status == models.AgentStatusRevoked {
+		return models.ErrAgentInactive
+	}
+	if g, ok := s.storage.(statusGuard); ok {
+		return g.UpdateAgentStatusUnlessRevoked(ctx, cur.ID, status, at)
+	}
+	if status == models.AgentStatusActive {
+		return fmt.Errorf("%w: resuming an agent needs AgentStatusGuardStorage", models.ErrStorageMissingCapability)
+	}
+	return s.storage.UpdateAgentStatus(ctx, cur.ID, status, at)
 }
 
 // AgentByID returns the persisted agent row, for ownership checks in handler code. The storage

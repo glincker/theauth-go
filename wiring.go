@@ -390,7 +390,13 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 		a.magicSvc.SetReserved(a.emailReserved)
 	}
 	a.scimSvc = internalscim.NewService(cfg.Storage, scimConfigFromRoot(cfg.SCIM))
+	if r, ok := cfg.storageRaw.(SCIMTokenOrgStorage); ok {
+		a.scimSvc.SetOrgRevoker(r)
+	}
 	a.orgsSvc = organizations.New(cfg.Storage, orgsConfigFromRoot(cfg.Organizations))
+	grants, _ := cfg.storageRaw.(RBACStorage)
+	lister, _ := cfg.storageRaw.(SessionManagementStorage)
+	a.orgsSvc.SetAccessCleanup(grants, lister)
 	a.rbacSvc = rbac.New(cfg.Storage, rbacConfigFromValidated(cfg.RBAC, permCatalog, permIndex, defaultSeeds), a)
 
 	// TOTP is constructed before password, which depends on it as its PendingTOTPIssuer.
@@ -496,6 +502,10 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 		samlCfg.EmailGate = a.ssoDomains.Svc.RequireVerifiedEmail
 	}
 	a.samlSvc = internalsaml.NewService(cfg.Storage, a.sessionSvc, a, samlCfg)
+	a.samlSvc.SetEmailProof(a.assertedEmailVerified)
+	if d, ok := cfg.storageRaw.(SAMLConnectionOrgStorage); ok {
+		a.samlSvc.SetOrgDeleter(d)
+	}
 	if a.emailChange != nil {
 		a.samlSvc.SetReserved(a.emailReserved)
 	}
@@ -520,6 +530,10 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 				})
 			}
 		}
+		oauthCfg := oauthConfigFromRoot(cfg.OAuth, a.pathPrefix)
+		// An organization can create accounts for addresses it never proved, so linking needs a
+		// verified account.
+		oauthCfg.RequireVerifiedLink = (cfg.SAML != nil || cfg.SCIM != nil) && !cfg.TrustAssertedEmails
 		a.oauthSvc = internaloauth.New(
 			providers,
 			a.storage,
@@ -528,7 +542,7 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 			oauthSessionAdapter{svc: a.sessionSvc},
 			a,
 			onConflict,
-			oauthConfigFromRoot(cfg.OAuth, a.pathPrefix),
+			oauthCfg,
 		)
 		a.providerReg = internaloauth.NewRegistry(providers, cfg.ProviderResolver, cfg.ProviderResolverFirst, cfg.ProviderResolverTTL)
 		a.oauthSvc.SetLookup(a.providerReg)

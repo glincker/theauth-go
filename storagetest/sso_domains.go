@@ -132,6 +132,15 @@ func RunSSODomains(t *testing.T, store SSODomainSuiteStorage) {
 		}
 	})
 
+	t.Run("CreateCannotAddASecondVerifiedHolder", func(t *testing.T) {
+		a, b := connection(t, "pre-a"), connection(t, "pre-b")
+		verify(t, add(t, a.ID, "preset.example", now).ID, now)
+		second := theauth.SSODomain{ID: newID(), ConnectionID: b.ID, Domain: "preset.example", Token: "t", CreatedAt: now, VerifiedAt: &now}
+		if err := store.CreateSSODomain(ctx, second); !errors.Is(err, theauth.ErrSSODomainTaken) {
+			t.Fatalf("a second verified claim: err = %v, want ErrSSODomainTaken", err)
+		}
+	})
+
 	t.Run("UnverifiedOrderIsOldestFirst", func(t *testing.T) {
 		a, b := connection(t, "ord-a"), connection(t, "ord-b")
 		young := add(t, a.ID, "order.example", now.Add(time.Hour))

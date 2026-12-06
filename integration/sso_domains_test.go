@@ -68,6 +68,7 @@ func ssoConnection(t *testing.T, a *theauth.TheAuth, org theauth.ULID) theauth.S
 		OrganizationID: org, IdPEntityID: samltest.IdPEntityID(), IdPSSOURL: samltest.IdPSSOURL(),
 		IdPX509Cert: samltest.IdPCertPEM(), SPEntityID: "https://sp.example.test/saml",
 		SPACSURL: "https://sp.example.test/auth/saml/acs", AttributeMap: theauth.DefaultSAMLAttributeMap(),
+		AllowIDPInitiated: true,
 	})
 	if err != nil {
 		t.Fatalf("CreateSAMLConnection: %v", err)

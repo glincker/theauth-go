@@ -403,6 +403,23 @@ func (s *Store) UpdateAgentStatus(_ context.Context, id theauth.ULID, status str
 	return nil
 }
 
+// UpdateAgentStatusUnlessRevoked sets status unless the agent is revoked.
+func (s *Store) UpdateAgentStatusUnlessRevoked(_ context.Context, id theauth.ULID, status string, _ time.Time) error {
+	v := s.ensureV20()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	a, ok := v.agents[id]
+	if !ok {
+		return storage.ErrNotFound
+	}
+	if a.Status == theauth.AgentStatusRevoked {
+		return theauth.ErrAgentInactive
+	}
+	a.Status = status
+	v.agents[id] = a
+	return nil
+}
+
 func (s *Store) UpdateAgentExpiry(_ context.Context, id theauth.ULID, expiresAt *time.Time) error {
 	v := s.ensureV20()
 	v.mu.Lock()
@@ -619,3 +636,5 @@ func (s *Store) IsAccessTokenDenied(_ context.Context, jti string) (bool, error)
 	exp, ok := v.deniedJTIs[jti]
 	return ok && exp.After(time.Now()), nil
 }
+
+var _ theauth.AgentStatusGuardStorage = (*Store)(nil)

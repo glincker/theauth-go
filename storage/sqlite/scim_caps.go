@@ -89,6 +89,16 @@ func (s *Store) RevokeSCIMTokenByID(ctx context.Context, id theauth.ULID, at tim
 	return requireRows("revoke scim token", res)
 }
 
+// RevokeSCIMTokenInOrg revokes a token only when it belongs to orgID.
+func (s *Store) RevokeSCIMTokenInOrg(ctx context.Context, orgID, id theauth.ULID, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_scim_tokens SET revoked_at = ? WHERE id = ? AND organization_id = ?`),
+		toMicro(at), idStr(id), idStr(orgID))
+	if err != nil {
+		return wrap("revoke scim token", err)
+	}
+	return requireRows("revoke scim token", res)
+}
+
 // TouchSCIMTokenLastUsed records the last successful use of a token.
 func (s *Store) TouchSCIMTokenLastUsed(ctx context.Context, id theauth.ULID, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_scim_tokens SET last_used_at = ? WHERE id = ?`),

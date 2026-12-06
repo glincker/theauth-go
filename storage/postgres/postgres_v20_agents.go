@@ -126,6 +126,22 @@ func (s *Store) UpdateAgentStatus(ctx context.Context, id theauth.ULID, status s
 	return nil
 }
 
+// UpdateAgentStatusUnlessRevoked sets status unless the agent is revoked.
+func (s *Store) UpdateAgentStatusUnlessRevoked(ctx context.Context, id theauth.ULID, status string, _ time.Time) error {
+	const q = `UPDATE agents SET status = $2 WHERE id = $1 AND status <> $3`
+	tag, err := s.pool.Exec(ctx, q, ulidToPgUUID(id), status, theauth.AgentStatusRevoked)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := s.AgentByID(ctx, id); err != nil {
+		return err
+	}
+	return theauth.ErrAgentInactive
+}
+
 func (s *Store) UpdateAgentExpiry(ctx context.Context, id theauth.ULID, expiresAt *time.Time) error {
 	const q = `UPDATE agents SET expires_at = $2 WHERE id = $1`
 	tag, err := s.pool.Exec(ctx, q, ulidToPgUUID(id), timePtrToTs(expiresAt))
@@ -400,3 +416,5 @@ func nonNilStrings(v []string) []string {
 	}
 	return v
 }
+
+var _ theauth.AgentStatusGuardStorage = (*Store)(nil)

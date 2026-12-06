@@ -14,14 +14,15 @@ import (
 var _ theauth.SAMLStorage = (*Store)(nil)
 
 const samlConnCols = `id, organization_id, idp_entity_id, idp_sso_url, idp_x509_cert, sp_entity_id, sp_acs_url,
-attribute_map, created_at, updated_at`
+attribute_map, created_at, updated_at, allow_idp_initiated`
 
 func scanSAMLConnection(r scanner) (theauth.SAMLConnection, error) {
 	var (
 		id, org, idpEntity, idpSSO, cert, spEntity, acs, amap string
 		created, updated                                      int64
+		idpInitiated                                          bool
 	)
-	if err := r.Scan(&id, &org, &idpEntity, &idpSSO, &cert, &spEntity, &acs, &amap, &created, &updated); err != nil {
+	if err := r.Scan(&id, &org, &idpEntity, &idpSSO, &cert, &spEntity, &acs, &amap, &created, &updated, &idpInitiated); err != nil {
 		return theauth.SAMLConnection{}, err
 	}
 	cid, err := parseID(id)
@@ -39,7 +40,7 @@ func scanSAMLConnection(r scanner) (theauth.SAMLConnection, error) {
 	return theauth.SAMLConnection{
 		ID: cid, OrganizationID: oid, IdPEntityID: idpEntity, IdPSSOURL: idpSSO, IdPX509Cert: cert,
 		SPEntityID: spEntity, SPACSURL: acs, AttributeMap: m,
-		CreatedAt: fromMicro(created), UpdatedAt: fromMicro(updated),
+		CreatedAt: fromMicro(created), UpdatedAt: fromMicro(updated), AllowIDPInitiated: idpInitiated,
 	}, nil
 }
 
@@ -55,10 +56,10 @@ func (s *Store) InsertSAMLConnection(ctx context.Context, c theauth.SAMLConnecti
 		updated = created
 	}
 	out, err := scanSAMLConnection(s.db.QueryRowContext(ctx, s.q(`
-INSERT INTO theauth_saml_connections (`+samlConnCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO theauth_saml_connections (`+samlConnCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING `+samlConnCols),
 		idStr(c.ID), idStr(c.OrganizationID), c.IdPEntityID, c.IdPSSOURL, c.IdPX509Cert,
-		c.SPEntityID, c.SPACSURL, string(amap), toMicro(created), toMicro(updated)))
+		c.SPEntityID, c.SPACSURL, string(amap), toMicro(created), toMicro(updated), c.AllowIDPInitiated))
 	if err != nil {
 		return theauth.SAMLConnection{}, wrap("insert saml connection", err)
 	}
@@ -73,10 +74,10 @@ func (s *Store) UpdateSAMLConnectionRow(ctx context.Context, c theauth.SAMLConne
 	}
 	res, err := s.db.ExecContext(ctx, s.q(`
 UPDATE theauth_saml_connections SET idp_entity_id = ?, idp_sso_url = ?, idp_x509_cert = ?,
-    sp_entity_id = ?, sp_acs_url = ?, attribute_map = ?, updated_at = ?
-WHERE id = ?`),
+    sp_entity_id = ?, sp_acs_url = ?, attribute_map = ?, updated_at = ?, allow_idp_initiated = ?
+WHERE id = ? AND organization_id = ?`),
 		c.IdPEntityID, c.IdPSSOURL, c.IdPX509Cert, c.SPEntityID, c.SPACSURL, string(amap),
-		toMicro(time.Now()), idStr(c.ID))
+		toMicro(time.Now()), c.AllowIDPInitiated, idStr(c.ID), idStr(c.OrganizationID))
 	if err != nil {
 		return wrap("update saml connection", err)
 	}
@@ -86,6 +87,16 @@ WHERE id = ?`),
 // DeleteSAMLConnection removes a connection and, by cascade, its identities.
 func (s *Store) DeleteSAMLConnection(ctx context.Context, id theauth.ULID) error {
 	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM theauth_saml_connections WHERE id = ?`), idStr(id))
+	if err != nil {
+		return wrap("delete saml connection", err)
+	}
+	return requireRows("delete saml connection", res)
+}
+
+// DeleteSAMLConnectionInOrg removes a connection only when it belongs to orgID.
+func (s *Store) DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id theauth.ULID) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM theauth_saml_connections WHERE id = ? AND organization_id = ?`),
+		idStr(id), idStr(orgID))
 	if err != nil {
 		return wrap("delete saml connection", err)
 	}

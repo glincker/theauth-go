@@ -186,9 +186,13 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	if s.accessJTIRevoked(ctx, subjectClaims.Jti) {
 		return TokenResponse{}, models.ErrSubjectTokenInvalid
 	}
-	// A subject token from a grant the user revoked cannot seed a new token.
+	// A subject token from a grant the user revoked cannot seed a new token, nor one whose delegation
+	// or user is no longer good.
 	subjectGrant := func() error {
-		return s.checkTokenGrant(ctx, subjectClaims.Sub, subjectClaims.ClientID, subjectClaims.Jti, subjectClaims.Iat, models.ErrSubjectTokenInvalid)
+		if err := s.checkTokenGrant(ctx, subjectClaims.Sub, subjectClaims.ClientID, subjectClaims.Jti, subjectClaims.Iat, models.ErrSubjectTokenInvalid); err != nil {
+			return err
+		}
+		return s.checkSubjectAuthority(ctx, subjectClaims, s.Cfg.Clock.Now())
 	}
 	if err := subjectGrant(); err != nil {
 		return TokenResponse{}, err
@@ -252,9 +256,9 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 		return TokenResponse{}, err
 	}
 	// Step 7: chain depth. The new chain prepends the requesting agent.
-	// JWTBearerConfig.MaxActorChainDepth wins when set.
+	// JWTBearerConfig.MaxActorChainDepth can only lower the agent policy ceiling.
 	maxDepth := s.AgentPolicy.MaxChainDepth
-	if s.Cfg.JWTBearer != nil && s.Cfg.JWTBearer.MaxActorChainDepth > 0 {
+	if s.Cfg.JWTBearer != nil && s.Cfg.JWTBearer.MaxActorChainDepth > 0 && s.Cfg.JWTBearer.MaxActorChainDepth < maxDepth {
 		maxDepth = s.Cfg.JWTBearer.MaxActorChainDepth
 	}
 	newDepth := chain.Depth(existingChain) + 1
@@ -269,6 +273,9 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	}
 	if !delegation.Active(grant, now) {
 		return TokenResponse{}, models.ErrDelegationRevoked
+	}
+	if err := s.checkGrantOrganization(ctx, grant, models.ErrDelegationRevoked); err != nil {
+		return TokenResponse{}, err
 	}
 	// Step 9: scope narrowing. The request must be a subset of the subject scope and the delegation scope grant.
 	subjectScope := scopeSplit(subjectClaims.Scope)
@@ -348,6 +355,68 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 		Scope:           scopeJoin(finalScope),
 		IssuedTokenType: models.TokenTypeAccessToken,
 	}, nil
+}
+
+// checkSubjectAuthority refuses a subject token whose user is disabled, or whose delegation grant
+// is gone, inactive or outside its organization. Lookup failures fail closed.
+func (s *Service) checkSubjectAuthority(ctx context.Context, claims jwt.Claims, now time.Time) error {
+	if !s.subjectActiveLookup(ctx, claims.Sub) {
+		return models.ErrSubjectTokenInvalid
+	}
+	raw, ok := claims.Extra["delegation_grant_id"]
+	if !ok {
+		return nil
+	}
+	str, _ := raw.(string)
+	id, err := parseULID(str)
+	if err != nil {
+		return models.ErrSubjectTokenInvalid
+	}
+	grant, err := s.Storage.DelegationGrantByID(ctx, id)
+	if errors.Is(err, models.ErrStorageNotFound) || errors.Is(err, models.ErrDelegationNotFound) {
+		return models.ErrSubjectTokenInvalid
+	}
+	if err != nil {
+		return fmt.Errorf("load subject delegation grant: %w", err)
+	}
+	if !delegation.Active(grant, now) {
+		return models.ErrSubjectTokenInvalid
+	}
+	return s.checkGrantOrganization(ctx, grant, models.ErrSubjectTokenInvalid)
+}
+
+// orgMembership is the optional user store capability behind organization grants.
+type orgMembership interface {
+	OrganizationMemberRole(ctx context.Context, orgID, userID models.ULID) (string, error)
+}
+
+// checkGrantOrganization returns refused unless an organization grant still holds: the organization
+// owns the agent and the user is its member. Grants without an organization pass.
+func (s *Service) checkGrantOrganization(ctx context.Context, grant *models.DelegationGrant, refused error) error {
+	if grant.OrganizationID == nil {
+		return nil
+	}
+	agent, err := s.Storage.AgentByID(ctx, grant.AgentID)
+	if errors.Is(err, models.ErrStorageNotFound) || errors.Is(err, models.ErrAgentNotFound) {
+		return refused
+	}
+	if err != nil {
+		return fmt.Errorf("load grant agent: %w", err)
+	}
+	if agent.OrganizationID == nil || *agent.OrganizationID != *grant.OrganizationID {
+		return refused
+	}
+	members, ok := s.Users.(orgMembership)
+	if !ok {
+		return refused
+	}
+	if _, err := members.OrganizationMemberRole(ctx, *grant.OrganizationID, grant.UserID); err != nil {
+		if errors.Is(err, models.ErrStorageNotFound) {
+			return refused
+		}
+		return fmt.Errorf("load grant membership: %w", err)
+	}
+	return nil
 }
 
 // resolveSubjectPrincipal walks the subject token's claims and returns the root user and the

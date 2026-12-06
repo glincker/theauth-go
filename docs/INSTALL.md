@@ -4,7 +4,7 @@ Moved from the README. Install steps, release verification and the package index
 
 ```bash
 go get github.com/glincker/theauth-go/v2
-# optional, embedded SQLite backend. Pin both: sqlite v0.3.0 does not compile with v2.12.0 to v2.14.0
+# optional, embedded SQLite backend. Use these two versions together
 go get github.com/glincker/theauth-go/v2@v2.14.0 github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459
 ```
 
@@ -12,7 +12,7 @@ The module path ends in `/v2`. The first resolvable v2 tag is `v2.6.0`, and the 
 
 ## Verify releases
 
-Signed assets exist for some releases only. v2.8.0, v2.9.0 and v2.14.0 carry the full set (signatures, certificates, CycloneDX SBOM, build provenance). v2.6.0 to v2.7.1 have assets without the full certificate set. The release workflow failed for v2.10.0 to v2.13.0, so those releases have no assets; the Go toolchain still verifies module checksums against the checksum database for public modules.
+Which releases you can verify: v2.8.0, v2.9.0 and v2.14.0 carry the full set (signatures, certificates, CycloneDX SBOM, build provenance). v2.6.0 to v2.7.1 have assets without the full certificate set. v2.10.0 to v2.13.0 have no release assets; the Go toolchain still verifies module checksums against the checksum database for public modules.
 
 Signed assets are signed keyless with cosign through GitHub Actions OIDC. The files to download depend on the release.
 

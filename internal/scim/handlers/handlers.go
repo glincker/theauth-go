@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +55,7 @@ type Storage interface {
 // /auth/orgs/{orgId}/scim/tokens routes need.
 type TokenService interface {
 	CreateToken(ctx context.Context, orgID models.ULID, name string) (string, models.SCIMToken, error)
-	RevokeToken(ctx context.Context, id models.ULID) error
+	RevokeToken(ctx context.Context, orgID, id models.ULID) error
 	ListTokens(ctx context.Context, orgID models.ULID) ([]models.SCIMToken, error)
 }
 
@@ -64,6 +66,8 @@ type Config struct {
 	BaseURL     string
 	MaxPageSize int
 	Email       emailnorm.Normalizer
+	// TrustAssertedEmails leaves the verified flag alone on an email change.
+	TrustAssertedEmails bool
 }
 
 // AuditEmitter is the audit emit shim. Implemented by root so the
@@ -104,6 +108,51 @@ type Handler struct {
 	userFromCtx      UserFromCtx
 	orgFromCtx       OrgFromCtx
 	tokenIDFromCtx   TokenIDFromCtx
+	endAccess        AccessEnder
+	removable        RemovalGuard
+	disabler         Disabler
+	proof            EmailProof
+}
+
+// EmailProof reports whether an address asserted for orgID counts as verified.
+type EmailProof func(ctx context.Context, orgID models.ULID, email string) (bool, error)
+
+// WithEmailProof installs the check behind the verified flag. Without it nothing counts. It returns h.
+func (h *Handler) WithEmailProof(p EmailProof) *Handler {
+	h.proof = p
+	return h
+}
+
+// emailVerifiedStore is the optional storage capability that sets or clears the verified flag.
+type emailVerifiedStore interface {
+	SetUserEmailVerifiedAt(ctx context.Context, userID models.ULID, at *time.Time) error
+}
+
+// Disabler blocks sign-in for a user and revokes everything that would let them back in.
+type Disabler func(ctx context.Context, userID models.ULID) error
+
+// WithDisabler installs the account disable deprovisioning runs. It returns h.
+func (h *Handler) WithDisabler(d Disabler) *Handler {
+	h.disabler = d
+	return h
+}
+
+// RemovalGuard returns models.ErrLastOwner when userID is the only owner of orgID.
+type RemovalGuard func(ctx context.Context, orgID, userID models.ULID) error
+
+// WithRemovalGuard installs the owner check deprovisioning runs first. It returns h.
+func (h *Handler) WithRemovalGuard(g RemovalGuard) *Handler {
+	h.removable = g
+	return h
+}
+
+// AccessEnder drops a user's grants and active organization before their membership is removed.
+type AccessEnder func(ctx context.Context, orgID, userID models.ULID) error
+
+// WithAccessEnder installs the cleanup deprovisioning runs. It returns h.
+func (h *Handler) WithAccessEnder(e AccessEnder) *Handler {
+	h.endAccess = e
+	return h
 }
 
 // New constructs the SCIM Handler with every dependency wired.
@@ -303,7 +352,8 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err == nil && existing != nil {
-			if existing.Email != email && !h.mayChangeEmail(w, r, orgID, existing.ID) {
+			before := existing.Email
+			if before != email && !h.mayChangeEmail(w, r, orgID, existing.ID) {
 				return
 			}
 			existing.Email = email
@@ -311,8 +361,7 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 			existing.FamilyName = body.Name.FamilyName
 			existing.DisplayName = internalscim.NonEmpty(body.DisplayName, body.Name.Formatted)
 			existing.Name = internalscim.NonEmpty(body.Name.Formatted, existing.DisplayName)
-			if err := h.storage.UpdateUserSCIM(r.Context(), *existing); err != nil {
-				writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
+			if !h.saveUser(w, r, orgID, existing, before) {
 				return
 			}
 			_ = h.ensureMembership(r.Context(), orgID, existing.ID)
@@ -323,11 +372,18 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	verified := now
+	proven, ok := h.emailProven(w, r, orgID, email)
+	if !ok {
+		return
+	}
+	var verified *time.Time
+	if proven {
+		verified = &now
+	}
 	u := models.User{
 		ID:              ulid.New(),
 		Email:           email,
-		EmailVerifiedAt: &verified,
+		EmailVerifiedAt: verified,
 		Name:            internalscim.NonEmpty(body.Name.Formatted, body.DisplayName),
 		GivenName:       body.Name.GivenName,
 		FamilyName:      body.Name.FamilyName,
@@ -390,8 +446,11 @@ func (h *Handler) handleUserPatch(w http.ResponseWriter, r *http.Request) {
 	if user.Email != before && !h.mayChangeEmail(w, r, orgID, user.ID) {
 		return
 	}
-	if err := h.storage.UpdateUserSCIM(r.Context(), *user); err != nil {
-		writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
+	// Refused before the first write, so a rejected deprovision changes nothing.
+	if !active && !h.mayDeprovision(w, r, orgID, user.ID) {
+		return
+	}
+	if !h.saveUser(w, r, orgID, user, before) {
 		return
 	}
 	if !active {
@@ -472,16 +531,19 @@ func (h *Handler) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	ids, perr := refsToULIDs(body.Members)
+	if perr != nil {
+		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "invalid member ref")
+		return
+	}
+	if !h.membersInOrg(w, r, orgID, ids) {
+		return
+	}
 	if body.ExternalID != "" {
 		if existing, err := h.storage.GroupByExternalIDInOrg(r.Context(), orgID, body.ExternalID); err == nil {
 			existing.DisplayName = body.DisplayName
 			if err := h.storage.UpdateGroup(r.Context(), *existing); err != nil {
 				writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
-				return
-			}
-			ids, perr := refsToULIDs(body.Members)
-			if perr != nil {
-				writeSCIMError(w, http.StatusBadRequest, "invalidValue", "invalid member ref")
 				return
 			}
 			_ = h.storage.SetGroupMembers(r.Context(), existing.ID, ids)
@@ -503,11 +565,6 @@ func (h *Handler) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 	created, err := h.storage.InsertGroup(r.Context(), g)
 	if err != nil {
 		writeSCIMError(w, http.StatusConflict, "uniqueness", "displayName already exists")
-		return
-	}
-	ids, perr := refsToULIDs(body.Members)
-	if perr != nil {
-		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "invalid member ref")
 		return
 	}
 	if err := h.storage.SetGroupMembers(r.Context(), created.ID, ids); err != nil {
@@ -553,6 +610,9 @@ func (h *Handler) handleGroupPatch(w http.ResponseWriter, r *http.Request) {
 	adds, removes, err := internalscim.ApplyGroupPatch(g, body.Operations)
 	if err != nil {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "unsupported patch")
+		return
+	}
+	if !h.membersInOrg(w, r, orgID, adds) {
 		return
 	}
 	if err := h.storage.UpdateGroup(r.Context(), *g); err != nil {
@@ -678,7 +738,7 @@ func (h *Handler) handleTokenDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.roleCheck(w, r, orgID, user.ID, models.OrgRoleOwner) {
 		return
 	}
-	if err := h.tokenSvc.RevokeToken(r.Context(), id); err != nil {
+	if err := h.tokenSvc.RevokeToken(r.Context(), orgID, id); err != nil {
 		httpx.Error(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -710,6 +770,62 @@ func (h *Handler) mayChangeEmail(w http.ResponseWriter, r *http.Request, orgID, 
 	return true
 }
 
+// emailProven runs the proof for orgID. It writes the SCIM error when the check itself fails.
+func (h *Handler) emailProven(w http.ResponseWriter, r *http.Request, orgID models.ULID, email string) (bool, bool) {
+	if h.proof == nil {
+		return false, true
+	}
+	proven, err := h.proof(r.Context(), orgID, email)
+	if err != nil {
+		writeSCIMError(w, http.StatusInternalServerError, "", "email domain check failed")
+		return false, false
+	}
+	return proven, true
+}
+
+// saveUser writes the SCIM attributes. A new address does not inherit the old one's verification:
+// the flag follows the proof for the new domain, and is cleared before the address moves so a
+// partial failure never leaves an unproven address verified. It writes the SCIM error on failure.
+func (h *Handler) saveUser(w http.ResponseWriter, r *http.Request, orgID models.ULID, u *models.User, before string) bool {
+	ctx := r.Context()
+	var verifiedAt *time.Time
+	set := false
+	if !h.cfg.TrustAssertedEmails && !strings.EqualFold(before, u.Email) {
+		proven, ok := h.emailProven(w, r, orgID, u.Email)
+		if !ok {
+			return false
+		}
+		store, capable := h.storage.(emailVerifiedStore)
+		switch {
+		case proven && u.EmailVerifiedAt == nil && capable:
+			now := time.Now().UTC()
+			verifiedAt, set = &now, true
+		case !proven && u.EmailVerifiedAt != nil:
+			if !capable {
+				writeSCIMError(w, http.StatusNotImplemented, "", "storage cannot clear email verification")
+				return false
+			}
+			if err := store.SetUserEmailVerifiedAt(ctx, u.ID, nil); err != nil {
+				writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
+				return false
+			}
+			u.EmailVerifiedAt = nil
+		}
+	}
+	if err := h.storage.UpdateUserSCIM(ctx, *u); err != nil {
+		writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
+		return false
+	}
+	if set {
+		if err := h.storage.(emailVerifiedStore).SetUserEmailVerifiedAt(ctx, u.ID, verifiedAt); err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
+			return false
+		}
+		u.EmailVerifiedAt = verifiedAt
+	}
+	return true
+}
+
 func (h *Handler) lookupUserInOrg(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) (*models.User, bool) {
 	user, err := h.storage.UserByID(r.Context(), userID)
 	if err != nil {
@@ -721,6 +837,22 @@ func (h *Handler) lookupUserInOrg(w http.ResponseWriter, r *http.Request, orgID,
 		return nil, false
 	}
 	return user, true
+}
+
+// membersInOrg passes when every id is a member of orgID. It writes the SCIM error on refusal.
+func (h *Handler) membersInOrg(w http.ResponseWriter, r *http.Request, orgID models.ULID, ids []models.ULID) bool {
+	for _, id := range ids {
+		_, err := h.storage.OrganizationMemberRole(r.Context(), orgID, id)
+		if errors.Is(err, models.ErrStorageNotFound) {
+			writeSCIMError(w, http.StatusBadRequest, "invalidValue", "member is not in this organization")
+			return false
+		}
+		if err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "member lookup failed")
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Handler) emitAudit(ctx context.Context, action string, orgID, resourceID models.ULID, detail string) {
@@ -795,12 +927,6 @@ type sessionLister interface {
 	ListUserSessions(ctx context.Context, userID models.ULID) ([]models.Session, error)
 }
 
-// accountDisabler is the optional storage capability that blocks sign-in for
-// a user, the same flag Config.AccountState's DisableUser sets.
-type accountDisabler interface {
-	SetUserDisabledAt(ctx context.Context, userID models.ULID, at *time.Time) error
-}
-
 // ownerTokenRevoker is the optional storage capability that revokes every
 // live API token an owner holds.
 type ownerTokenRevoker interface {
@@ -808,8 +934,8 @@ type ownerTokenRevoker interface {
 }
 
 // deprovision removes userID from the organization and cuts their access. A
-// user whose last organization this was is disabled the way DisableUser does
-// it (sign-in blocked, sessions and API tokens revoked) and a
+// user whose last organization this was is disabled with DisableUser (sign-in
+// blocked, sessions, API tokens and remembered devices revoked) and a
 // scim.user.deactivated audit event fires so the revocation bus cuts live
 // streams. Otherwise only the sessions active in this organization end and a
 // scim.user.org_deactivated event cuts the streams scoped to this organization. It
@@ -817,6 +943,9 @@ type ownerTokenRevoker interface {
 // idempotent so the IdP can retry.
 func (h *Handler) deprovision(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
 	ctx := r.Context()
+	if !h.mayDeprovision(w, r, orgID, userID) {
+		return false
+	}
 	orgs, err := h.storage.OrganizationsByUser(ctx, userID)
 	if err != nil {
 		writeSCIMError(w, http.StatusInternalServerError, "", "session revocation failed")
@@ -838,6 +967,16 @@ func (h *Handler) deprovision(w http.ResponseWriter, r *http.Request, orgID, use
 		writeSCIMError(w, http.StatusInternalServerError, "", "session revocation failed")
 		return false
 	}
+	if h.endAccess != nil {
+		if err := h.endAccess(ctx, orgID, userID); err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "access removal failed")
+			return false
+		}
+	}
+	if err := h.leaveGroups(ctx, orgID, userID); err != nil {
+		writeSCIMError(w, http.StatusInternalServerError, "", "group removal failed")
+		return false
+	}
 	if err := h.storage.DeleteOrganizationMember(ctx, orgID, userID); err != nil && !errors.Is(err, models.ErrStorageNotFound) {
 		writeSCIMError(w, http.StatusInternalServerError, "", "membership removal failed")
 		return false
@@ -853,24 +992,73 @@ func (h *Handler) deprovision(w http.ResponseWriter, r *http.Request, orgID, use
 	return true
 }
 
-// disableUser blocks sign-in (when storage supports it), then revokes the
-// user's sessions and API tokens.
-func (h *Handler) disableUser(ctx context.Context, userID models.ULID) error {
-	now := time.Now().UTC()
-	if d, ok := h.storage.(accountDisabler); ok {
-		if err := d.SetUserDisabledAt(ctx, userID, &now); err != nil && !errors.Is(err, models.ErrStorageNotFound) {
+// mayDeprovision refuses to remove the only owner. It writes the SCIM error on refusal.
+func (h *Handler) mayDeprovision(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
+	if h.removable == nil {
+		return true
+	}
+	err := h.removable(r.Context(), orgID, userID)
+	switch {
+	case err == nil, errors.Is(err, models.ErrStorageNotFound):
+		return true
+	case errors.Is(err, models.ErrLastOwner):
+		writeSCIMError(w, http.StatusConflict, "", "cannot deprovision the last owner of the organization")
+	default:
+		writeSCIMError(w, http.StatusInternalServerError, "", "membership lookup failed")
+	}
+	return false
+}
+
+// groupPageSize bounds one page of the group sweep on deprovision.
+const groupPageSize = 100
+
+// leaveGroups removes userID from every SCIM group of orgID.
+func (h *Handler) leaveGroups(ctx context.Context, orgID, userID models.ULID) error {
+	for offset := 0; ; {
+		groups, total, err := h.storage.ListGroupsByOrganization(ctx, orgID, offset, groupPageSize, models.SCIMGroupFilter{})
+		if err != nil {
 			return err
 		}
+		for _, g := range groups {
+			members, err := h.storage.GroupMembers(ctx, g.ID)
+			if errors.Is(err, models.ErrStorageNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(members, userID) {
+				continue
+			}
+			if err := h.storage.RemoveGroupMembers(ctx, g.ID, []models.ULID{userID}); err != nil {
+				return err
+			}
+		}
+		offset += len(groups)
+		if len(groups) == 0 || offset >= total {
+			return nil
+		}
+	}
+}
+
+// disableUser runs the account disable. Without one the store cannot block sign-in: sessions and
+// API tokens are still revoked, and the error keeps the IdP from recording a success.
+func (h *Handler) disableUser(ctx context.Context, userID models.ULID) error {
+	if h.disabler != nil {
+		if err := h.disabler(ctx, userID); err != nil && !errors.Is(err, models.ErrStorageNotFound) {
+			return err
+		}
+		return nil
 	}
 	if err := h.storage.RevokeUserSessions(ctx, userID); err != nil {
 		return err
 	}
 	if t, ok := h.storage.(ownerTokenRevoker); ok {
-		if _, err := t.RevokeAPITokensByOwner(ctx, userID, now); err != nil {
+		if _, err := t.RevokeAPITokensByOwner(ctx, userID, time.Now().UTC()); err != nil {
 			return err
 		}
 	}
-	return nil
+	return fmt.Errorf("%w: SCIM deprovisioning needs AccountStateStorage", models.ErrStorageMissingCapability)
 }
 
 // revokeSessionsForOrg ends the sessions a user loses with this organization:

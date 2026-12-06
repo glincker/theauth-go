@@ -2,17 +2,17 @@
 
 Sources for the comparison table in the [README](../README.md#how-it-compares). Competitor facts were read from each project's own README or documentation on **2026-12-03**. Projects change, so check the links before you decide. A blank cell means we did not find the feature in the pages cited. It does not mean the project lacks it.
 
-## Where the others are stronger
+## When another tool fits better
 
-| Project | Pick it over theauth-go when |
+| Project | Fits better when |
 |---|---|
-| [Keycloak](https://www.keycloak.org) | You want a separate identity server with an admin console, certified OpenID Connect and a far longer track record. |
-| [ory/fosite](https://github.com/ory/fosite) | You want a low-level OAuth 2.0 and OpenID Connect toolkit that has been public since 2015, and you will build users and login yourself. |
-| [zitadel/oidc](https://github.com/zitadel/oidc) | You need an OpenID certified relying party library for Go. |
+| [Keycloak](https://www.keycloak.org) | You want a separate identity server with an admin console. |
+| [ory/fosite](https://github.com/ory/fosite) | You want a low-level OAuth 2.0 and OpenID Connect toolkit, and you will build users and login yourself. |
+| [zitadel/oidc](https://github.com/zitadel/oidc) | You need an OpenID Connect relying party or provider library on its own. |
 | [markbates/goth](https://github.com/markbates/goth) | You only need "Sign in with X", and you want a longer provider list (its README lists 64). |
-| [aarondl/authboss](https://github.com/aarondl/authboss) | You want a modular web login system with a long history, including SMS second factor. |
+| [aarondl/authboss](https://github.com/aarondl/authboss) | You want a modular web login system, including SMS second factor. |
 
-All five are older and more widely used than theauth-go, whose first commit is dated 2026-06-20. theauth-go has no OpenID certification and no independent security audit. See [When not to use it](WHEN-NOT-TO-USE.md).
+[Choosing theAuth](WHEN-NOT-TO-USE.md) says what theauth-go is for.
 
 ## Evidence per column
 
@@ -26,7 +26,6 @@ Checked against the source in this repository. Entry points: [`config.go`](../co
 |---|---|---|
 | Runs as | "a separate server that you manage on your network", with an Admin Console | [Server administration guide](https://www.keycloak.org/docs/latest/server_admin/index.html) |
 | Password, passkeys, TOTP, social login | Lists passkey, password, TOTP/HOTP, social login and identity brokering | [Server administration guide](https://www.keycloak.org/docs/latest/server_admin/index.html) |
-| OpenID certification | OpenID Connect specifications listed as certified (18.0.0) | [Specifications](https://www.keycloak.org/securing-apps/specifications) |
 | PAR, DPoP, device grant, SAML 2.0 | Supported | [Specifications](https://www.keycloak.org/securing-apps/specifications) |
 | Token exchange | Supported (partial) | [Specifications](https://www.keycloak.org/securing-apps/specifications) |
 | Client ID Metadata Documents | Experimental | [Specifications](https://www.keycloak.org/securing-apps/specifications), [MCP guide](https://www.keycloak.org/securing-apps/mcp-authz-server) |
@@ -47,7 +46,6 @@ Checked against the source in this repository. Entry points: [`config.go`](../co
 |---|---|---|
 | Runs as | Go library for OpenID Connect relying parties and providers | [README](https://github.com/zitadel/oidc#readme) |
 | Device grant, token exchange | "yes" for relying party and provider in the feature table | [README, Features](https://github.com/zitadel/oidc#features) |
-| OpenID certification | "The RP is certified for the basic and config profile" | [README](https://github.com/zitadel/oidc#readme) |
 | License | Apache-2.0 | [Repository](https://github.com/zitadel/oidc) |
 
 ### markbates/goth

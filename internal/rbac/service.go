@@ -34,6 +34,7 @@ type Storage interface {
 	RolesForUser(ctx context.Context, userID models.ULID, orgID *models.ULID) ([]models.Role, error)
 	PermissionsForUser(ctx context.Context, userID models.ULID, orgID *models.ULID) ([]string, error)
 	CountUsersWithPermissionInOrg(ctx context.Context, orgID models.ULID, perm string) (int, error)
+	OrganizationMemberRole(ctx context.Context, orgID, userID models.ULID) (string, error)
 }
 
 // RoleSeed describes one organization-scoped role created at SeedOrgRoles
@@ -160,10 +161,10 @@ func (s *Service) PermissionsForUser(ctx context.Context, userID models.ULID, or
 	return s.storage.PermissionsForUser(ctx, userID, orgID)
 }
 
-// HasPermission returns true when the user holds the named permission in
-// the given organization, OR when the user holds the system super_admin
-// role (which bypasses every check). orgID may be nil to ask only about
-// system permissions.
+// HasPermission returns true when the user is a member of the organization
+// and holds the named permission there, OR when the user holds the system
+// super_admin role (which bypasses every check). orgID may be nil to ask
+// only about system permissions.
 func (s *Service) HasPermission(ctx context.Context, userID models.ULID, orgID *models.ULID, perm string) (bool, error) {
 	if s.cfg == nil {
 		return false, models.ErrRBACDisabled
@@ -183,6 +184,13 @@ func (s *Service) HasPermission(ctx context.Context, userID models.ULID, orgID *
 	}
 	if orgID == nil {
 		return false, nil
+	}
+	// Grants can outlive a membership, so confirm it.
+	if _, err := s.storage.OrganizationMemberRole(ctx, *orgID, userID); err != nil {
+		if errors.Is(err, models.ErrStorageNotFound) {
+			return false, nil
+		}
+		return false, err
 	}
 	perms, err := s.storage.PermissionsForUser(ctx, userID, orgID)
 	if err != nil {

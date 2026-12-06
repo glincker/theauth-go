@@ -389,6 +389,35 @@ func (s *Service) RequireVerifiedEmail(ctx context.Context, connectionID models.
 	return models.ErrSSODomainUnverified
 }
 
+// OrgHoldsEmail reports whether a connection of orgID holds the verified claim on the address's
+// domain.
+func (s *Service) OrgHoldsEmail(ctx context.Context, orgID models.ULID, email string) (bool, error) {
+	domain, ok := EmailDomain(email)
+	if !ok {
+		return false, nil
+	}
+	claims, err := s.store.SSODomainsByName(ctx, domain)
+	if err != nil {
+		return false, fmt.Errorf("theauth: sso domain: ownership check: %w", err)
+	}
+	for _, d := range claims {
+		if d.VerifiedAt == nil {
+			continue
+		}
+		c, err := s.conns.SAMLConnectionByID(ctx, d.ConnectionID)
+		if errors.Is(err, models.ErrStorageNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("theauth: sso domain: ownership check: %w", err)
+		}
+		if c.OrganizationID == orgID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Recheck looks up every verified domain not checked within RecheckInterval. Each is claimed first,
 // so instances sharing a store count one failure per interval.
 func (s *Service) Recheck(ctx context.Context) (RecheckResult, error) {

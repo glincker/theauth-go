@@ -579,6 +579,18 @@ func (a *TheAuth) setupSSODomains(cfg *Config) error {
 	return nil
 }
 
+// assertedEmailVerified reports whether an address asserted by orgID's IdP or SCIM token counts as
+// verified. Without Config.SSODomains nothing can be proven.
+func (a *TheAuth) assertedEmailVerified(ctx context.Context, orgID ULID, email string) (bool, error) {
+	if a.trustAssertedEmails {
+		return true, nil
+	}
+	if a.ssoDomains == nil {
+		return false, nil
+	}
+	return a.ssoDomains.Svc.OrgHoldsEmail(ctx, orgID, email)
+}
+
 // ssoDomainHost is the unexported adapter internal/ssodomain reaches the root through.
 type ssoDomainHost struct{ a *TheAuth }
 

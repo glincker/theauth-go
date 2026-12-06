@@ -73,13 +73,16 @@ func (l *accountLifecycle) RequireChange(ctx context.Context, userID ULID) error
 // and before password and TOTP.
 func (a *TheAuth) setupLifecycle(cfg *Config) error {
 	l := &accountLifecycle{}
-	if cfg.AccountState {
+	// SCIM deprovisioning disables accounts, so it needs the sign-in gate too.
+	if cfg.AccountState || cfg.SCIM != nil {
 		st, ok := cfg.storageRaw.(AccountStateStorage)
-		if !ok {
+		if !ok && cfg.AccountState {
 			return missingCapability("AccountStateStorage (required by Config.AccountState)")
 		}
-		l.state = st
-		a.sessionSvc.SetAccountGate(l)
+		if ok {
+			l.state = st
+			a.sessionSvc.SetAccountGate(l)
+		}
 	}
 	if cfg.AccountDeletion != nil {
 		if _, ok := cfg.storageRaw.(AccountDeleteStorage); !ok {
@@ -182,7 +185,7 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 }
 
 // DisableUser blocks sign-in and revokes the user's sessions and API tokens. Needs
-// Config.AccountState. EnableUser lifts the block but not the revocations.
+// Config.AccountState or Config.SCIM. EnableUser lifts the block but not the revocations.
 func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	if a.acct == nil || a.acct.state == nil {
 		return ErrAccountStateDisabled

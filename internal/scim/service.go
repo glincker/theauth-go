@@ -53,6 +53,8 @@ var ErrSCIMDisabled = errors.New("scim: not enabled")
 type Service struct {
 	storage Storage
 	cfg     *Config
+	// orgRevoker is nil when the store has no scoped revoke.
+	orgRevoker OrgRevoker
 }
 
 // NewService constructs a SCIM token Service. cfg may be nil; in that case
@@ -94,6 +96,31 @@ func (s *Service) CreateToken(ctx context.Context, orgID models.ULID, name strin
 // resolve via SCIMTokenByHash but the middleware refuses them.
 func (s *Service) RevokeToken(ctx context.Context, id models.ULID) error {
 	return s.storage.RevokeSCIMTokenByID(ctx, id, time.Now())
+}
+
+// OrgRevoker is the optional store capability that revokes a token within one organization.
+type OrgRevoker interface {
+	RevokeSCIMTokenInOrg(ctx context.Context, orgID, id models.ULID, at time.Time) error
+}
+
+// SetOrgRevoker installs the scoped revoke. Without it the organization's tokens are checked first.
+func (s *Service) SetOrgRevoker(r OrgRevoker) { s.orgRevoker = r }
+
+// RevokeTokenInOrg revokes the token only when it belongs to orgID.
+func (s *Service) RevokeTokenInOrg(ctx context.Context, orgID, id models.ULID) error {
+	if s.orgRevoker != nil {
+		return s.orgRevoker.RevokeSCIMTokenInOrg(ctx, orgID, id, time.Now())
+	}
+	tokens, err := s.storage.SCIMTokensByOrg(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	for _, t := range tokens {
+		if t.ID == id && t.OrganizationID == orgID {
+			return s.storage.RevokeSCIMTokenByID(ctx, id, time.Now())
+		}
+	}
+	return models.ErrStorageNotFound
 }
 
 // ListTokens returns every token (revoked or not) for the supplied org.

@@ -96,3 +96,15 @@ WHERE id = ?`), now, now, idStr(userID))
 	}
 	return requireRows("mark email verified", res)
 }
+
+// SetUserEmailVerifiedAt sets or clears (nil) the verified email time.
+func (s *Store) SetUserEmailVerifiedAt(ctx context.Context, userID theauth.ULID, at *time.Time) error {
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE theauth_users SET email_verified_at = ?, updated_at = ? WHERE id = ?`),
+		toNullMicro(at), toMicro(time.Now()), idStr(userID))
+	if err != nil {
+		return wrap("set email verified", err)
+	}
+	return requireRows("set email verified", res)
+}
+
+var _ theauth.UserEmailVerificationStorage = (*Store)(nil)

@@ -34,6 +34,11 @@ If you write your own backend, run the matching suite from `storagetest` against
 | Organizations | `OrganizationStorage` | Yes | Yes (0013) | Yes (0006) | Yes (0006) |
 | SAML | `SAMLStorage` | Yes | Yes (0014) | Yes (0007) | Yes (0007) |
 | SCIM | `SCIMStorage` | Yes | Yes (0015) | Yes (0008) | Yes (0008) |
+| SAML IdP-initiated opt-in (`SAMLConnection.AllowIDPInitiated`, a column your own store must persist to enable it) | Part of `SAMLStorage` | Yes | Yes (0048) | Yes (0051) | Yes (0052) |
+| SAML delete within one organization (optional, otherwise read and checked first) | `SAMLConnectionOrgStorage` | Yes | Yes | Yes | Yes |
+| SCIM token revoke within one organization (optional, otherwise listed and checked first) | `SCIMTokenOrgStorage` | Yes | Yes | Yes | Yes |
+| Set or clear the verified email flag (optional, without it SCIM refuses to move a verified account to an unproven address) | `UserEmailVerificationStorage` | Yes | Yes | Yes | Yes |
+| Atomic agent status change that keeps revoked agents revoked (optional, without it a suspended agent cannot be resumed) | `AgentStatusGuardStorage` | Yes | Yes | Yes | Yes |
 | RBAC | `RBACStorage` | Yes | Yes (0016) | Yes (0009) | Yes (0009) |
 | Audit log | `AuditStorage` | Yes | Yes (0005) | Yes (0010) | Yes (0010) |
 | Audit write order (`recorded_at_us`, `event`, `Order`, `c1.` cursors) | `storagetest.AuditOrderCapable` (`AuditOrderSupported() bool`) | Yes | Yes (0036) | Yes (0032) | Yes (0031) |
@@ -104,7 +109,7 @@ hashes to `382c15bdef785ddc66b146684db6490b5a1ab48ddc48b42a7d0f16fe49b5153e`. Th
 | Registration tokens | `RegistrationTokenStorage` | Yes | Yes (0028) | Yes (0020) | Yes (0020) |
 | Agents and credentials | `InsertAgent` and friends | Yes | Yes (0030) | Yes (0012) | Yes (0012) |
 | Agent expiry (`UpdateAgentExpiry`, `Agent.ExpiresAt`) | Part of `OAuthServerStorage` | Yes | Yes (0035) | Yes (0031) | Yes (0030) |
-| Delegation grants | `InsertDelegationGrant` and friends | Yes | Yes (0031) | Yes (0013) | Yes (0013) |
+| Delegation grants | `InsertDelegationGrant` and friends | Yes | Yes (0031) | Yes (0013) | Yes (0013, 0051) |
 | jwt-bearer `jti` cache | `JWTBearerStorage` | Yes | Yes (0032) | No | No |
 | CIBA requests | `CIBAStorage` | Yes | Yes (0033) | Yes (0016) | No |
 | CIBA served once | `BackchannelRedeemer` | Yes | Yes (0033) | Yes (0016) | No |
@@ -119,6 +124,7 @@ SQLite also has `0029_oauth_cascade_triggers`, which removes a client's codes an
 - Without `BackchannelRedeemer` (MySQL has no CIBA at all), the server serializes redemption with an in-process lock, which does not hold across nodes.
 - The memory audit chain lives in a 10000 row ring buffer and a per process secret. It detects edits to retained rows, not eviction or a restart. Use a SQL store where you need durable tamper evidence.
 - Postgres migration 0033 (`delegation_live_unique`) replaces the full `UNIQUE (user_id, agent_id, resource)` on `delegation_grants` with a partial unique index on live rows (`revoked_at IS NULL`), as SQLite and memory already behave, so a grant can be re-issued after a revoke. Password hashes on Postgres live in `users.password_hash`; there is no separate password table. The shared `storagetest` contract passes on Postgres when `THEAUTH_PG_CONTRACT=1` and `THEAUTH_TEST_PG_DSN` are set (checked on PostgreSQL 14), but CI does not set them yet. The contract test resets the `public` schema, so point it at a scratch database.
+- MySQL migration 0051 makes live delegation grants unique per user, agent and resource, and compares resources byte for byte. It first revokes all but the newest of any duplicate live grants (note `duplicate_live_grant`). It has not yet run against a live server.
 - Postgres has two migrations numbered 0016 (`backchannel_requests` and `pushed_authorization_requests`). Both apply; the numbering is historical.
 - MySQL session auth methods (0029) has a contract test (`storagetest.RunSessionAuthMethods` in `storage/mysql/mysql_caps_test.go`) that needs `THEAUTH_TEST_MYSQL_DSN`. It is not run by a plain `go test`: set `THEAUTH_MYSQL_CONTRACT=1` and `THEAUTH_TEST_MYSQL_DSN`. All MySQL suites (the full `storagetest.Run` contract, the capability suites, the audit chain, the kv adapter, the concurrent claim races and the 0034 upgrade test) passed against MySQL 8.4.11 on 2026-10-18, and CI repeats them on `mysql:8.4` in `.github/workflows/mysql-contract.yml`. This page was checked against that server. MariaDB and other MySQL versions have not been tested.
 - Old SQLite schema. If a database has not run 0034, sessions still read and write without an auth record and recording one returns `ErrStorageMissingCapability`. If it has not run 0017, audit events are written in the old shape and are not chained. Run `Migrate` before you deploy.

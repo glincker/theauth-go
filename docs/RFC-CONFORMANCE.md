@@ -1,6 +1,6 @@
 # RFC conformance
 
-Which parts of each RFC a named test in this repository checks, and which parts none does. A row means that test asserts that behavior. It does not mean the whole RFC is implemented, and nothing here is a certification or an external audit. Paths are from the repository root. `integration/rfc_conformance_doc_test.go` fails when a row names a test that does not exist.
+Which parts of each RFC a named test in this repository checks, and which parts none does. A row means that test asserts that behavior. It does not mean the whole RFC is implemented. Paths are from the repository root. `integration/rfc_conformance_doc_test.go` fails when a row names a test that does not exist.
 
 Several of these features are experimental ([stability](STABILITY.md)): OpenID Provider features, device grant, DPoP, PAR, JAR, RAR and `mcpresource`.
 

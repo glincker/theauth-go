@@ -228,6 +228,37 @@ func RunAgents(t *testing.T, store AgentSuiteStorage) {
 		}
 	})
 
+	t.Run("RevokedStaysRevoked", func(t *testing.T) {
+		guard, ok := store.(theauth.AgentStatusGuardStorage)
+		if !ok {
+			t.Skip("store has no AgentStatusGuardStorage")
+		}
+		a, err := store.InsertAgent(ctx, mk())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The repeated suspend proves an unchanged status is not reported as an error.
+		for _, st := range []string{theauth.AgentStatusSuspended, theauth.AgentStatusSuspended, theauth.AgentStatusActive} {
+			if err := guard.UpdateAgentStatusUnlessRevoked(ctx, a.ID, st, time.Now()); err != nil {
+				t.Fatalf("UpdateAgentStatusUnlessRevoked(%s): %v", st, err)
+			}
+		}
+		if err := store.UpdateAgentStatus(ctx, a.ID, theauth.AgentStatusRevoked, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range []string{theauth.AgentStatusActive, theauth.AgentStatusSuspended} {
+			if err := guard.UpdateAgentStatusUnlessRevoked(ctx, a.ID, st, time.Now()); !errors.Is(err, theauth.ErrAgentInactive) {
+				t.Fatalf("revoked to %s: want ErrAgentInactive, got %v", st, err)
+			}
+		}
+		if got, err := store.AgentByID(ctx, a.ID); err != nil || got.Status != theauth.AgentStatusRevoked {
+			t.Fatalf("status after refusals: %+v, %v", got, err)
+		}
+		if err := guard.UpdateAgentStatusUnlessRevoked(ctx, newID(), theauth.AgentStatusActive, time.Now()); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("unknown agent: want ErrNotFound, got %v", err)
+		}
+	})
+
 	t.Run("ConcurrentStatusChanges", func(t *testing.T) {
 		a, err := store.InsertAgent(ctx, mk())
 		if err != nil {
@@ -315,6 +346,19 @@ func RunDelegations(t *testing.T, store DelegationSuiteStorage) {
 	mk := func(u, a theauth.ULID, res string) theauth.DelegationGrant {
 		return theauth.DelegationGrant{ID: newID(), UserID: u, AgentID: a, Scope: []string{"read"}, Resource: res, MaxDurationSeconds: 600}
 	}
+
+	t.Run("ResourcesCompareExactly", func(t *testing.T) {
+		u, a := newID(), newID()
+		for _, res := range []string{"https://r.example/case", "https://r.example/CASE"} {
+			g := mk(u, a, res)
+			if _, err := store.InsertDelegationGrant(ctx, g); err != nil {
+				t.Fatalf("InsertDelegationGrant(%s): %v", res, err)
+			}
+			if got, err := store.DelegationGrantByUserAgentResource(ctx, u, a, res); err != nil || got.ID != g.ID {
+				t.Fatalf("lookup %s = %+v, %v", res, got, err)
+			}
+		}
+	})
 
 	t.Run("RoundTripAndLists", func(t *testing.T) {
 		u, a, org := newID(), newID(), newID()

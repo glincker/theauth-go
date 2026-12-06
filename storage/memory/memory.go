@@ -630,3 +630,23 @@ func (s *Store) ConsumeRecoveryCode(_ context.Context, userID theauth.ULID, code
 	}
 	return storage.ErrNotFound
 }
+
+// SetUserEmailVerifiedAt sets or clears (nil) the verified email time.
+func (s *Store) SetUserEmailVerifiedAt(_ context.Context, userID theauth.ULID, at *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return storage.ErrNotFound
+	}
+	u.EmailVerifiedAt = nil
+	if at != nil {
+		t := *at
+		u.EmailVerifiedAt = &t
+	}
+	u.UpdatedAt = time.Now()
+	s.users[userID] = u
+	return nil
+}
+
+var _ theauth.UserEmailVerificationStorage = (*Store)(nil)

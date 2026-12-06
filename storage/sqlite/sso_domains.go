@@ -59,6 +59,9 @@ func (s *Store) CreateSSODomain(ctx context.Context, d theauth.SSODomain) error 
 	if isUniqueOn(err, "connection_id") {
 		return theauth.ErrSSODomainExists
 	}
+	if isUniqueOn(err, "sso_domains.domain") {
+		return theauth.ErrSSODomainTaken
+	}
 	return wrap("create sso domain", err)
 }
 

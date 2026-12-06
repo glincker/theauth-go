@@ -2,7 +2,7 @@
 
 `scripts/oidf-conformance.sh` runs the [OpenID Foundation conformance suite](https://gitlab.com/openid/conformance-suite) (pinned release, Docker only, no published ports) against the throwaway provider in `provider/`.
 
-These are self-run results. theauth-go is not certified by the OpenID Foundation.
+These are self-run results.
 
 ```bash
 scripts/oidf-conformance.sh                                    # strict: library defaults
@@ -19,7 +19,7 @@ theauth requires PKCE S256 on every authorization code request (OAuth 2.1). The 
 
 ## Results, 2026-12-04, suite release-v5.3.5
 
-This is a self run, not a certification. Strict mode Basic OP was not run.
+Self-run. Strict mode Basic OP was not run.
 
 | Plan | Mode | Modules | Passed | Warning | Review | Skipped | Failed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
