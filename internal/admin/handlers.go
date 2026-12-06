@@ -326,7 +326,7 @@ func (h *Handler) inviteUser(w http.ResponseWriter, r *http.Request) {
 		if _, ok := h.roleInOrg(w, r, orgID, parsed); !ok {
 			return
 		}
-		if !h.mayGrant(w, r, orgID, parsed) {
+		if !h.mayHandle(w, r, orgID, parsed) {
 			return
 		}
 		roleID = parsed
@@ -529,7 +529,7 @@ func (h *Handler) roleChanges(w http.ResponseWriter, r *http.Request, orgID, use
 		}
 		want[parsed] = struct{}{}
 		if _, held := have[parsed]; !held {
-			if !h.mayGrant(w, r, orgID, parsed) {
+			if !h.mayHandle(w, r, orgID, parsed) {
 				return nil, nil, false
 			}
 			grant = append(grant, parsed)
@@ -537,14 +537,18 @@ func (h *Handler) roleChanges(w http.ResponseWriter, r *http.Request, orgID, use
 	}
 	for id := range have {
 		if _, keep := want[id]; !keep {
+			if !h.mayHandle(w, r, orgID, id) {
+				return nil, nil, false
+			}
 			revoke = append(revoke, id)
 		}
 	}
 	return grant, revoke, true
 }
 
-// mayGrant passes when the caller holds everything the role grants. It writes the refusal.
-func (h *Handler) mayGrant(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID) bool {
+// mayHandle passes when the caller holds everything the role grants, which is needed to grant,
+// revoke or delete it. It writes the refusal.
+func (h *Handler) mayHandle(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID) bool {
 	perms, err := h.storage.PermissionsByRole(r.Context(), roleID)
 	if err != nil {
 		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
@@ -553,20 +557,25 @@ func (h *Handler) mayGrant(w http.ResponseWriter, r *http.Request, orgID, roleID
 	return h.withinCeiling(w, r, orgID, perms)
 }
 
-// mayAdd applies the ceiling to the permissions the role does not already have. It writes the refusal.
-func (h *Handler) mayAdd(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID, perms []string) bool {
+// mayRewrite applies the ceiling to the permissions the role would gain or lose. It writes the refusal.
+func (h *Handler) mayRewrite(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID, perms []string) bool {
 	current, err := h.storage.PermissionsByRole(r.Context(), roleID)
 	if err != nil {
 		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
 		return false
 	}
-	var added []string
+	var changed []string
 	for _, p := range perms {
 		if !slices.Contains(current, p) {
-			added = append(added, p)
+			changed = append(changed, p)
 		}
 	}
-	return h.withinCeiling(w, r, orgID, added)
+	for _, p := range current {
+		if !slices.Contains(perms, p) {
+			changed = append(changed, p)
+		}
+	}
+	return h.withinCeiling(w, r, orgID, changed)
 }
 
 // withinCeiling passes super_admin, or a caller who holds every permission in perms in orgID. It
@@ -963,7 +972,7 @@ func (h *Handler) updateRole(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")
 		return
 	}
-	if body.Permissions != nil && !h.mayAdd(w, r, orgID, roleID, body.Permissions) {
+	if body.Permissions != nil && !h.mayRewrite(w, r, orgID, roleID, body.Permissions) {
 		return
 	}
 	role, err := h.rbac.UpdateRole(r.Context(), roleID, body.Name, body.Description, body.Permissions)
@@ -990,6 +999,9 @@ func (h *Handler) deleteRole(w http.ResponseWriter, r *http.Request) {
 	}
 	orgID, _ := httpx.ParseULIDPath(r, "orgID")
 	if _, ok := h.roleInOrg(w, r, orgID, roleID); !ok {
+		return
+	}
+	if !h.mayHandle(w, r, orgID, roleID) {
 		return
 	}
 	if err := h.rbac.DeleteRole(r.Context(), roleID); err != nil {

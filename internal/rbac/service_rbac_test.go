@@ -184,6 +184,9 @@ func TestPermissionMatrixOrgIsolation(t *testing.T) {
 			otherOwner = r
 		}
 	}
+	if err := fx.store.UpsertOrganizationMember(fx.ctx, theauth.OrganizationMember{OrganizationID: otherOrgID, UserID: fx.userID, Role: theauth.OrgRoleMember}); err != nil {
+		t.Fatalf("join other org: %v", err)
+	}
 	if err := fx.store.GrantUserRole(fx.ctx, theauth.UserRole{UserID: fx.userID, RoleID: otherOwner.ID}); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
