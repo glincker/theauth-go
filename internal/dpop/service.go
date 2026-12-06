@@ -225,7 +225,7 @@ func (s *Service) Verify(proofJWT string, params VerifyParams) (*Proof, error) {
 	}
 	// Remember the jti for as long as the proof stays acceptable (ProofMaxAge plus ClockSkew), or a proof
 	// inside the skew allowance could be replayed once its entry expired.
-	fresh, err := s.checkJTI(claims.JTI, iat.Add(s.proofMaxAge+s.clockSkew))
+	fresh, err := s.checkJTI(claims.JTI, iat.Add(s.proofMaxAge+s.clockSkew), now)
 	if err != nil {
 		return nil, err
 	}
@@ -264,12 +264,13 @@ func (s *Service) VerifyAgainstConfirmation(proofJWT string, params VerifyParams
 }
 
 // checkJTI routes to the shared ReplayCache when configured, otherwise to the
-// in-process LRU. It returns true when the jti is new.
-func (s *Service) checkJTI(jti string, expires time.Time) (bool, error) {
+// in-process LRU. It returns true when the jti is new. now must be the clock the iat check used.
+func (s *Service) checkJTI(jti string, expires, now time.Time) (bool, error) {
 	if s.replay == nil {
-		return s.rememberJTI(jti, expires), nil
+		return s.rememberJTI(jti, expires, now), nil
 	}
-	ttl := time.Until(expires)
+	// Pad by ClockSkew: the store expires on its own clock, which may run ahead of a replica's.
+	ttl := expires.Sub(now) + s.clockSkew
 	if ttl < time.Second {
 		ttl = time.Second
 	}
@@ -282,13 +283,13 @@ func (s *Service) checkJTI(jti string, expires time.Time) (bool, error) {
 
 // rememberJTI records jti and returns true when it is new. Expired entries are pruned on insert;
 // LRU eviction runs at capacity.
-func (s *Service) rememberJTI(jti string, expires time.Time) bool {
+func (s *Service) rememberJTI(jti string, expires, now time.Time) bool {
 	s.jtiMu.Lock()
 	defer s.jtiMu.Unlock()
-	now := time.Now()
 	if el, ok := s.jtiSeen[jti]; ok {
 		entry, _ := el.Value.(*jtiEntry)
-		if entry != nil && now.Before(entry.expires) {
+		// Inclusive, like the iat check: the proof is still acceptable at expires.
+		if entry != nil && !now.After(entry.expires) {
 			return false
 		}
 		// Expired entry; drop it and treat as new.
@@ -302,7 +303,7 @@ func (s *Service) rememberJTI(jti string, expires time.Time) bool {
 			break
 		}
 		entry, _ := front.Value.(*jtiEntry)
-		if entry == nil || now.Before(entry.expires) {
+		if entry == nil || !now.After(entry.expires) {
 			break
 		}
 		s.jtiList.Remove(front)
