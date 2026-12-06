@@ -28,7 +28,21 @@ func TestMigration0051UpgradesDuplicateGrants(t *testing.T) {
 	id := func(n byte) []byte { return append(make([]byte, 15), n) }
 	user, agent := id(1), id(2)
 	mustExec(t, ctx, db, `INSERT INTO users (id, email) VALUES (?, ?)`, user, "g@upgrade.example")
-	mustExec(t, ctx, db, `INSERT INTO agents (id, owner_user_id, name, status, client_id, scope) VALUES (?, ?, 'a', 'active', 'c', '[]')`, agent, user)
+	// The agent's client row is not what this test is about, so skip the foreign key for this insert only.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO agents (id, owner_user_id, name, status, client_id, scope_grant) VALUES (?, ?, 'a', 'active', 'c', '[]')`, agent, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 1`); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
 	grant := func(n byte, resource, created string) error {
 		_, err := db.ExecContext(ctx, `INSERT INTO delegation_grants (id, user_id, agent_id, scope_grant, resource, max_duration_seconds, created_at)
 VALUES (?, ?, ?, '[]', ?, 60, ?)`, id(n), user, agent, resource, created)
