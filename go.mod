@@ -6,7 +6,7 @@ require (
 	github.com/beevik/etree v1.8.1
 	github.com/crewjam/saml v0.6.3
 	github.com/fxamacker/cbor/v2 v2.10.0
-	github.com/glincker/theauth-go/mcpresource v0.0.0-20260622181835-520da3c8360d
+	github.com/glincker/theauth-go/mcpresource v0.2.1-0.20261205234015-dd7c315cc459
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-webauthn/webauthn v0.17.4
@@ -39,9 +39,6 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
-
-// Local until the next mcpresource tag: the root module tests use cnf bound token support that v0.2.x lacks.
-replace github.com/glincker/theauth-go/mcpresource => ./mcpresource
 
 // go.mod lacked the /v2 suffix, so these versions never resolved.
 retract [v2.0.0-alpha.1, v2.5.0]
