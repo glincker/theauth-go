@@ -7,7 +7,7 @@ replace github.com/glincker/theauth-go/v2 => ../..
 replace github.com/glincker/theauth-go/mcpresource => ../../mcpresource
 
 require (
-	github.com/glincker/theauth-go/mcpresource v0.0.0
+	github.com/glincker/theauth-go/mcpresource v0.2.1-0.20261205234015-dd7c315cc459
 	github.com/glincker/theauth-go/v2 v2.12.0
 	github.com/go-chi/chi/v5 v5.5.0
 )

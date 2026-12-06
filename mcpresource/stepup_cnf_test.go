@@ -425,3 +425,25 @@ func TestDPoPReplayNearWindowEdge(t *testing.T) {
 		t.Fatalf("replay near the window edge: %v", err)
 	}
 }
+
+// The in-memory cache must cover the last instant the iat check still accepts.
+func TestDPoPReplayAtWindowEdge(t *testing.T) {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	const url = "https://files.example.com/mcp/x"
+	const token = "tok"
+	iat := time.Unix(time.Now().Unix(), 0)
+	v := newDPoPVerifier(nil, time.Minute, time.Minute, 0)
+	proof := proofWithNonce(t, priv, "GET", url, token, "", iat)
+	p := dpopVerifyParams{method: "GET", url: url, accessToken: token, now: iat}
+	if _, err := v.verifyAndBind(proof, p); err != nil {
+		t.Fatalf("first use: %v", err)
+	}
+	p.now = iat.Add(2 * time.Minute)
+	// Another insert at the same instant runs the sweep, which must keep the entry.
+	if !v.rememberJTI("other", p.now.Add(time.Minute), p.now) {
+		t.Fatal("fresh jti rejected")
+	}
+	if _, err := v.verifyAndBind(proof, p); err != errDPoPReplay {
+		t.Fatalf("second use at the window edge = %v, want replay", err)
+	}
+}

@@ -30,14 +30,66 @@ These counts show size and test presence. They say nothing about test quality or
 
 ## Supply chain
 
-Releases are built by the `release` workflow (`.github/workflows/release.yml`), which failed for v2.10.0 to v2.13.0. Those releases have no assets.
+Releases are built by the `release` workflow (`.github/workflows/release.yml`), which failed for v2.10.0 to v2.13.0. Those releases have no assets. v2.14.0 has six: a source archive, its SBOM, checksums and a Sigstore bundle for each. On 2026-12-05 `shasum -a 256 --ignore-missing -c checksums.txt`, `cosign verify-blob` on the checksums bundle and `gh attestation verify theauth-go-v2.14.0.tar.gz --repo glincker/theauth-go` all passed.
 
-- Signing, SBOM and provenance: v2.8.0 and v2.9.0 carry cosign signatures, a CycloneDX SBOM and a GitHub build provenance attestation. Steps are under [Verify releases](./INSTALL.md#verify-releases).
+- Signing, SBOM and provenance: v2.8.0, v2.9.0 and v2.14.0 carry cosign signatures, a CycloneDX SBOM and a GitHub build provenance attestation. Steps are under [Verify releases](./INSTALL.md#verify-releases).
 - Scorecard: the `scorecard` workflow runs weekly. Current results are at <https://scorecard.dev/viewer/?uri=github.com/glincker/theauth-go>.
 - Code scanning: the `codeql` workflow runs weekly and on changes.
 - Dependencies: the `govulncheck` workflow runs weekly, and `dependency-review` runs on pull requests.
 
 List the workflows yourself with `ls .github/workflows`.
+
+## Quick start run
+
+Run on 2026-12-05, macOS arm64, Go 1.27.4, on a developer machine with a warm module cache (not a clean machine). Sources: branch `release/dpop-replay-2026-12-05` on top of commit `afb10f8d`, with the scaffold changes uncommitted.
+
+What published versions do:
+
+| Command | Result |
+|---|---|
+| `go run github.com/glincker/theauth-go/v2/cmd/theauth-go@latest init --dir myapp` (resolves v2.14.0) | Fails: "The go.mod file for the module providing named packages contains one or more replace directives" |
+| The same with `@v2.13.0`, then the README commands | Works. Protected route `/auth/me`. No `--framework`, no `--storage sqlite` |
+| `go get .../v2@v2.14.0 .../storage/sqlite@v0.3.0` and build | Does not compile (also fails with v2.12.0 and v2.13.0) |
+| `go get .../v2@v2.14.0 .../storage/sqlite@v0.2.0` and build | Does not compile |
+| `go get .../v2@v2.13.0 .../storage/sqlite@v0.2.0` and build | Compiles |
+| `go get .../v2@v2.14.0 .../storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459` and build | Compiles |
+
+The run, with the CLI built from the source tree (`go build -o theauth-go ./cmd/theauth-go`), once with default storage and once with `--storage sqlite`:
+
+```bash
+theauth-go init --dir myapp            # or: theauth-go init --dir myapp --storage sqlite
+cd myapp && go mod init myapp
+# the go get line init printed. Default storage:
+go get github.com/glincker/theauth-go/v2@latest && go mod tidy
+# SQLite:
+go get github.com/glincker/theauth-go/v2@v2.14.0 github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459 && go mod tidy
+cp .env.example .env && set -a && . ./.env && set +a
+go run .
+
+BODY='{"email":"you@example.com","password":"twelve-chars-min"}'
+curl localhost:8080/me
+curl -X POST localhost:8080/auth/email-password/signup -H 'Content-Type: application/json' -d "$BODY"
+curl -c jar -X POST localhost:8080/auth/email-password/signup -H 'Content-Type: application/json' -H "X-Setup-Token: $THEAUTH_SETUP_TOKEN" -d "$BODY"
+curl -b jar localhost:8080/me
+curl -b jar localhost:8080/auth/me
+curl -X POST localhost:8080/auth/magic-link -H 'Content-Type: application/json' -d '{"email":"you@example.com"}'
+# stop the server, start it again
+curl -c jar2 -X POST localhost:8080/auth/email-password/signin -H 'Content-Type: application/json' -d "$BODY"
+curl -b jar2 localhost:8080/me
+```
+
+| Request | Default (memory) | SQLite |
+|---|---|---|
+| `GET /me` without a cookie | 401 `auth.unauthenticated` | 401 |
+| Sign-up without the setup token | 403 `setup_token_invalid` | 403 |
+| Sign-up with the setup token | 201 `{"ok":true}` | 201 |
+| `GET /me` with the cookie | 200 `hello you@example.com` | 200, same |
+| `GET /auth/me` with the cookie | 200, the user as JSON | 200 |
+| Magic link request | 200 `{"sent":true}`, link in the server log | same |
+| After a restart: password sign-in | 401 `invalid_credentials` (memory is empty) | 200 |
+| After a restart: `GET /me` | 401 | 200 `hello you@example.com` |
+
+Scaffolds generated into empty directories and built against published modules, with no `replace`, using the printed `go get` line: stdlib with SQLite, chi with memory, gin with SQLite, echo with memory, fiber with Postgres. All five compiled, and so did fiber with memory. The chi, gin (SQLite), echo and fiber (memory) binaries were then run: `GET /me` returned 401 without a cookie, sign-up with the setup token 201, and `GET /me` with the cookie 200. The other combinations of the five frameworks and four storage options were not built against published modules. `cmd/theauth-go` tests check that all 20 are gofmt clean and compile stdlib and chi with memory, Postgres and MySQL against the source tree.
 
 ## Performance
 

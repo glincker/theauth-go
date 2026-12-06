@@ -47,12 +47,15 @@ Experimental means the API may change in a minor release. The README status tabl
 - Experimental server features: OpenID Provider, device grant (RFC 8628), PAR, JAR, DPoP, CIBA, RAR, client ID metadata documents.
 - MCP resource servers: the separate `github.com/glincker/theauth-go/mcpresource` module (experimental) validates tokens, with `RequireScope`, `RequireStepUp` and DPoP verification.
 - Agents (experimental): agent identities and delegation (`Config.AgentIdentity`), API tokens (`MintAgentToken`, `RequireAbility`), agent policies, `policy/toolguard` for tool calls with single use approvals, `tokenvault`, signed audit checkpoints (`audit/checkpoint`).
+- Persistent sessions (experimental, added in v2.14.0): opt-in "keep me signed in" with rotating remember tokens, reuse detection and a per-user device list. Guide: `docs/persistent-sessions.md`.
 - Enterprise (beta): SAML 2.0 service provider, SCIM 2.0, organizations, RBAC.
 - Storage: memory, SQLite (`storage/sqlite`, separate module, experimental), Postgres and MySQL (beta). Not every backend has every feature, see `docs/storage-capabilities.md`.
 - Operations: audit log with sinks, OpenTelemetry and Prometheus hooks, rate limits, a security doctor.
 
 ## Common tasks
 
+- New project: `theauth-go init` writes `main.go` and `.env.example` and prints the `go get` line to run. `--storage sqlite` and `--framework stdlib|chi|gin|echo|fiber` are newer than v2.14.0; check `theauth-go init -h`.
+- SQLite: `go get github.com/glincker/theauth-go/v2@v2.14.0 github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459`. The `storage/sqlite` v0.3.0 tag does not compile with v2.12.0 to v2.14.0. Then `sqlite.Migrate(ctx, db)` and `sqlite.New(db)`.
 - Postgres: `Storage: postgres.New(pool)` after `postgres.Migrate(ctx, pool)`.
 - Social login: add `github.New(github.Config{ClientID: id, ClientSecret: secret})` from `provider/github` to `Config.Providers` and set `Config.EncryptionKey`. Routes: `/auth/providers/{name}/start` and `/callback`.
 - Passkeys: set `Config.WebAuthn` with `RPID`, `RPDisplayName` and `RPOrigins`.

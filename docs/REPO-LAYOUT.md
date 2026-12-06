@@ -27,7 +27,8 @@ exported name in the root stays there for the life of v2
 
 The target is at most 20 Go files in the root, tests included, and 9 other files.
 The ceilings in [`.github/ci/root-budget.env`](../.github/ci/root-budget.env) match the
-current counts (18 and 8) and only go down, in the commit that removes files. The `lint`
+current counts (18 and 9) and only go down, in the commit that removes files. The one
+exception is `context7.json`, which Context7 reads from the root only. The `lint`
 job in [`ci.yml`](../.github/workflows/ci.yml) runs
 [`root-budget.sh`](../scripts/ci/root-budget.sh), which counts tracked files:
 

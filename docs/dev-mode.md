@@ -3,8 +3,10 @@
 Local in-memory server with a seeded agent walkthrough (Go counterpart of `npx theauth dev`):
 
 ```sh
-go run github.com/glincker/theauth-go/v2/cmd/theauth-dev@latest
+go run github.com/glincker/theauth-go/v2/cmd/theauth-dev@v2.13.0
 ```
+
+The version is pinned because `go run` rejects the v2.14.0 tag (its `go.mod` has a `replace` directive). From a clone, use `go run ./cmd/theauth-dev`.
 
 ```
 1. user       dev@example.com (01M5...)

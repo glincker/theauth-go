@@ -249,13 +249,14 @@ func (v *dpopVerifier) remember(jti string, expiresAt, now time.Time) bool {
 func (v *dpopVerifier) rememberJTI(jti string, expiresAt, now time.Time) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if exp, ok := v.jtiSeen[jti]; ok && now.Before(exp) {
+	// Inclusive, like the iat check: the proof is still acceptable at exp.
+	if exp, ok := v.jtiSeen[jti]; ok && !now.After(exp) {
 		return false
 	}
 	// Lazy sweep: trim front entries whose deadline has passed.
 	for len(v.jtiOrder) > 0 {
 		head := v.jtiOrder[0]
-		if exp, ok := v.jtiSeen[head]; ok && now.Before(exp) {
+		if exp, ok := v.jtiSeen[head]; ok && !now.After(exp) {
 			break
 		}
 		v.jtiOrder = v.jtiOrder[1:]

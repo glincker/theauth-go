@@ -21,9 +21,6 @@ type seedUser struct {
 	Name  string
 }
 
-// muxLine marks where the seed block is inserted in the generated main.go.
-const muxLine = "\tmux := http.NewServeMux()\n"
-
 // validateSeedEmail applies the library's own normalization (emailnorm, the function CreateUser
 // uses with the default config) and its address parser. It rejects only input that is obviously not
 // a bare address; CreateUser performs the authoritative validation at runtime.
@@ -67,89 +64,8 @@ func seedBlock(s seedUser) string {
 		"\t// slog.Info(\"seed user ready\", \"user_id\", seed.ID.String())\n\n"
 }
 
-// mainTemplate pieces. The scaffold never touches the network: the go get command is printed.
-const (
-	mainHead = `package main
-
-import (
-	"context"
-	"encoding/base64"
-	"log"
-	"log/slog"
-	"net/http"
-	"os"
-
-	"github.com/glincker/theauth-go/v2"
-`
-	mainMemoryImport = `	"github.com/glincker/theauth-go/v2/storage/memory"
-`
-	mainPostgresImport = `	"github.com/glincker/theauth-go/v2/storage/postgres"
-	"github.com/jackc/pgx/v5/pgxpool"
-`
-	mainMySQLImport = `	"database/sql"
-
-	"github.com/glincker/theauth-go/v2/storage/mysql"
-	_ "github.com/go-sql-driver/mysql"
-`
-	mainBody = `)
-
-func main() {
-	ctx := context.Background()
-	store := openStorage(ctx)
-
-	key, err := base64.RawURLEncoding.DecodeString(os.Getenv("THEAUTH_ENCRYPTION_KEY"))
-	if err != nil || len(key) != 32 {
-		log.Fatal("THEAUTH_ENCRYPTION_KEY must be 32 bytes, base64url (see .env.example)")
-	}
-
-	a, err := theauth.New(theauth.Config{
-		Storage:       store,
-		BaseURL:       envOr("BASE_URL", "http://localhost:8080"),
-		EncryptionKey: key,
-		// The first signup needs this one-time token (X-Setup-Token header or setupToken field).
-		Bootstrap: &theauth.BootstrapConfig{SetupToken: os.Getenv("THEAUTH_SETUP_TOKEN")},
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer a.Close()
-
-	mux := http.NewServeMux()
-	mux.Handle("/auth/", a.Handler())
-	addr := envOr("ADDR", ":8080")
-	slog.Info("listening", "addr", addr)
-	log.Fatal(http.ListenAndServe(addr, mux))
-}
-
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
-}
-
-`
-	storageMemory = `func openStorage(_ context.Context) theauth.Storage { return memory.New() }
-`
-	storagePostgres = `// Run "theauth-go db migrate --driver postgres" before the first start.
-func openStorage(ctx context.Context) theauth.Storage {
-	pool, err := pgxpool.New(ctx, os.Getenv("THEAUTH_DATABASE_URL"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	return postgres.New(pool)
-}
-`
-	storageMySQL = `// Run "theauth-go db migrate --driver mysql" before the first start.
-func openStorage(_ context.Context) theauth.Storage {
-	db, err := sql.Open("mysql", os.Getenv("THEAUTH_DATABASE_URL"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	return mysql.New(db)
-}
-`
-	composeTemplate = `services:
+// The scaffold never touches the network: the go get command is printed.
+const composeTemplate = `services:
   postgres:
     image: postgres:16-alpine
     environment:
@@ -169,30 +85,6 @@ func openStorage(_ context.Context) theauth.Storage {
 volumes:
   theauth_pgdata:
 `
-)
-
-func renderMain(storage string, seed seedUser) string {
-	var b strings.Builder
-	b.WriteString(mainHead)
-	switch storage {
-	case "postgres":
-		b.WriteString(mainPostgresImport)
-	case "mysql":
-		b.WriteString(mainMySQLImport)
-	default:
-		b.WriteString(mainMemoryImport)
-	}
-	b.WriteString(strings.Replace(mainBody, muxLine, seedBlock(seed)+muxLine, 1))
-	switch storage {
-	case "postgres":
-		b.WriteString(storagePostgres)
-	case "mysql":
-		b.WriteString(storageMySQL)
-	default:
-		b.WriteString(storageMemory)
-	}
-	return b.String()
-}
 
 func renderEnv(storage string, withPostgres bool, entropy io.Reader) (string, error) {
 	gen := func() (string, error) {
@@ -219,10 +111,13 @@ func renderEnv(storage string, withPostgres bool, entropy io.Reader) (string, er
 		}
 		pw = strings.NewReplacer("-", "a", "_", "b").Replace(pw) // keep it URL safe without escaping
 		fmt.Fprintf(&b, "THEAUTH_PG_PASSWORD=%s\nTHEAUTH_DATABASE_URL=postgres://theauth:%s@localhost:5432/theauth\n", pw, pw)
+	} else if storage == "sqlite" {
+		b.WriteString("THEAUTH_SQLITE_PATH=app.db\n")
 	} else if storage == "postgres" {
 		b.WriteString("THEAUTH_DATABASE_URL=postgres://user:password@localhost:5432/theauth\n")
 	} else if storage == "mysql" {
-		b.WriteString("THEAUTH_DATABASE_URL=user:password@tcp(localhost:3306)/theauth?parseTime=true&loc=UTC\n")
+		// Quoted: the DSN holds characters a shell would interpret.
+		b.WriteString("THEAUTH_DATABASE_URL='user:password@tcp(localhost:3306)/theauth?parseTime=true&loc=UTC'\n")
 	}
 	return b.String(), nil
 }
@@ -231,7 +126,8 @@ func cmdInit(args []string, stdout, stderr io.Writer, entropy io.Reader) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("dir", ".", "project directory")
-	storage := fs.String("storage", "memory", "memory, postgres or mysql")
+	storage := fs.String("storage", "memory", "memory, sqlite, postgres or mysql")
+	framework := fs.String("framework", "stdlib", "stdlib, chi, gin, echo or fiber")
 	printOnly := fs.Bool("print", false, "print main.go to stdout and write nothing")
 	force := fs.Bool("force", false, "overwrite existing files")
 	seedEmail := fs.String("seed-email", "", "write a commented-out CreateUser call for this user into main.go (a seeded user has no credential and closes the Bootstrap gate, see docs/cli.md)")
@@ -243,10 +139,12 @@ func cmdInit(args []string, stdout, stderr io.Writer, entropy io.Reader) int {
 	if *withPG {
 		*storage = "postgres"
 	}
-	switch *storage {
-	case "memory", "postgres", "mysql":
-	default:
-		_, _ = fmt.Fprintf(stderr, "unknown --storage %q (memory, postgres or mysql)\n", *storage)
+	if _, ok := scaffoldStorages[*storage]; !ok {
+		_, _ = fmt.Fprintf(stderr, "unknown --storage %q (memory, sqlite, postgres or mysql)\n", *storage)
+		return 2
+	}
+	if _, ok := scaffoldFrameworks[*framework]; !ok {
+		_, _ = fmt.Fprintf(stderr, "unknown --framework %q (stdlib, chi, gin, echo or fiber)\n", *framework)
 		return 2
 	}
 	var seed seedUser
@@ -261,7 +159,11 @@ func cmdInit(args []string, stdout, stderr io.Writer, entropy io.Reader) int {
 		_, _ = fmt.Fprintln(stderr, "--seed-name needs --seed-email")
 		return 2
 	}
-	mainSrc := renderMain(*storage, seed)
+	mainSrc, err := renderMain(*storage, *framework, seed)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
 	if seed.Email != "" {
 		notice := stdout
 		if *printOnly {
@@ -318,7 +220,7 @@ func cmdInit(args []string, stdout, stderr io.Writer, entropy io.Reader) int {
 	if _, err := os.Stat(filepath.Join(*dir, "go.mod")); err != nil {
 		_, _ = fmt.Fprintln(stdout, "no go.mod found. Run: go mod init <module>")
 	}
-	_, _ = fmt.Fprintln(stdout, "next: go get github.com/glincker/theauth-go/v2@latest && go mod tidy")
+	_, _ = fmt.Fprintf(stdout, "next: go get %s && go mod tidy\n", strings.Join(goGetArgs(*storage, *framework), " "))
 	_, _ = fmt.Fprintln(stdout, "then: cp .env.example .env, load it into your shell, and go run .")
 	return 0
 }
