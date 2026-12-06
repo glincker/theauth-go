@@ -14,6 +14,7 @@ go install github.com/glincker/theauth-go/v2/cmd/theauth-go@v2.13.0
 | `theauth-go db migrate` | Apply pending migrations through the backend's own `Migrate`. Flags: `--driver`, `--dsn`, `--dry-run` (print the pending SQL), `--json` |
 | `theauth-go init` | Scaffold `main.go` and `.env.example`. Flags: `--dir`, `--storage memory\|sqlite\|postgres\|mysql`, `--framework stdlib\|chi\|gin\|echo\|fiber`, `--print`, `--force`, `--with-postgres`, `--seed-email`, `--seed-name` |
 | `theauth-go policy test <suite.json>` | Run a policy test suite and print failures with their explanation. Exit 1 on failure. See [policy-explain.md](policy-explain.md) |
+| `theauth-go device attest <format>` | Check hardware attestation evidence offline. Formats: `android`, `apple`, `tpm`, `tpm-certify`, `apple-assertion`, `apple-receipt`. Exit 0 accepted, 1 refused, 2 usage error. Not in v2.13.0: build from a clone with `go run ./cmd/theauth-go device attest ...`. See [device-attestation.md](device-attestation.md) |
 
 ## Database migrations
 

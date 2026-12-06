@@ -47,6 +47,7 @@ Experimental means the API may change in a minor release. The README status tabl
 - Experimental server features: OpenID Provider, device grant (RFC 8628), PAR, JAR, DPoP, CIBA, RAR, client ID metadata documents.
 - MCP resource servers: the separate `github.com/glincker/theauth-go/mcpresource` module (experimental) validates tokens, with `RequireScope`, `RequireStepUp` and DPoP verification.
 - Agents (experimental): agent identities and delegation (`Config.AgentIdentity`), API tokens (`MintAgentToken`, `RequireAbility`), agent policies, `policy/toolguard` for tool calls with single use approvals, `tokenvault`, signed audit checkpoints (`audit/checkpoint`).
+- Persistent sessions (experimental, added in v2.14.0): opt-in "keep me signed in" with rotating remember tokens, reuse detection and a per-user device list. Guide: `docs/persistent-sessions.md`.
 - Enterprise (beta): SAML 2.0 service provider, SCIM 2.0, organizations, RBAC.
 - Storage: memory, SQLite (`storage/sqlite`, separate module, experimental), Postgres and MySQL (beta). Not every backend has every feature, see `docs/storage-capabilities.md`.
 - Operations: audit log with sinks, OpenTelemetry and Prometheus hooks, rate limits, a security doctor.
