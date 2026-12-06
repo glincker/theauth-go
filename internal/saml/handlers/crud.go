@@ -34,7 +34,7 @@ type SAMLConnectionInput struct {
 type ConnectionService interface {
 	Create(ctx context.Context, in SAMLConnectionInput) (models.SAMLConnection, error)
 	Update(ctx context.Context, id models.ULID, in SAMLConnectionInput) (models.SAMLConnection, error)
-	Delete(ctx context.Context, id models.ULID) error
+	Delete(ctx context.Context, orgID, id models.ULID) error
 	ByID(ctx context.Context, id models.ULID) (*models.SAMLConnection, error)
 	List(ctx context.Context, orgID models.ULID) ([]models.SAMLConnection, error)
 }
@@ -138,6 +138,9 @@ func (h *Handler) handleConnectionUpdate(w http.ResponseWriter, r *http.Request)
 	if !h.roleCheck(w, r, orgID, user.ID, models.OrgRoleOwner) {
 		return
 	}
+	if !h.ownsConnection(w, r, orgID, id) {
+		return
+	}
 	var body samlConnectionBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
 		httpx.Error(w, http.StatusBadRequest, "invalid body")
@@ -162,11 +165,24 @@ func (h *Handler) handleConnectionDelete(w http.ResponseWriter, r *http.Request)
 	if !h.roleCheck(w, r, orgID, user.ID, models.OrgRoleOwner) {
 		return
 	}
-	if err := h.connSvc.Delete(r.Context(), id); err != nil {
+	if !h.ownsConnection(w, r, orgID, id) {
+		return
+	}
+	if err := h.connSvc.Delete(r.Context(), orgID, id); err != nil {
 		httpx.Error(w, http.StatusNotFound, "not found")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ownsConnection writes 404 unless the connection belongs to the path organization.
+func (h *Handler) ownsConnection(w http.ResponseWriter, r *http.Request, orgID, id models.ULID) bool {
+	conn, err := h.connSvc.ByID(r.Context(), id)
+	if err != nil || conn.OrganizationID != orgID {
+		httpx.Error(w, http.StatusNotFound, "not found")
+		return false
+	}
+	return true
 }
 
 // samlConnectionBody is the JSON shape consumers POST/PUT. Kept

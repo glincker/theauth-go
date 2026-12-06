@@ -241,23 +241,24 @@ UPDATE saml_connections SET
     idp_entity_id = $2, idp_sso_url = $3, idp_x509_cert = $4,
     sp_entity_id = $5, sp_acs_url = $6, attribute_map = $7,
     updated_at = now()
-WHERE id = $1
+WHERE id = $1 AND organization_id = $8
 `
 
 type UpdateSAMLConnectionParams struct {
-	ID           pgtype.UUID
-	IdpEntityID  string
-	IdpSsoUrl    string
-	IdpX509Cert  string
-	SpEntityID   string
-	SpAcsUrl     string
-	AttributeMap []byte
+	ID             pgtype.UUID
+	IdpEntityID    string
+	IdpSsoUrl      string
+	IdpX509Cert    string
+	SpEntityID     string
+	SpAcsUrl       string
+	AttributeMap   []byte
+	OrganizationID pgtype.UUID
 }
 
 func (q *Queries) UpdateSAMLConnection(ctx context.Context, arg UpdateSAMLConnectionParams) (int64, error) {
 	r, err := q.db.Exec(ctx, updateSAMLConnection,
 		arg.ID, arg.IdpEntityID, arg.IdpSsoUrl, arg.IdpX509Cert,
-		arg.SpEntityID, arg.SpAcsUrl, arg.AttributeMap,
+		arg.SpEntityID, arg.SpAcsUrl, arg.AttributeMap, arg.OrganizationID,
 	)
 	if err != nil {
 		return 0, err
@@ -271,6 +272,23 @@ DELETE FROM saml_connections WHERE id = $1
 
 func (q *Queries) DeleteSAMLConnection(ctx context.Context, id pgtype.UUID) (int64, error) {
 	r, err := q.db.Exec(ctx, deleteSAMLConnection, id)
+	if err != nil {
+		return 0, err
+	}
+	return r.RowsAffected(), nil
+}
+
+const deleteSAMLConnectionInOrg = `-- name: DeleteSAMLConnectionInOrg :execrows
+DELETE FROM saml_connections WHERE id = $1 AND organization_id = $2
+`
+
+type DeleteSAMLConnectionInOrgParams struct {
+	ID             pgtype.UUID
+	OrganizationID pgtype.UUID
+}
+
+func (q *Queries) DeleteSAMLConnectionInOrg(ctx context.Context, arg DeleteSAMLConnectionInOrgParams) (int64, error) {
+	r, err := q.db.Exec(ctx, deleteSAMLConnectionInOrg, arg.ID, arg.OrganizationID)
 	if err != nil {
 		return 0, err
 	}
@@ -440,6 +458,24 @@ type RevokeSCIMTokenByIDParams struct {
 
 func (q *Queries) RevokeSCIMTokenByID(ctx context.Context, arg RevokeSCIMTokenByIDParams) (int64, error) {
 	r, err := q.db.Exec(ctx, revokeSCIMTokenByID, arg.ID, arg.RevokedAt)
+	if err != nil {
+		return 0, err
+	}
+	return r.RowsAffected(), nil
+}
+
+const revokeSCIMTokenInOrg = `-- name: RevokeSCIMTokenInOrg :execrows
+UPDATE scim_tokens SET revoked_at = $2 WHERE id = $1 AND organization_id = $3
+`
+
+type RevokeSCIMTokenInOrgParams struct {
+	ID             pgtype.UUID
+	RevokedAt      pgtype.Timestamptz
+	OrganizationID pgtype.UUID
+}
+
+func (q *Queries) RevokeSCIMTokenInOrg(ctx context.Context, arg RevokeSCIMTokenInOrgParams) (int64, error) {
+	r, err := q.db.Exec(ctx, revokeSCIMTokenInOrg, arg.ID, arg.RevokedAt, arg.OrganizationID)
 	if err != nil {
 		return 0, err
 	}

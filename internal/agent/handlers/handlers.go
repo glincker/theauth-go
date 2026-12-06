@@ -266,6 +266,10 @@ func (h *Handler) createDelegation(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusForbidden, admin.CodeUserNotInOrg, "user is not a member of this organization", "")
 		return
 	}
+	if err := h.ensureAgentInOrg(r.Context(), agentID, orgID); err != nil {
+		admin.Write(w, http.StatusNotFound, admin.CodeNotFound, err.Error(), "")
+		return
+	}
 	orgIDCp := orgID
 	in := models.GrantDelegationInput{
 		UserID:             userID,

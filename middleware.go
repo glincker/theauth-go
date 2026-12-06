@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -81,10 +82,10 @@ func (a *TheAuth) RequirePendingOrFull() func(http.Handler) http.Handler {
 	}
 }
 
-// RequirePermission enforces that the caller holds every named permission in
-// session.active_organization_id. A session with no active organization gets 403
-// rbac.no_active_org, and the system super_admin bypasses the check. With Config.RBAC nil it
-// returns 500, since wiring the middleware without RBAC is a programming error.
+// RequirePermission enforces that the caller is a member of session.active_organization_id and holds
+// every named permission there. A session with no active organization gets 403 rbac.no_active_org,
+// and the system super_admin bypasses both checks. With Config.RBAC nil it returns 500, since
+// wiring the middleware without RBAC is a programming error.
 func (a *TheAuth) RequirePermission(perms ...string) func(http.Handler) http.Handler {
 	authn := a.Authn()
 	return func(next http.Handler) http.Handler {
@@ -127,6 +128,15 @@ func (a *TheAuth) RequirePermission(perms ...string) func(http.Handler) http.Han
 					cache.Set = map[string]struct{}{}
 					return
 				}
+				// Grants and the session pointer can outlive a membership, so confirm it.
+				if _, err := a.storage.OrganizationMemberRole(r.Context(), *sess.ActiveOrganizationID, user.ID); err != nil {
+					if errors.Is(err, ErrStorageNotFound) {
+						cache.NotMember = true
+					} else {
+						cache.Err = err
+					}
+					return
+				}
 				list, err := a.storage.PermissionsForUser(r.Context(), user.ID, sess.ActiveOrganizationID)
 				if err != nil {
 					cache.Err = err
@@ -136,6 +146,10 @@ func (a *TheAuth) RequirePermission(perms ...string) func(http.Handler) http.Han
 			})
 			if cache.Err != nil {
 				a.problem(w, r, http.StatusInternalServerError, "rbac.internal_error", "Permission lookup failed", "")
+				return
+			}
+			if cache.NotMember && !cache.SuperAdmin {
+				a.problem(w, r, http.StatusForbidden, "rbac.forbidden", "Caller is not a member of the active organization", "")
 				return
 			}
 			ctx := rbac.WithPermissionCache(r.Context(), cache)

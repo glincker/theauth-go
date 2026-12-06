@@ -34,6 +34,8 @@ If you write your own backend, run the matching suite from `storagetest` against
 | Organizations | `OrganizationStorage` | Yes | Yes (0013) | Yes (0006) | Yes (0006) |
 | SAML | `SAMLStorage` | Yes | Yes (0014) | Yes (0007) | Yes (0007) |
 | SCIM | `SCIMStorage` | Yes | Yes (0015) | Yes (0008) | Yes (0008) |
+| SAML delete within one organization (optional, otherwise read and checked first) | `SAMLConnectionOrgStorage` | Yes | Yes | Yes | Yes |
+| SCIM token revoke within one organization (optional, otherwise listed and checked first) | `SCIMTokenOrgStorage` | Yes | Yes | Yes | Yes |
 | RBAC | `RBACStorage` | Yes | Yes (0016) | Yes (0009) | Yes (0009) |
 | Audit log | `AuditStorage` | Yes | Yes (0005) | Yes (0010) | Yes (0010) |
 | Audit write order (`recorded_at_us`, `event`, `Order`, `c1.` cursors) | `storagetest.AuditOrderCapable` (`AuditOrderSupported() bool`) | Yes | Yes (0036) | Yes (0032) | Yes (0031) |

@@ -125,6 +125,8 @@ type Service struct {
 	auditEm  audit.Emitter
 	cfg      *Config
 	reserved func(ctx context.Context, email string) (bool, error)
+	// orgDeleter is nil when the store has no scoped delete.
+	orgDeleter OrgDeleter
 
 	// tracker holds outstanding AuthnRequest ids and seen assertion ids.
 	tracker RequestTracker
@@ -240,6 +242,10 @@ func (s *Service) UpdateConnection(ctx context.Context, id models.ULID, in SAMLC
 	if err := validateInput(&in); err != nil {
 		return models.SAMLConnection{}, err
 	}
+	// Checked here too because a custom store may key the write by id alone.
+	if _, err := s.connectionInOrg(ctx, in.OrganizationID, id); err != nil {
+		return models.SAMLConnection{}, err
+	}
 	c := models.SAMLConnection{
 		ID:             id,
 		OrganizationID: in.OrganizationID,
@@ -263,6 +269,36 @@ func (s *Service) UpdateConnection(ctx context.Context, id models.ULID, in SAMLC
 // DeleteConnection removes the connection + cascades its identities.
 func (s *Service) DeleteConnection(ctx context.Context, id models.ULID) error {
 	return s.storage.DeleteSAMLConnection(ctx, id)
+}
+
+// OrgDeleter is the optional store capability that deletes a connection within one organization.
+type OrgDeleter interface {
+	DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id models.ULID) error
+}
+
+// SetOrgDeleter installs the scoped delete. Without it the connection is read and checked first.
+func (s *Service) SetOrgDeleter(d OrgDeleter) { s.orgDeleter = d }
+
+// DeleteConnectionInOrg removes the connection only when it belongs to orgID.
+func (s *Service) DeleteConnectionInOrg(ctx context.Context, orgID, id models.ULID) error {
+	if s.orgDeleter != nil {
+		return s.orgDeleter.DeleteSAMLConnectionInOrg(ctx, orgID, id)
+	}
+	if _, err := s.connectionInOrg(ctx, orgID, id); err != nil {
+		return err
+	}
+	return s.storage.DeleteSAMLConnection(ctx, id)
+}
+
+func (s *Service) connectionInOrg(ctx context.Context, orgID, id models.ULID) (*models.SAMLConnection, error) {
+	c, err := s.storage.SAMLConnectionByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.OrganizationID != orgID {
+		return nil, models.ErrStorageNotFound
+	}
+	return c, nil
 }
 
 // ConnectionByID looks up one connection.

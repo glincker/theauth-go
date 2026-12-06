@@ -53,7 +53,7 @@ type Storage interface {
 // /auth/orgs/{orgId}/scim/tokens routes need.
 type TokenService interface {
 	CreateToken(ctx context.Context, orgID models.ULID, name string) (string, models.SCIMToken, error)
-	RevokeToken(ctx context.Context, id models.ULID) error
+	RevokeToken(ctx context.Context, orgID, id models.ULID) error
 	ListTokens(ctx context.Context, orgID models.ULID) ([]models.SCIMToken, error)
 }
 
@@ -104,6 +104,16 @@ type Handler struct {
 	userFromCtx      UserFromCtx
 	orgFromCtx       OrgFromCtx
 	tokenIDFromCtx   TokenIDFromCtx
+	endAccess        AccessEnder
+}
+
+// AccessEnder drops a user's grants and active organization before their membership is removed.
+type AccessEnder func(ctx context.Context, orgID, userID models.ULID) error
+
+// WithAccessEnder installs the cleanup deprovisioning runs. It returns h.
+func (h *Handler) WithAccessEnder(e AccessEnder) *Handler {
+	h.endAccess = e
+	return h
 }
 
 // New constructs the SCIM Handler with every dependency wired.
@@ -472,16 +482,19 @@ func (h *Handler) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	ids, perr := refsToULIDs(body.Members)
+	if perr != nil {
+		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "invalid member ref")
+		return
+	}
+	if !h.membersInOrg(w, r, orgID, ids) {
+		return
+	}
 	if body.ExternalID != "" {
 		if existing, err := h.storage.GroupByExternalIDInOrg(r.Context(), orgID, body.ExternalID); err == nil {
 			existing.DisplayName = body.DisplayName
 			if err := h.storage.UpdateGroup(r.Context(), *existing); err != nil {
 				writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
-				return
-			}
-			ids, perr := refsToULIDs(body.Members)
-			if perr != nil {
-				writeSCIMError(w, http.StatusBadRequest, "invalidValue", "invalid member ref")
 				return
 			}
 			_ = h.storage.SetGroupMembers(r.Context(), existing.ID, ids)
@@ -503,11 +516,6 @@ func (h *Handler) handleGroupCreate(w http.ResponseWriter, r *http.Request) {
 	created, err := h.storage.InsertGroup(r.Context(), g)
 	if err != nil {
 		writeSCIMError(w, http.StatusConflict, "uniqueness", "displayName already exists")
-		return
-	}
-	ids, perr := refsToULIDs(body.Members)
-	if perr != nil {
-		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "invalid member ref")
 		return
 	}
 	if err := h.storage.SetGroupMembers(r.Context(), created.ID, ids); err != nil {
@@ -553,6 +561,9 @@ func (h *Handler) handleGroupPatch(w http.ResponseWriter, r *http.Request) {
 	adds, removes, err := internalscim.ApplyGroupPatch(g, body.Operations)
 	if err != nil {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "unsupported patch")
+		return
+	}
+	if !h.membersInOrg(w, r, orgID, adds) {
 		return
 	}
 	if err := h.storage.UpdateGroup(r.Context(), *g); err != nil {
@@ -678,7 +689,7 @@ func (h *Handler) handleTokenDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.roleCheck(w, r, orgID, user.ID, models.OrgRoleOwner) {
 		return
 	}
-	if err := h.tokenSvc.RevokeToken(r.Context(), id); err != nil {
+	if err := h.tokenSvc.RevokeToken(r.Context(), orgID, id); err != nil {
 		httpx.Error(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -721,6 +732,22 @@ func (h *Handler) lookupUserInOrg(w http.ResponseWriter, r *http.Request, orgID,
 		return nil, false
 	}
 	return user, true
+}
+
+// membersInOrg passes when every id is a member of orgID. It writes the SCIM error on refusal.
+func (h *Handler) membersInOrg(w http.ResponseWriter, r *http.Request, orgID models.ULID, ids []models.ULID) bool {
+	for _, id := range ids {
+		_, err := h.storage.OrganizationMemberRole(r.Context(), orgID, id)
+		if errors.Is(err, models.ErrStorageNotFound) {
+			writeSCIMError(w, http.StatusBadRequest, "invalidValue", "member is not in this organization")
+			return false
+		}
+		if err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "member lookup failed")
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Handler) emitAudit(ctx context.Context, action string, orgID, resourceID models.ULID, detail string) {
@@ -837,6 +864,12 @@ func (h *Handler) deprovision(w http.ResponseWriter, r *http.Request, orgID, use
 	} else if err := h.revokeSessionsForOrg(ctx, orgID, userID); err != nil {
 		writeSCIMError(w, http.StatusInternalServerError, "", "session revocation failed")
 		return false
+	}
+	if h.endAccess != nil {
+		if err := h.endAccess(ctx, orgID, userID); err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "access removal failed")
+			return false
+		}
 	}
 	if err := h.storage.DeleteOrganizationMember(ctx, orgID, userID); err != nil && !errors.Is(err, models.ErrStorageNotFound) {
 		writeSCIMError(w, http.StatusInternalServerError, "", "membership removal failed")

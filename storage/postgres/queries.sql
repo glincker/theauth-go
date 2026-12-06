@@ -202,10 +202,13 @@ UPDATE saml_connections SET
     idp_entity_id = $2, idp_sso_url = $3, idp_x509_cert = $4,
     sp_entity_id = $5, sp_acs_url = $6, attribute_map = $7,
     updated_at = now()
-WHERE id = $1;
+WHERE id = $1 AND organization_id = $8;
 
 -- name: DeleteSAMLConnection :execrows
 DELETE FROM saml_connections WHERE id = $1;
+
+-- name: DeleteSAMLConnectionInOrg :execrows
+DELETE FROM saml_connections WHERE id = $1 AND organization_id = $2;
 
 -- name: SAMLConnectionByID :one
 SELECT * FROM saml_connections WHERE id = $1;
@@ -242,6 +245,9 @@ SELECT * FROM scim_tokens WHERE organization_id = $1 ORDER BY created_at ASC;
 
 -- name: RevokeSCIMTokenByID :execrows
 UPDATE scim_tokens SET revoked_at = $2 WHERE id = $1;
+
+-- name: RevokeSCIMTokenInOrg :execrows
+UPDATE scim_tokens SET revoked_at = $2 WHERE id = $1 AND organization_id = $3;
 
 -- name: TouchSCIMTokenLastUsed :exec
 UPDATE scim_tokens SET last_used_at = $2 WHERE id = $1;

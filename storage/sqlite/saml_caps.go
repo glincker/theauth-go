@@ -74,9 +74,9 @@ func (s *Store) UpdateSAMLConnectionRow(ctx context.Context, c theauth.SAMLConne
 	res, err := s.db.ExecContext(ctx, s.q(`
 UPDATE theauth_saml_connections SET idp_entity_id = ?, idp_sso_url = ?, idp_x509_cert = ?,
     sp_entity_id = ?, sp_acs_url = ?, attribute_map = ?, updated_at = ?
-WHERE id = ?`),
+WHERE id = ? AND organization_id = ?`),
 		c.IdPEntityID, c.IdPSSOURL, c.IdPX509Cert, c.SPEntityID, c.SPACSURL, string(amap),
-		toMicro(time.Now()), idStr(c.ID))
+		toMicro(time.Now()), idStr(c.ID), idStr(c.OrganizationID))
 	if err != nil {
 		return wrap("update saml connection", err)
 	}
@@ -86,6 +86,16 @@ WHERE id = ?`),
 // DeleteSAMLConnection removes a connection and, by cascade, its identities.
 func (s *Store) DeleteSAMLConnection(ctx context.Context, id theauth.ULID) error {
 	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM theauth_saml_connections WHERE id = ?`), idStr(id))
+	if err != nil {
+		return wrap("delete saml connection", err)
+	}
+	return requireRows("delete saml connection", res)
+}
+
+// DeleteSAMLConnectionInOrg removes a connection only when it belongs to orgID.
+func (s *Store) DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id theauth.ULID) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM theauth_saml_connections WHERE id = ? AND organization_id = ?`),
+		idStr(id), idStr(orgID))
 	if err != nil {
 		return wrap("delete saml connection", err)
 	}

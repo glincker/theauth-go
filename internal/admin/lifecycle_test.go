@@ -56,6 +56,7 @@ func lifecycleServer(t *testing.T, life admin.Lifecycle, super bool) (*httptest.
 		store.addRole(&models.Role{ID: ulid.New(), Name: models.SystemRoleSuperAdmin})
 	}
 	caller := fakeAdminUser()
+	store.addMember(orgID, caller.ID, models.OrgRoleMember)
 	sess := fakeAdminSession(orgID)
 	h := admin.New(store, &stubRBAC{}, &stubAudit{}, "",
 		func(*http.Request) (*models.User, bool) { return caller, true },

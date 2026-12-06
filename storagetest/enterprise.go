@@ -281,6 +281,14 @@ func testSAML(t *testing.T, s EnterpriseSuiteStorage) {
 		ghost := conn
 		ghost.ID = newID()
 		wantNotFound(t, "update missing", s.UpdateSAMLConnectionRow(ctx, ghost))
+		other := mustOrg(t, s, "saml-other")
+		moved := conn
+		moved.OrganizationID, moved.IdPSSOURL = other.ID, "https://other.example/sso"
+		wantNotFound(t, "update under another organization", s.UpdateSAMLConnectionRow(ctx, moved))
+		got, _ = s.SAMLConnectionByID(ctx, conn.ID)
+		if got == nil || got.OrganizationID != conn.OrganizationID || got.IdPSSOURL != conn.IdPSSOURL {
+			t.Fatalf("connection changed by another organization: %+v", got)
+		}
 	})
 
 	t.Run("Identities", func(t *testing.T) {
@@ -306,6 +314,27 @@ func testSAML(t *testing.T, s EnterpriseSuiteStorage) {
 		}
 		_, err = s.SAMLIdentityByConnectionAndNameID(ctx, conn.ID, "NAME-1")
 		wantNotFound(t, "name id is case sensitive", err)
+	})
+
+	t.Run("DeleteInOrganization", func(t *testing.T) {
+		scoped, ok := s.(theauth.SAMLConnectionOrgStorage)
+		if !ok {
+			t.Skip("store does not implement SAMLConnectionOrgStorage")
+		}
+		o := mustOrg(t, s, "saml-scoped")
+		c, err := s.InsertSAMLConnection(ctx, theauth.SAMLConnection{ID: newID(), OrganizationID: o.ID, CreatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantNotFound(t, "delete under another organization", scoped.DeleteSAMLConnectionInOrg(ctx, org.ID, c.ID))
+		if _, err := s.SAMLConnectionByID(ctx, c.ID); err != nil {
+			t.Fatalf("connection removed by another organization: %v", err)
+		}
+		if err := scoped.DeleteSAMLConnectionInOrg(ctx, o.ID, c.ID); err != nil {
+			t.Fatalf("DeleteSAMLConnectionInOrg: %v", err)
+		}
+		_, err = s.SAMLConnectionByID(ctx, c.ID)
+		wantNotFound(t, "connection after scoped delete", err)
 	})
 
 	t.Run("DeleteCascades", func(t *testing.T) {
@@ -371,6 +400,28 @@ func testSCIM(t *testing.T, s EnterpriseSuiteStorage) {
 			t.Fatalf("SCIMTokensByOrg = %d, %v", len(list), err)
 		}
 		wantNotFound(t, "revoke missing", s.RevokeSCIMTokenByID(ctx, newID(), used))
+	})
+
+	t.Run("RevokeInOrganization", func(t *testing.T) {
+		scoped, ok := s.(theauth.SCIMTokenOrgStorage)
+		if !ok {
+			t.Skip("store does not implement SCIMTokenOrgStorage")
+		}
+		hash := sha256Hash([]byte("scoped-token"))
+		tok, err := s.InsertSCIMToken(ctx, theauth.SCIMToken{ID: newID(), OrganizationID: orgA.ID, TokenHash: hash, Name: "scoped", CreatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantNotFound(t, "revoke under another organization", scoped.RevokeSCIMTokenInOrg(ctx, orgB.ID, tok.ID, now))
+		if got, err := s.SCIMTokenByHash(ctx, hash); err != nil || got.RevokedAt != nil {
+			t.Fatalf("token revoked by another organization: %v", err)
+		}
+		if err := scoped.RevokeSCIMTokenInOrg(ctx, orgA.ID, tok.ID, now); err != nil {
+			t.Fatalf("RevokeSCIMTokenInOrg: %v", err)
+		}
+		if got, err := s.SCIMTokenByHash(ctx, hash); err != nil || got.RevokedAt == nil {
+			t.Fatalf("after scoped revoke: %v", err)
+		}
 	})
 
 	t.Run("UserListingIsOrgScoped", func(t *testing.T) {

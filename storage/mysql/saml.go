@@ -60,11 +60,11 @@ UPDATE saml_connections SET
     idp_entity_id = ?, idp_sso_url = ?, idp_x509_cert = ?,
     sp_entity_id = ?, sp_acs_url = ?,
     attribute_map = ?, updated_at = ?
-WHERE id = ?`,
+WHERE id = ? AND organization_id = ?`,
 		c.IdPEntityID, c.IdPSSOURL, c.IdPX509Cert,
 		c.SPEntityID, c.SPACSURL,
 		attrMap, timeUTC(time.Now()),
-		ulidToBytes(c.ID),
+		ulidToBytes(c.ID), ulidToBytes(c.OrganizationID),
 	)
 	if err != nil {
 		return err
@@ -79,6 +79,21 @@ WHERE id = ?`,
 func (s *Store) DeleteSAMLConnection(ctx context.Context, id theauth.ULID) error {
 	res, err := s.db.ExecContext(ctx,
 		`DELETE FROM saml_connections WHERE id = ?`, ulidToBytes(id))
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+// DeleteSAMLConnectionInOrg removes the connection only when it belongs to orgID.
+func (s *Store) DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id theauth.ULID) error {
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM saml_connections WHERE id = ? AND organization_id = ?`,
+		ulidToBytes(id), ulidToBytes(orgID))
 	if err != nil {
 		return err
 	}

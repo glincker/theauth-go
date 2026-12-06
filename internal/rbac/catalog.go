@@ -59,7 +59,9 @@ func DefaultRoleSeeds() []RoleSeed {
 type PermissionCache struct {
 	Once sync.Once
 	Set  map[string]struct{}
-	Err  error
+	// NotMember marks a caller outside OrgID; every check refuses unless SuperAdmin.
+	NotMember bool
+	Err       error
 	// orgID identifies which org scope this cache holds. If the same
 	// request asks about a different org, the cache is invalidated.
 	OrgID *models.ULID

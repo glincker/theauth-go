@@ -156,6 +156,23 @@ func (s *stubAdminStorage) RolesByOrganization(_ context.Context, _ *models.ULID
 	return out, nil
 }
 
+func (s *stubAdminStorage) PermissionsByRole(_ context.Context, id models.ULID) ([]string, error) {
+	for _, r := range s.roles {
+		if r.ID == id {
+			return r.Permissions, nil
+		}
+	}
+	return nil, models.ErrStorageNotFound
+}
+
+func (s *stubAdminStorage) PermissionsForUser(_ context.Context, _ models.ULID, _ *models.ULID) ([]string, error) {
+	var out []string
+	for _, r := range s.roles {
+		out = append(out, r.Permissions...)
+	}
+	return out, nil
+}
+
 func (s *stubAdminStorage) RevokeSession(_ context.Context, id models.ULID) error {
 	if s.revokeErr != nil {
 		return s.revokeErr
@@ -259,6 +276,11 @@ func buildAdminServer(
 			})
 		}
 	})
+
+	// The org gate needs the caller to belong to the active organization.
+	if user != nil && sess != nil && sess.ActiveOrganizationID != nil {
+		store.addMember(*sess.ActiveOrganizationID, user.ID, models.OrgRoleMember)
+	}
 
 	h := admin.New(store, rbac, audit, "", userFromCtx, sessFromCtx)
 	r := chi.NewRouter()
@@ -421,7 +443,7 @@ func TestGetUser_NotInOrg(t *testing.T) {
 	srv := buildAdminServer(store, &stubRBAC{}, &stubAudit{}, user, sess, true)
 	defer srv.Close()
 
-	resp := doAdminJSON(t, http.MethodGet, adminURL(srv, orgID, "/users/"+user.ID.String()), nil)
+	resp := doAdminJSON(t, http.MethodGet, adminURL(srv, orgID, "/users/"+ulid.New().String()), nil)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("want 404 for user not in org, got %d", resp.StatusCode)
@@ -499,7 +521,7 @@ func TestPatchUser_NotInOrg(t *testing.T) {
 	defer srv.Close()
 
 	body, _ := json.Marshal(map[string]interface{}{"status": "active"})
-	resp := doAdminJSON(t, http.MethodPatch, adminURL(srv, orgID, "/users/"+user.ID.String()), body)
+	resp := doAdminJSON(t, http.MethodPatch, adminURL(srv, orgID, "/users/"+ulid.New().String()), body)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("want 404 for user not in org, got %d", resp.StatusCode)
@@ -773,6 +795,7 @@ func TestUpdateRole_UnknownPermission(t *testing.T) {
 	roleID := ulid.New()
 	store := newStubStorage()
 	store.addRole(&models.Role{ID: roleID, OrganizationID: &orgID, Name: "editor"})
+	store.addRole(&models.Role{ID: ulid.New(), Name: models.SystemRoleSuperAdmin}) // past the ceiling
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	rbac := &stubRBAC{updateErr: models.ErrUnknownPermission}
@@ -1046,7 +1069,7 @@ func TestRemoveUser_NotFound(t *testing.T) {
 	srv := buildAdminServer(store, &stubRBAC{}, &stubAudit{}, user, sess, true)
 	defer srv.Close()
 
-	resp := doAdminJSON(t, http.MethodDelete, adminURL(srv, orgID, "/users/"+user.ID.String()), nil)
+	resp := doAdminJSON(t, http.MethodDelete, adminURL(srv, orgID, "/users/"+ulid.New().String()), nil)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("want 404 for non-member, got %d", resp.StatusCode)
@@ -1130,6 +1153,7 @@ func TestCreateRole_MissingName(t *testing.T) {
 func TestCreateRole_UnknownPermission(t *testing.T) {
 	orgID := ulid.New()
 	store := newStubStorage()
+	store.addRole(&models.Role{ID: ulid.New(), Name: models.SystemRoleSuperAdmin}) // past the ceiling
 	user := fakeAdminUser()
 	sess := fakeAdminSession(orgID)
 	rbac := &stubRBAC{createErr: models.ErrUnknownPermission}

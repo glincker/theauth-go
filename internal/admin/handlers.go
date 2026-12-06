@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ type Storage interface {
 	RolesForUser(ctx context.Context, userID models.ULID, orgID *models.ULID) ([]models.Role, error)
 	RoleByID(ctx context.Context, id models.ULID) (*models.Role, error)
 	RolesByOrganization(ctx context.Context, orgID *models.ULID) ([]models.Role, error)
+	PermissionsByRole(ctx context.Context, roleID models.ULID) ([]string, error)
+	PermissionsForUser(ctx context.Context, userID models.ULID, orgID *models.ULID) ([]string, error)
 	SessionByID(ctx context.Context, id models.ULID) (*models.Session, error)
 	RevokeSession(ctx context.Context, id models.ULID) error
 }
@@ -99,6 +102,22 @@ func (h *Handler) WithAttachGate(g AttachGate) *Handler {
 	return h
 }
 
+// WithPermissionCatalog lets a refused unknown permission name report as invalid input. It returns h.
+func (h *Handler) WithPermissionCatalog(known func(name string) bool) *Handler {
+	h.knownPermission = known
+	return h
+}
+
+// MemberRemover ends a membership, returning models.ErrLastOwner for the only owner.
+type MemberRemover func(ctx context.Context, orgID, userID models.ULID) error
+
+// WithMemberRemover routes member removal through the organization rules. Without it owners cannot
+// be removed here. It returns h.
+func (h *Handler) WithMemberRemover(m MemberRemover) *Handler {
+	h.remover = m
+	return h
+}
+
 // Handler owns the 12 /admin/v1 endpoints (plus the requireOrgMatch
 // middleware that gates the entire /organizations/{orgID} subtree).
 type Handler struct {
@@ -110,6 +129,9 @@ type Handler struct {
 	sessFromCtx SessionFromCtx
 	lifecycle   Lifecycle
 	mayAttach   AttachGate
+
+	knownPermission func(name string) bool
+	remover         MemberRemover
 }
 
 // New constructs a Handler. pathPrefix is the operator-supplied
@@ -171,8 +193,8 @@ func (h *Handler) Mount(r chi.Router, requireAuth func(http.Handler) http.Handle
 	})
 }
 
-// requireOrgMatch enforces that the session's active_organization_id
-// equals the path's {orgID}. super_admin bypasses the check.
+// requireOrgMatch enforces that the session's active_organization_id equals the path's {orgID} and
+// that the caller is still a member. super_admin bypasses both checks.
 func (h *Handler) requireOrgMatch() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +226,18 @@ func (h *Handler) requireOrgMatch() func(http.Handler) http.Handler {
 			}
 			if *sess.ActiveOrganizationID != orgID {
 				admin.Write(w, http.StatusForbidden, admin.CodeOrgMismatch, "session organization does not match path organization", "")
+				return
+			}
+			if user == nil {
+				admin.Write(w, http.StatusUnauthorized, admin.CodeUnauthorized, "no session", "")
+				return
+			}
+			if _, err := h.storage.OrganizationMemberRole(r.Context(), orgID, user.ID); err != nil {
+				if errors.Is(err, models.ErrStorageNotFound) {
+					admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "not a member of this organization", "")
+					return
+				}
+				admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -290,6 +324,9 @@ func (h *Handler) inviteUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, ok := h.roleInOrg(w, r, orgID, parsed); !ok {
+			return
+		}
+		if !h.mayGrant(w, r, orgID, parsed) {
 			return
 		}
 		roleID = parsed
@@ -418,58 +455,32 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")
 		return
 	}
-	if !h.applyLifecycle(w, r, userID, body.MustChangePassword, body.Disabled) {
-		return
-	}
 	actor, _ := h.userFromCtx(r)
 	actorID := models.ULID{}
 	if actor != nil {
 		actorID = actor.ID
 	}
+	// Every role change is checked before the first write.
+	var grant, revoke []models.ULID
 	if body.RoleIDs != nil {
-		orgIDCp := orgID
-		current, err := h.storage.RolesForUser(r.Context(), userID, &orgIDCp)
-		if err != nil {
+		var ok bool
+		if grant, revoke, ok = h.roleChanges(w, r, orgID, userID, body.RoleIDs); !ok {
+			return
+		}
+	}
+	if !h.applyLifecycle(w, r, userID, body.MustChangePassword, body.Disabled) {
+		return
+	}
+	for _, id := range grant {
+		if err := h.rbac.GrantRole(r.Context(), actorID, userID, id); err != nil {
 			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
 			return
 		}
-		want := map[models.ULID]struct{}{}
-		for _, rid := range body.RoleIDs {
-			parsed, err := ulid.Parse(rid)
-			if err != nil {
-				admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid roleId: "+rid, "")
-				return
-			}
-			role, err := h.storage.RoleByID(r.Context(), parsed)
-			if err != nil || role == nil {
-				admin.Write(w, http.StatusNotFound, admin.CodeNotFound, "role not found: "+rid, "")
-				return
-			}
-			if role.OrganizationID == nil || *role.OrganizationID != orgID {
-				admin.Write(w, http.StatusNotFound, admin.CodeUserNotInOrg, "role does not belong to this organization", "")
-				return
-			}
-			want[parsed] = struct{}{}
-		}
-		have := map[models.ULID]struct{}{}
-		for _, role := range current {
-			have[role.ID] = struct{}{}
-		}
-		for id := range want {
-			if _, ok := have[id]; !ok {
-				if err := h.rbac.GrantRole(r.Context(), actorID, userID, id); err != nil {
-					admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
-					return
-				}
-			}
-		}
-		for id := range have {
-			if _, ok := want[id]; !ok {
-				if err := h.rbac.RevokeRole(r.Context(), actorID, userID, id); err != nil {
-					admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
-					return
-				}
-			}
+	}
+	for _, id := range revoke {
+		if err := h.rbac.RevokeRole(r.Context(), actorID, userID, id); err != nil {
+			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+			return
 		}
 	}
 	u, err := h.storage.UserByID(r.Context(), userID)
@@ -484,6 +495,112 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request) {
 		Roles []models.Role `json:"roles"`
 	}
 	httpx.WriteJSON(w, http.StatusOK, response{User: *u, Roles: roles})
+}
+
+// roleChanges validates the wanted role set and returns what to grant and revoke. It writes the refusal.
+func (h *Handler) roleChanges(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, roleIDs []string) (grant, revoke []models.ULID, ok bool) {
+	current, err := h.storage.RolesForUser(r.Context(), userID, &orgID)
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, err.Error(), "")
+		return nil, nil, false
+	}
+	have := map[models.ULID]struct{}{}
+	for _, role := range current {
+		have[role.ID] = struct{}{}
+	}
+	want := map[models.ULID]struct{}{}
+	for _, rid := range roleIDs {
+		parsed, err := ulid.Parse(rid)
+		if err != nil {
+			admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid roleId: "+rid, "")
+			return nil, nil, false
+		}
+		role, err := h.storage.RoleByID(r.Context(), parsed)
+		if err != nil || role == nil {
+			admin.Write(w, http.StatusNotFound, admin.CodeNotFound, "role not found: "+rid, "")
+			return nil, nil, false
+		}
+		if role.OrganizationID == nil || *role.OrganizationID != orgID {
+			admin.Write(w, http.StatusNotFound, admin.CodeUserNotInOrg, "role does not belong to this organization", "")
+			return nil, nil, false
+		}
+		if _, dup := want[parsed]; dup {
+			continue
+		}
+		want[parsed] = struct{}{}
+		if _, held := have[parsed]; !held {
+			if !h.mayGrant(w, r, orgID, parsed) {
+				return nil, nil, false
+			}
+			grant = append(grant, parsed)
+		}
+	}
+	for id := range have {
+		if _, keep := want[id]; !keep {
+			revoke = append(revoke, id)
+		}
+	}
+	return grant, revoke, true
+}
+
+// mayGrant passes when the caller holds everything the role grants. It writes the refusal.
+func (h *Handler) mayGrant(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID) bool {
+	perms, err := h.storage.PermissionsByRole(r.Context(), roleID)
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return false
+	}
+	return h.withinCeiling(w, r, orgID, perms)
+}
+
+// mayAdd applies the ceiling to the permissions the role does not already have. It writes the refusal.
+func (h *Handler) mayAdd(w http.ResponseWriter, r *http.Request, orgID, roleID models.ULID, perms []string) bool {
+	current, err := h.storage.PermissionsByRole(r.Context(), roleID)
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return false
+	}
+	var added []string
+	for _, p := range perms {
+		if !slices.Contains(current, p) {
+			added = append(added, p)
+		}
+	}
+	return h.withinCeiling(w, r, orgID, added)
+}
+
+// withinCeiling passes super_admin, or a caller who holds every permission in perms in orgID. It
+// writes the refusal.
+func (h *Handler) withinCeiling(w http.ResponseWriter, r *http.Request, orgID models.ULID, perms []string) bool {
+	if len(perms) == 0 || h.isSuperAdmin(r) {
+		return true
+	}
+	user, _ := h.userFromCtx(r)
+	if user == nil {
+		admin.Write(w, http.StatusUnauthorized, admin.CodeUnauthorized, "no session", "")
+		return false
+	}
+	list, err := h.storage.PermissionsForUser(r.Context(), user.ID, &orgID)
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return false
+	}
+	held := make(map[string]bool, len(list))
+	for _, p := range list {
+		held[p] = true
+	}
+	for _, p := range perms {
+		if held[p] {
+			continue
+		}
+		if h.knownPermission != nil && !h.knownPermission(p) {
+			admin.Write(w, http.StatusBadRequest, admin.CodeUnknownPermission, "unknown permission: "+p, "")
+			return false
+		}
+		admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "caller cannot grant a permission they do not hold: "+p, "")
+		return false
+	}
+	return true
 }
 
 // isSuperAdmin reports whether the caller holds the global super_admin role.
@@ -588,7 +705,23 @@ func (h *Handler) removeUser(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "invalid userID", "")
 		return
 	}
-	if err := h.storage.DeleteOrganizationMember(r.Context(), orgID, userID); err != nil {
+	role, err := h.storage.OrganizationMemberRole(r.Context(), orgID, userID)
+	if errors.Is(err, models.ErrStorageNotFound) {
+		admin.Write(w, http.StatusNotFound, admin.CodeUserNotInOrg, "user not in organization", "")
+		return
+	}
+	if err != nil {
+		admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+		return
+	}
+	if role == models.OrgRoleOwner && !h.mayRemoveOwner(w, r, orgID) {
+		return
+	}
+	if err := h.removeMember(r.Context(), orgID, userID, role); err != nil {
+		if errors.Is(err, models.ErrLastOwner) {
+			admin.Write(w, http.StatusConflict, admin.CodeRoleInUse, "cannot remove the last owner", "")
+			return
+		}
 		if errors.Is(err, models.ErrStorageNotFound) {
 			admin.Write(w, http.StatusNotFound, admin.CodeUserNotInOrg, "user not in organization", "")
 			return
@@ -600,6 +733,35 @@ func (h *Handler) removeUser(w http.ResponseWriter, r *http.Request) {
 		"org_id": orgID.String(),
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// mayRemoveOwner passes super_admin or an owner of orgID. It writes the refusal.
+func (h *Handler) mayRemoveOwner(w http.ResponseWriter, r *http.Request, orgID models.ULID) bool {
+	if h.isSuperAdmin(r) {
+		return true
+	}
+	if actor, _ := h.userFromCtx(r); actor != nil {
+		role, err := h.storage.OrganizationMemberRole(r.Context(), orgID, actor.ID)
+		if err != nil && !errors.Is(err, models.ErrStorageNotFound) {
+			admin.Write(w, http.StatusInternalServerError, admin.CodeInternal, "internal error", "")
+			return false
+		}
+		if err == nil && role == models.OrgRoleOwner {
+			return true
+		}
+	}
+	admin.Write(w, http.StatusForbidden, admin.CodeForbidden, "only an owner can remove an owner", "")
+	return false
+}
+
+func (h *Handler) removeMember(ctx context.Context, orgID, userID models.ULID, role string) error {
+	if h.remover != nil {
+		return h.remover(ctx, orgID, userID)
+	}
+	if role == models.OrgRoleOwner {
+		return models.ErrLastOwner
+	}
+	return h.storage.DeleteOrganizationMember(ctx, orgID, userID)
 }
 
 // sessions
@@ -700,6 +862,9 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "name required", "")
 		return
 	}
+	if !h.withinCeiling(w, r, orgID, body.Permissions) {
+		return
+	}
 	role, err := h.rbac.CreateRole(r.Context(), orgID, body.Name, body.Description, body.Permissions)
 	if err != nil {
 		if errors.Is(err, models.ErrUnknownPermission) {
@@ -729,6 +894,9 @@ func (h *Handler) updateRole(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")
+		return
+	}
+	if body.Permissions != nil && !h.mayAdd(w, r, orgID, roleID, body.Permissions) {
 		return
 	}
 	role, err := h.rbac.UpdateRole(r.Context(), roleID, body.Name, body.Description, body.Permissions)

@@ -237,13 +237,14 @@ func (s *Store) UpdateSAMLConnectionRow(ctx context.Context, c theauth.SAMLConne
 		return err
 	}
 	affected, err := s.q.UpdateSAMLConnection(ctx, sqlcgen.UpdateSAMLConnectionParams{
-		ID:           ulidToPgUUID(c.ID),
-		IdpEntityID:  c.IdPEntityID,
-		IdpSsoUrl:    c.IdPSSOURL,
-		IdpX509Cert:  c.IdPX509Cert,
-		SpEntityID:   c.SPEntityID,
-		SpAcsUrl:     c.SPACSURL,
-		AttributeMap: amap,
+		ID:             ulidToPgUUID(c.ID),
+		OrganizationID: ulidToPgUUID(c.OrganizationID),
+		IdpEntityID:    c.IdPEntityID,
+		IdpSsoUrl:      c.IdPSSOURL,
+		IdpX509Cert:    c.IdPX509Cert,
+		SpEntityID:     c.SPEntityID,
+		SpAcsUrl:       c.SPACSURL,
+		AttributeMap:   amap,
 	})
 	if err != nil {
 		return err
@@ -256,6 +257,21 @@ func (s *Store) UpdateSAMLConnectionRow(ctx context.Context, c theauth.SAMLConne
 
 func (s *Store) DeleteSAMLConnection(ctx context.Context, id theauth.ULID) error {
 	affected, err := s.q.DeleteSAMLConnection(ctx, ulidToPgUUID(id))
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+// DeleteSAMLConnectionInOrg removes the connection only when it belongs to orgID.
+func (s *Store) DeleteSAMLConnectionInOrg(ctx context.Context, orgID, id theauth.ULID) error {
+	affected, err := s.q.DeleteSAMLConnectionInOrg(ctx, sqlcgen.DeleteSAMLConnectionInOrgParams{
+		ID:             ulidToPgUUID(id),
+		OrganizationID: ulidToPgUUID(orgID),
+	})
 	if err != nil {
 		return err
 	}
@@ -400,6 +416,22 @@ func (s *Store) RevokeSCIMTokenByID(ctx context.Context, id theauth.ULID, at tim
 	affected, err := s.q.RevokeSCIMTokenByID(ctx, sqlcgen.RevokeSCIMTokenByIDParams{
 		ID:        ulidToPgUUID(id),
 		RevokedAt: timeToTs(at),
+	})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return storage.ErrNotFound
+	}
+	return nil
+}
+
+// RevokeSCIMTokenInOrg revokes the token only when it belongs to orgID.
+func (s *Store) RevokeSCIMTokenInOrg(ctx context.Context, orgID, id theauth.ULID, at time.Time) error {
+	affected, err := s.q.RevokeSCIMTokenInOrg(ctx, sqlcgen.RevokeSCIMTokenInOrgParams{
+		ID:             ulidToPgUUID(id),
+		RevokedAt:      timeToTs(at),
+		OrganizationID: ulidToPgUUID(orgID),
 	})
 	if err != nil {
 		return err
