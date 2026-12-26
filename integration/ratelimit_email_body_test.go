@@ -1,4 +1,4 @@
-package theauth_test
+package integration
 
 import (
 	"net/http"
