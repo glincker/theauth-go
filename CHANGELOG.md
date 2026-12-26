@@ -6,8 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+### Changed
+
+- `storage/sqlite` requires the tagged `v2.15.1` root module and `mcpresource/v0.3.0`, with no `replace` directive. The root module requires `mcpresource/v0.3.0`.
+- `audit/sinks/otlp`, `examples/echo-app` and `examples/gin-app` require `golang.org/x/net` v0.64.0, which fixes [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051).
+
+## [2.15.1] - 2026-12-26
+
+Security hardening release. The [release notes](https://github.com/glincker/theauth-go/releases/tag/v2.15.1) group these by area. The v2 Go API changes are additions only.
+
 ### Changed behavior (read before upgrading)
 
+- MySQL: run migration `0053_exact_identity_collation`. Email, provider user id and SPIFFE id columns now compare byte for byte. It needs MySQL 8.0.17 or later, lowercases any stored `users.email` with upper case letters, and copies each altered table while blocking writes. Read [the 0053 notes](docs/STORAGE.md#upgrading-mysql-to-migration-0053) and run the duplicate pre-check first.
+- Without a `ConsentHandler`, anonymously registered and CIMD clients get `access_denied`. Set a `ConsentHandler`, or `AllowUnconsentedClients` if every user may safely grant any client.
+- CIBA requests enforce the client's registered scope list with no opt-out, and the client must have the CIBA grant type.
+- A `client_id` sent on the jwt-bearer grant is authenticated, so a confidential client must also send its secret or assertion.
+- Access tokens with a different issuer are rejected.
+- When a mailbox is first proven (magic link, password reset or verified OAuth sign-in) from a browser without that account's session, an unverified account loses its password, passkeys, TOTP, linked providers, API tokens and sessions. `KeepCredentialsOnEmailVerification` opts out. A magic link that would remove credentials shows a confirm page first, if your store implements `MagicLinkPeekStorage` (Postgres, MySQL and memory do; `storage/sqlite` v0.3.0 does not).
+- Users with TOTP get a `pending_2fa` session after OAuth sign-in, and the redirect carries `step=totp_required`. `SkipTOTPForFederatedSignin` opts out.
+- SP-initiated SAML login is tied to the browser that started it with a `__Host-` cookie, so it needs HTTPS. If you start logins with `BeginSAMLLogin`, set `SAMLConfig.DisableBrowserBinding`.
+- SAML sign-in to an existing account with a verified email needs the organization to hold a verified SSO domain claim (`Config.SSODomains`). `Config.TrustAssertedEmails` opts out. SCIM follows the same rule for adopting an account by email, changing a sign-in email and disabling a whole account.
+- Merging accounts needs a recently authenticated session for both (`secondarySessionToken`).
+- OTP adds a lockout counted across codes (`MaxTotalAttempts`, `AttemptWindow`).
+- Approval hashes cover every argument key. Reopen pending approvals whose arguments use `approvalId`, `inputProvenance` or a key starting with `theauth`.
+- When the caller IP is unknown or unparseable, IP conditions no longer let an allow statement match. Deny and escalate statements still apply.
+- Offline device evaluation denies a permission with `allowedArgPatterns` when no arguments are passed. Pass an empty map, or use `DecideOfflineWith`.
+- MQTT: with Mosquitto the username must equal the device id. A client id that collides with another device's id is refused. With `AllowAnyClientID`, the EMQX `/authz` route needs the `device_id` attribute.
 - `RotateSession` keeps the `CredentialID` of a credential-bound session, and a rotated credential-bound or session link session expires no later than the old one. Rotating an expired one returns `ErrSessionExpired`.
 - Linking, unlinking and merging identities refuse an expired session with `ErrStepUpRequired`.
 - `POST /account/identities/password` only adds a first password, and needs a recent sign-in: an account that has one gets `409 identity.password_already_set` (`ErrPasswordAlreadySet`, use `/auth/password/change`), and an older session gets `403`.
@@ -24,7 +48,6 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 - `GrantDelegation` and the delegation routes refuse an `expiresAt` that is not in the future, including the zero time. Omit the field for no expiry.
 - A startup warning is logged when SAML is on without `Config.SSODomains.RequireVerified`.
 - The `single-binary-sqlite` approval page shows the requesting device and abilities before Approve.
-
 - SCIM answers `403` to a profile change (name or external id) for a user shared between organizations.
 - SAML login and the ACS each have their own per IP limit (`SAMLConfig.LoginRateLimitPerMinute`, default 120 for each). Neither they nor the metadata route use `Config.RateLimitPerIP`.
 - A full in-memory SAML request tracker evicts an older pending request and accepts the new one.
@@ -39,25 +62,34 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 - A session from a session link no longer counts as recent authentication, so it needs a step-up where one is required.
 - ID-JAG issuance refuses a delegated subject token (one with `act` or `delegation_grant_id`) and a disabled or missing user.
 - Clients in `DPoP.RequireDPoPForClients` must send a proof on the client credentials and jwt-bearer grants, and receive DPoP-bound tokens there.
+
+### Added
+
+- `Config.RequireRecentAuthForFactorChanges` (experimental, off by default) requires recent authentication to enroll or disable TOTP, regenerate recovery codes, and register or delete a passkey.
+
+### Fixed
+
+- Sign-in: tighter checks on linking, moving and recovering accounts, and Apple ID token issuer, audience and expiry checks.
+- OAuth: client, consent, scope, DPoP and token exchange rules are applied more consistently across grants.
+- Offboarding: disable and SCIM deprovisioning end more of a user's access, including owned agents.
+- Limits: key sizes, request sizes, pending SAML logins and caches are bounded. See [size limits](docs/oauth-endpoint-limits.md#size-limits).
+
+## [2.15.0] - 2026-12-13
+
+### Changed behavior (read before upgrading)
+
 - SAML connections refuse IdP-initiated sign-in unless `AllowIDPInitiated` is set. Existing connections are off after the migration (SQLite 0048, Postgres 0051, MySQL 0052). If your users start from the identity provider's dashboard, enable it per connection. The connection update replaces the whole record, so send `allowIdpInitiated` on every update. Custom stores must persist the field before it can be enabled.
 - An email asserted by a SAML IdP or a SCIM token is marked verified only when a connection of that organization holds a verified SSO domain claim on it (`Config.SSODomains`). A SCIM email change follows the same rule, and a custom store needs `UserEmailVerificationStorage` before SCIM can move a verified account to an unproven address. Existing accounts are not rewritten.
 - While `Config.SAML` or `Config.SCIM` is set, social sign-in no longer links by email into an account whose address was never verified. A magic link verifies it. `Config.TrustAssertedEmails` restores the previous behavior for this and the item above.
 - SCIM deprovisioning blocks sign-in without `Config.AccountState`, using the same disable as `DisableUser`; `EnableUser` lifts it, and provisioning the user again does not. SCIM also turns on the other account state checks, so an email change undo forces a password reset. A store without `AccountStateStorage` now gets an error response when the last organization deprovisions a user.
 - SCIM deprovisioning refuses to remove the last owner of an organization (409), and removes the user from that organization's SCIM groups.
-- `HasPermission` with an organization returns false for a user who is not its member, unless they are super_admin.
-- Admin API callers can revoke a role, delete it or remove its permissions only when they hold every permission involved.
 - `MintAgentToken` and agent tokens with an `AgentID` require a registered, active, unexpired agent that the user owns or whose organization the user belongs to. The token expires no later than the agent.
 - Token exchange rechecks the subject user and the subject token's delegation grant. A grant with an organization works only while that organization owns the agent and the user is a member. `JWTBearerConfig.MaxActorChainDepth` can lower the exchange chain depth but no longer raise it above `AgentConfig.MaxChainDepth`.
 - A revoked agent cannot be suspended or resumed. Custom stores need `AgentStatusGuardStorage` to resume a suspended agent.
-- `UpdateSAMLConnection` returns `ErrNotFound` when the organization in the input differs from the stored one. Custom stores that implement `SAMLConnectionOrgStorage` or `SCIMTokenOrgStorage` get the scoped update and revoke.
-- `RemoveOrganizationMember` also revokes the member's organization roles and clears their active organization on sessions.
-- Introspection reports a token inactive when the subject user no longer exists. Custom stores must return a zero account state, not `ErrNotFound`, for a user without a state row.
-- The admin API applies the caller's own permissions as a ceiling to invites, role changes, removals and forced password resets. Owners and super_admins are exempt. Only a super_admin can change or remove a super_admin.
 - MySQL: run migration 0051. It revokes duplicate live delegation grants, keeping the newest.
 
 ### Added
 
-- `Config.RequireRecentAuthForFactorChanges` (experimental, off by default) requires recent authentication to enroll or disable TOTP, regenerate recovery codes, and register or delete a passkey.
 - `theauth-go init` takes `--storage sqlite` and `--framework stdlib|chi|gin|echo|fiber`. Every scaffold guards `GET /me`, and the printed `go get` line pins versions that build together.
 - `skills/theauth-go/SKILL.md`, a copy of `llms.txt` for agent tools, and `context7.json`.
 
@@ -69,6 +101,19 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 - Repository layout: root files are merged and account features moved into `internal/`; the exported API is unchanged. Examples are consolidated and the single provider OAuth examples are removed. Git hooks moved to `scripts/githooks/`, so rerun `sh scripts/install-hooks.sh` in existing clones.
 - The stability and versioning policy lives in `docs/STABILITY.md`, and `docs/RFC-CONFORMANCE.md` maps RFCs to tests.
+
+## [2.14.1] - 2026-12-06
+
+Fixes [GHSA-9gjw-wfgx-whh3](https://github.com/glincker/theauth-go/security/advisories/GHSA-9gjw-wfgx-whh3) (high): organization admin actions were not scoped to the organization or the caller's rights. Affects v2.6.0 to v2.14.0.
+
+### Changed behavior (read before upgrading)
+
+- Permission checks (`HasPermission`, `RequirePermission`) now require the user to be a member of the organization. Add the member before granting a role, or the check returns false. super_admins are exempt.
+- `UpdateSAMLConnection` returns `ErrNotFound` when the organization in the input differs from the stored one. Custom stores that implement `SAMLConnectionOrgStorage` or `SCIMTokenOrgStorage` get the scoped update and revoke.
+- `RemoveOrganizationMember` also revokes the member's organization roles and clears their active organization on sessions.
+- Introspection reports a token inactive when the subject user no longer exists. Custom stores must return a zero account state, not `ErrNotFound`, for a user without a state row.
+- The admin API applies the caller's own permissions as a ceiling to invites, role changes, removals and forced password resets. Owners and super_admins are exempt. Only a super_admin can change or remove a super_admin.
+- Admin API callers can revoke a role, delete it or remove its permissions only when they hold every permission involved.
 
 ## [2.14.0] - 2026-12-05
 
@@ -1771,7 +1816,11 @@ revocation, chi-friendly middleware, in-memory and Postgres storage
 adapters.
 
 
-[Unreleased]: https://github.com/glincker/theauth-go/compare/v2.13.0...HEAD
+[Unreleased]: https://github.com/glincker/theauth-go/compare/v2.15.1...HEAD
+[2.15.1]: https://github.com/glincker/theauth-go/compare/v2.15.0...v2.15.1
+[2.15.0]: https://github.com/glincker/theauth-go/compare/v2.14.1...v2.15.0
+[2.14.1]: https://github.com/glincker/theauth-go/compare/v2.14.0...v2.14.1
+[2.14.0]: https://github.com/glincker/theauth-go/compare/v2.13.0...v2.14.0
 [2.13.0]: https://github.com/glincker/theauth-go/compare/v2.12.1...v2.13.0
 [2.12.1]: https://github.com/glincker/theauth-go/compare/v2.12.0...v2.12.1
 [2.12.0]: https://github.com/glincker/theauth-go/compare/v2.11.0...v2.12.0

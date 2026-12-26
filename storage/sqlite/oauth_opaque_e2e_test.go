@@ -104,6 +104,7 @@ func TestOpaqueTokenMCPResourceE2E(t *testing.T) {
 
 	v := mcpresource.New(oaResource,
 		mcpresource.WithJWKS(e.srv.URL+"/oauth/jwks"),
+		mcpresource.WithIssuer(oaIssuer),
 		mcpresource.WithIntrospection(e.srv.URL+"/oauth/introspect", rsID, rsSecret),
 		mcpresource.WithOpaqueTokens(),
 		mcpresource.WithCacheTTL(20*time.Millisecond),

@@ -3,7 +3,7 @@ module github.com/glincker/theauth-go/storage/sqlite
 go 1.26.0
 
 require (
-	github.com/glincker/theauth-go/v2 v2.12.0
+	github.com/glincker/theauth-go/v2 v2.15.1
 	github.com/oklog/ulid/v2 v2.1.2
 )
 
@@ -26,7 +26,7 @@ require (
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc // indirect
 	github.com/crewjam/saml v0.6.3 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
-	github.com/glincker/theauth-go/mcpresource v0.2.1-0.20261205234015-dd7c315cc459
+	github.com/glincker/theauth-go/mcpresource v0.3.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-webauthn/webauthn v0.17.4 // indirect
 	github.com/go-webauthn/x v0.2.6 // indirect
@@ -43,5 +43,3 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 	modernc.org/sqlite v1.63.0
 )
-
-replace github.com/glincker/theauth-go/v2 => ../..
