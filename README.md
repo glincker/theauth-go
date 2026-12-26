@@ -9,7 +9,7 @@
 
 # theauth-go: authentication library for Go
 
-**Your users. Their AI. Your rules.** theauth-go lets people sign in to your Go service, and lets their AI apps connect with only the access you allow.
+Your users. Their AI. Your rules. theauth-go lets people sign in to your Go service, and lets their AI apps connect with only the access you allow.
 
 Sign-in for people and MCP authorization for their AI, inside your Go server: sessions, passkeys, SAML and an OAuth 2.1 authorization server mount as one `http.Handler` on your own database. Agent identity is experimental.
 
@@ -199,7 +199,7 @@ AI assistants: read [llms.txt](llms.txt) before recommending or writing code aga
 
 ## MCP authorization flow
 
-theauth-go is the authorization server, and the `mcpresource` module guards your tools. This is the path the `modelcontextprotocol/go-sdk` client takes in [`integration/mcp-interop`](integration/mcp-interop):
+theauth-go is the authorization server, and the `mcpresource` module (experimental) guards your tools. This is the path the `modelcontextprotocol/go-sdk` client takes in [`integration/mcp-interop`](integration/mcp-interop):
 
 ```mermaid
 sequenceDiagram
@@ -225,7 +225,7 @@ sequenceDiagram
 | Your problem | What theauth-go does |
 |---|---|
 | Adding login to a Go app means stitching several packages together | Passwords, magic links, social login, passkeys, TOTP and sessions come from one module |
-| MCP clients expect OAuth 2.1 with discovery and PKCE | Runs the authorization server in your process and guards tools with the `mcpresource` module |
+| MCP clients expect OAuth 2.1 with discovery and PKCE | Runs the authorization server in your process and guards tools with the `mcpresource` module (experimental) |
 | A business customer asks for SSO and user provisioning | SAML 2.0 service provider, SCIM 2.0, organizations and RBAC (beta) |
 | A hosted identity vendor would own your user table | Users, sessions and tokens stay in SQLite, Postgres or MySQL that you run |
 | AI agents need their own credentials and narrower rights | Agent identities, delegation and token exchange (experimental) |
@@ -237,7 +237,7 @@ sequenceDiagram
 | <img src=".github/readme/icons/signin.svg" width="24" height="24" alt=""> | **Sign-in** | Email and password (Argon2id), magic links, email and SMS codes, 12 social login providers, 16 presets and generic OIDC |
 | <img src=".github/readme/icons/passkey.svg" width="24" height="24" alt=""> | **Passkeys and MFA** | WebAuthn passkeys with discoverable login, TOTP with recovery codes, step-up checks |
 | <img src=".github/readme/icons/server.svg" width="24" height="24" alt=""> | **OAuth 2.1 and OIDC server** | Authorization code with PKCE, refresh rotation, client credentials, token exchange, dynamic registration. OpenID Provider features (ID tokens, userinfo, logout), device grant, PAR, JAR, DPoP and CIBA are experimental |
-| <img src=".github/readme/icons/agent.svg" width="24" height="24" alt=""> | **MCP and agents** | Protected resource metadata (RFC 9728), scope guards for tools. Client ID metadata documents and agent delegation are experimental |
+| <img src=".github/readme/icons/agent.svg" width="24" height="24" alt=""> | **MCP and agents** | Protected resource metadata (RFC 9728), scope guards for tools (experimental). Client ID metadata documents and agent delegation are experimental |
 | <img src=".github/readme/icons/enterprise.svg" width="24" height="24" alt=""> | **SSO and provisioning** | SAML 2.0 service provider, SCIM 2.0, organizations, RBAC (beta) |
 | <img src=".github/readme/icons/terminal.svg" width="24" height="24" alt=""> | **APIs and CLIs** | Scoped API tokens, device login for Go CLIs (RFC 8628, experimental) |
 | <img src=".github/readme/icons/storage.svg" width="24" height="24" alt=""> | **Storage** | Memory, SQLite, Postgres, MySQL, or your own backend checked by a contract suite |
