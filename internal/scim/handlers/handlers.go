@@ -347,13 +347,19 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, models.ErrStorageNotFound) {
 			// Only an account with no organization left (deprovisioned) may be claimed back by email.
 			if byEmail, eerr := h.storage.UserByEmail(r.Context(), email); eerr == nil && byEmail.ExternalID == body.ExternalID && h.unaffiliated(r.Context(), byEmail.ID) {
-				existing = byEmail
-				err = nil
+				proven, ok := h.emailProven(w, r, orgID, byEmail.Email)
+				if !ok {
+					return
+				}
+				if proven {
+					existing = byEmail
+					err = nil
+				}
 			}
 		}
 		if err == nil && existing != nil {
 			before := existing.Email
-			if before != email && !h.mayChangeEmail(w, r, orgID, existing.ID) {
+			if before != email && !h.mayChangeEmail(w, r, orgID, existing.ID, before) {
 				return
 			}
 			existing.Email = email
@@ -443,8 +449,19 @@ func (h *Handler) handleUserPatch(w http.ResponseWriter, r *http.Request) {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "unsupported patch op or path")
 		return
 	}
-	if user.Email != before && !h.mayChangeEmail(w, r, orgID, user.ID) {
-		return
+	if user.Email != before {
+		refusal, ok := h.emailChangeRefusal(w, r, orgID, user.ID, before)
+		if !ok {
+			return
+		}
+		if refusal != "" {
+			if active {
+				writeSCIMError(w, http.StatusForbidden, "mutability", refusal)
+				return
+			}
+			// A deactivation still runs; only the refused address change is dropped.
+			user.Email = before
+		}
 	}
 	// Refused before the first write, so a rejected deprovision changes nothing.
 	if !active && !h.mayDeprovision(w, r, orgID, user.ID) {
@@ -753,21 +770,33 @@ func (h *Handler) unaffiliated(ctx context.Context, userID models.ULID) bool {
 	return err == nil && len(orgs) == 0
 }
 
-// mayChangeEmail refuses to move the sign-in email of a user other organizations also hold. It writes
-// the SCIM error on refusal.
-func (h *Handler) mayChangeEmail(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
+// mayChangeEmail writes the SCIM error when emailChangeRefusal refuses.
+func (h *Handler) mayChangeEmail(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, current string) bool {
+	refusal, ok := h.emailChangeRefusal(w, r, orgID, userID, current)
+	if ok && refusal != "" {
+		writeSCIMError(w, http.StatusForbidden, "mutability", refusal)
+	}
+	return ok && refusal == ""
+}
+
+// emailChangeRefusal allows moving a sign-in email only for a user no other organization holds, at
+// an address the organization has proven. It returns why not, or ok false after writing an error.
+func (h *Handler) emailChangeRefusal(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, current string) (string, bool) {
 	orgs, err := h.storage.OrganizationsByUser(r.Context(), userID)
 	if err != nil {
 		writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
-		return false
+		return "", false
 	}
 	for _, o := range orgs {
 		if o.ID != orgID {
-			writeSCIMError(w, http.StatusForbidden, "mutability", "email of a user shared with another organization cannot be changed")
-			return false
+			return "email of a user shared with another organization cannot be changed", true
 		}
 	}
-	return true
+	proven, ok := h.emailProven(w, r, orgID, current)
+	if ok && !proven {
+		return "email domain is not verified for this organization", true
+	}
+	return "", ok
 }
 
 // emailProven runs the proof for orgID. It writes the SCIM error when the check itself fails.
@@ -956,6 +985,27 @@ func (h *Handler) deprovision(w http.ResponseWriter, r *http.Request, orgID, use
 		if o.ID != orgID {
 			last = false
 			break
+		}
+	}
+	// The whole account is disabled only for an address the organization has proven. Otherwise the
+	// user just leaves this organization.
+	if last {
+		user, err := h.storage.UserByID(ctx, userID)
+		if err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "user disable failed")
+			return false
+		}
+		proven, ok := h.emailProven(w, r, orgID, user.Email)
+		if !ok {
+			return false
+		}
+		last = proven
+		// Leaving the only organization still ends the tokens, without disabling the account.
+		if t, ok := h.storage.(ownerTokenRevoker); ok && !proven {
+			if _, err := t.RevokeAPITokensByOwner(ctx, userID, time.Now().UTC()); err != nil {
+				writeSCIMError(w, http.StatusInternalServerError, "", "token revocation failed")
+				return false
+			}
 		}
 	}
 	if last {

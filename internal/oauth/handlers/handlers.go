@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/httpsec"
@@ -178,7 +179,22 @@ func (h *Handler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if res.ReturnTo != "" {
 		dest = res.ReturnTo
 	}
+	if res.SecondFactorRequired {
+		dest = withTOTPStep(dest)
+	}
 	http.Redirect(w, r, dest, http.StatusFound)
+}
+
+// withTOTPStep tells the landing page to prompt for the code.
+func withTOTPStep(dest string) string {
+	u, err := url.Parse(dest)
+	if err != nil {
+		return dest
+	}
+	q := u.Query()
+	q.Set("step", "totp_required")
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, token string) {

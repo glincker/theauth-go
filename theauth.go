@@ -88,7 +88,16 @@ type Config struct {
 	// non-nil. Needs SAML and SSODomainStorage. See SSODomainsConfig.
 	SSODomains   *SSODomainsConfig
 	MagicLinkTTL time.Duration
-	CookieName   string
+	// KeepCredentialsOnEmailVerification keeps what an unverified account had before its mailbox was
+	// first proven. By default a magic link, password reset or verified OAuth sign-in from a browser
+	// without that account's session removes its password, passkeys, TOTP, linked providers, API
+	// tokens and sessions. Experimental: may change in a minor release.
+	KeepCredentialsOnEmailVerification bool
+	// SkipTOTPForFederatedSignin trusts the OAuth provider's own second factor. By default a user
+	// with confirmed TOTP gets a pending_2fa session after OAuth sign-in, as after a password or
+	// magic link. Experimental: may change in a minor release.
+	SkipTOTPForFederatedSignin bool
+	CookieName                 string
 	// SecureCookie forces the Secure attribute on session cookies. It defaults to true when BaseURL is
 	// https; otherwise Secure is still set per request when the connection is TLS or a trusted proxy
 	// sent X-Forwarded-Proto: https.
@@ -449,6 +458,8 @@ type TheAuth struct {
 	acct         *accountLifecycle
 	devices      *trusteddevice.Service
 	deviceCookie string
+	// keepUnproven is Config.KeepCredentialsOnEmailVerification.
+	keepUnproven bool
 	deletion     *AccountDeletionConfig
 }
 
@@ -646,8 +657,8 @@ func init() {
 	testhooks.LinkPassword = func(a any, ctx context.Context, sessionToken, pw string) error {
 		return a.(*TheAuth).identityLinkSvc.LinkPasswordToCurrentUser(ctx, sessionToken, pw)
 	}
-	testhooks.MergeAccounts = func(a any, ctx context.Context, sessionToken string, secondary ULID) error {
-		return a.(*TheAuth).identityLinkSvc.MergeAccounts(ctx, sessionToken, secondary, identitylink.MergeInput{})
+	testhooks.MergeAccounts = func(a any, ctx context.Context, sessionToken string, secondary ULID, secondaryToken string) error {
+		return a.(*TheAuth).identityLinkSvc.MergeAccounts(ctx, sessionToken, secondary, identitylink.MergeInput{SecondarySessionToken: secondaryToken})
 	}
 	testhooks.UnlinkOAuth = func(a any, ctx context.Context, sessionToken, provider string) error {
 		return a.(*TheAuth).identityLinkSvc.UnlinkOAuthProvider(ctx, sessionToken, provider)

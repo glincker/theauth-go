@@ -146,3 +146,16 @@ RETURNING id, user_id, token_hash, expires_at, created_at`),
 		ExpiresAt: fromMicro(expires), UsedAt: &used, CreatedAt: fromMicro(created),
 	}, nil
 }
+
+// MagicLinkByTokenHash reads an unused, unexpired link without spending it.
+func (s *Store) MagicLinkByTokenHash(ctx context.Context, tokenHash []byte) (*theauth.MagicLink, error) {
+	ml := theauth.MagicLink{TokenHash: tokenHash}
+	err := s.db.QueryRowContext(ctx, s.q(`
+SELECT email FROM theauth_magic_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`),
+		tokenHash, toMicro(time.Now()),
+	).Scan(&ml.Email)
+	if err != nil {
+		return nil, notFoundOr("read magic link", err)
+	}
+	return &ml, nil
+}

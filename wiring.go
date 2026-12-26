@@ -24,6 +24,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/httpsec"
 	"github.com/glincker/theauth-go/v2/internal/identitylink"
 	"github.com/glincker/theauth-go/v2/internal/magiclink"
+	"github.com/glincker/theauth-go/v2/internal/mailboxclaim"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
 	"github.com/glincker/theauth-go/v2/internal/organizations"
@@ -389,8 +390,12 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	if err := a.setupEmailChange(&cfg); err != nil {
 		return err
 	}
-	a.magicSvc = magiclink.New(cfg.Storage, cfg.EmailSender, cfg.BaseURL, cfg.MagicLinkTTL, a.sessionSvc, a)
+	a.magicSvc = magiclink.New(cfg.Storage, cfg.EmailSender, cfg.BaseURL, cfg.MagicLinkTTL, secondFactorSessions{a}, a)
 	a.magicSvc.SetPathPrefix(a.pathPrefix)
+	a.keepUnproven = cfg.KeepCredentialsOnEmailVerification
+	if !cfg.KeepCredentialsOnEmailVerification {
+		a.magicSvc.SetMailboxProof(a.proveMailbox)
+	}
 	if a.emailChange != nil {
 		a.magicSvc.SetReserved(a.emailReserved)
 	}
@@ -450,6 +455,7 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	}
 	if a.sessionSvc != nil {
 		a.totpSvc.SetSessionCap(a.sessionSvc)
+		a.totpSvc.SetAccountGate(a.sessionSvc.CheckAccount)
 	}
 	pwCfg := password.Config{
 		BaseURL:              cfg.BaseURL,
@@ -475,6 +481,22 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	}
 	if a.emailChange != nil {
 		pwCfg.Reserved, pwCfg.RecheckResetAddress = a.emailReserved, true
+	}
+	if !cfg.KeepCredentialsOnEmailVerification {
+		// SCIM can move an account after a reset link was mailed, so with SCIM only a link mailed to
+		// the current address marks it verified.
+		scimMoves := cfg.SCIM != nil && !cfg.TrustAssertedEmails
+		pwCfg.MailboxProof = func(ctx context.Context, userID models.ULID, token string) error {
+			mark := !scimMoves
+			if scimMoves {
+				user, err := a.storage.UserByID(ctx, userID)
+				if err != nil {
+					return fmt.Errorf("theauth: mailbox proof: load user: %w", err)
+				}
+				mark = strings.HasSuffix(token, mailboxclaim.AddressTag(user.Email))
+			}
+			return mailboxclaim.Prove(ctx, mailboxHost{a}, userID, mark)
+		}
 	}
 	pwSvc, err := password.NewService(cfg.Storage, cfg.EmailSender, a.sessionSvc, a.magicSvc, a.totpSvc, a, pwCfg)
 	if err != nil {
@@ -544,13 +566,16 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 			a.storage,
 			a.baseURL,
 			a.encryptionKey,
-			oauthSessionAdapter{svc: a.sessionSvc},
+			oauthSessions(a, cfg.SkipTOTPForFederatedSignin),
 			a,
 			onConflict,
 			oauthCfg,
 		)
 		a.providerReg = internaloauth.NewRegistry(providers, cfg.ProviderResolver, cfg.ProviderResolverFirst, cfg.ProviderResolverTTL)
 		a.oauthSvc.SetLookup(a.providerReg)
+		if !cfg.KeepCredentialsOnEmailVerification {
+			a.oauthSvc.SetMailboxProof(a.proveMailbox)
+		}
 		if a.emailChange != nil {
 			a.oauthSvc.SetReserved(a.emailReserved)
 		}
@@ -558,6 +583,7 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 
 	// Identity linking is always constructed; mountAccount decides whether its HTTP endpoints are exposed.
 	a.identityLinkSvc = identitylink.New(a.storage, a.encryptionKey, a)
+	a.identityLinkSvc.SetRecentAuthWindow(a.sx.stepUpTTL)
 
 	// Every background goroutine started here has a matching stop in Close.
 	if a.auditSvc != nil {
@@ -591,6 +617,34 @@ type oauthSessionAdapter struct{ svc *session.Service }
 
 func (a oauthSessionAdapter) Issue(ctx context.Context, user models.User, userAgent, ip string) (string, models.Session, error) {
 	return a.svc.Issue(ctx, user, userAgent, ip)
+}
+
+func oauthSessions(a *TheAuth, skipTOTP bool) internaloauth.SessionIssuer {
+	if skipTOTP {
+		return oauthSessionAdapter{svc: a.sessionSvc}
+	}
+	return secondFactorSessions{a}
+}
+
+// secondFactorSessions holds a sign-in at pending_2fa when the user has confirmed TOTP and the
+// browser is not a trusted device.
+type secondFactorSessions struct{ a *TheAuth }
+
+func (s secondFactorSessions) Issue(ctx context.Context, user models.User, userAgent, ip string) (string, models.Session, error) {
+	a := s.a
+	if _, ok := a.storageRaw.(TOTPStorage); ok && a.totpCfg != nil {
+		secret, err := a.storage.TOTPSecretByUserID(ctx, user.ID)
+		if err != nil && !errors.Is(err, ErrStorageNotFound) {
+			return "", models.Session{}, fmt.Errorf("theauth: load second factor: %w", err)
+		}
+		if err == nil && secret != nil && secret.ConfirmedAt != nil && !a.trustedSignin(ctx, user.ID) {
+			if err := a.sessionSvc.CheckAccount(ctx, user.ID); err != nil {
+				return "", models.Session{}, err
+			}
+			return a.totpSvc.IssuePending2FA(ctx, user.ID, userAgent, ip)
+		}
+	}
+	return a.sessionSvc.Issue(ctx, user, userAgent, ip)
 }
 
 // totpConfigFromRoot translates TOTPConfig into the internal/totp Config. Nil input yields nil,

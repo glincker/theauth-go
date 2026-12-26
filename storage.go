@@ -222,6 +222,16 @@ type MagicLinkStorage interface {
 	ConsumeMagicLink(ctx context.Context, tokenHash []byte) (*MagicLink, error)
 }
 
+// MagicLinkPeekStorage is an optional capability that reads an unused, unexpired magic link without
+// spending it. With it, opening a link that would remove an unverified account's credentials shows a
+// confirm page first. The built in stores implement it.
+//
+// Experimental: may change in a minor release. See docs/STABILITY-AND-SECURITY.md.
+type MagicLinkPeekStorage interface {
+	// MagicLinkByTokenHash returns ErrStorageNotFound for an unknown, used or expired link.
+	MagicLinkByTokenHash(ctx context.Context, tokenHash []byte) (*MagicLink, error)
+}
+
 // PasswordStorage covers password hashes and reset tokens.
 type PasswordStorage interface {
 	SetUserPassword(ctx context.Context, userID ULID, passwordHash string) error

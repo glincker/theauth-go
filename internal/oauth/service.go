@@ -192,6 +192,8 @@ type StartResult struct {
 type CallbackResult struct {
 	SessionToken string
 	ReturnTo     string
+	// SecondFactorRequired is set when SessionToken is pending_2fa and TOTP must be verified.
+	SecondFactorRequired bool
 }
 
 // Service owns the OAuth start/callback state machine.
@@ -209,6 +211,7 @@ type Service struct {
 	onOAuthConflict func(ctx context.Context, p ConflictPayload) (string, error) // may be nil
 	flight          flightGroup                                                  // single-flight for ProviderToken refreshes
 	reserved        func(ctx context.Context, email string) (bool, error)
+	proof           func(ctx context.Context, userID models.ULID) error
 }
 
 // SetReserved refuses to create an account for an address held back for a pending email change undo.
@@ -522,6 +525,22 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 		expiresAt = &e
 	}
 
+	// Read before the mailbox proof, which may unlink the provider.
+	var prevRefreshEnc []byte
+	if prev, perr := s.storage.OAuthAccountByProviderUserID(ctx, providerName, pu.ID); perr == nil && prev != nil && prev.UserID == resolved.ID {
+		prevRefreshEnc = prev.RefreshTokenEnc
+	}
+	// Before the conflict hook: the provider has proven the address, so nothing set
+	// earlier on a never verified account may survive a link made by the host.
+	if s.proof != nil && branch != brandNewUser && resolved.EmailVerifiedAt == nil &&
+		pu.EmailVerified && strings.EqualFold(pu.Email, resolved.Email) {
+		if err := s.proof(ctx, resolved.ID); err != nil {
+			return CallbackResult{}, nil, false, err
+		}
+		verifiedAt := time.Now()
+		resolved.EmailVerifiedAt = &verifiedAt
+	}
+
 	// When the user was found by email match (not by provider ID), the incoming
 	// provider is not yet linked. If a hook is configured, pause the flow so
 	// the consumer can verify ownership before linking.
@@ -548,9 +567,7 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 	// Providers such as Google send the refresh token only on the first
 	// consent. Keep the stored one when this login did not bring a new one.
 	if len(refreshEnc) == 0 {
-		if prev, perr := s.storage.OAuthAccountByProviderUserID(ctx, providerName, pu.ID); perr == nil && prev != nil && prev.UserID == resolved.ID {
-			refreshEnc = prev.RefreshTokenEnc
-		}
+		refreshEnc = prevRefreshEnc
 	}
 
 	now := time.Now()
@@ -582,6 +599,12 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 	})
 	slog.Info("theauth: oauth signin", "provider", providerName, "user_id", resolved.ID.String())
 	return CallbackResult{SessionToken: sessToken, ReturnTo: st.ReturnTo}, resolved, branch == brandNewUser, nil
+}
+
+// SetMailboxProof runs when a verified provider address matches an unverified account. Call before
+// the service handles requests.
+func (s *Service) SetMailboxProof(fn func(ctx context.Context, userID models.ULID) error) {
+	s.proof = fn
 }
 
 // findOrCreateUser implements the three-branch resolution: (1) existing

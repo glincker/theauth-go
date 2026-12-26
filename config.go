@@ -168,6 +168,11 @@ type SAMLConfig struct {
 	// AllowedRelayStates lists extra post-login destinations accepted as RelayState (exact URLs or "/" prefixes
 	// ending in "*"); any other value falls back to PostLoginRedirect.
 	AllowedRelayStates []string
+
+	// DisableBrowserBinding drops the cookie that ties an SP-initiated login to the browser that
+	// started it. Needed when the login is started with BeginSAMLLogin instead of the mounted login
+	// route. Experimental: may change in a minor release.
+	DisableBrowserBinding bool
 }
 
 // SCIMConfig wires the SCIM 2.0 endpoint behavior.
@@ -286,6 +291,8 @@ type LifecycleHooks struct {
 	OnAccountDeleted func(ctx context.Context, user *User) error
 	// OnOAuthConflict fires when a sign-in email matches a user registered via another provider. It must return
 	// a redirect URL for a short-lived verification challenge; nil silently links the providers.
+	// On a never verified account, earlier credentials are removed before the hook runs, so do not
+	// ask for the existing password there.
 	OnOAuthConflict func(ctx context.Context, p OAuthConflictPayload) (redirectURL string, err error)
 
 	// OnHookError, when set, receives the hook name and error whenever an observe-only hook fails or panics. It

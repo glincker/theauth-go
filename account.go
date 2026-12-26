@@ -252,6 +252,12 @@ func (h emailChangeHost) RequirePasswordReset(ctx context.Context, userID ULID) 
 	}
 	return h.a.SetMustChangePassword(ctx, userID, true)
 }
+func (h emailChangeHost) HoldsAccount(ctx context.Context, userID ULID) bool {
+	return h.a.keepUnproven || mailboxHost(h).HoldsAccount(ctx, userID)
+}
+func (h emailChangeHost) RemoveUnprovenCredentials(ctx context.Context, userID ULID) error {
+	return mailboxHost(h).RemoveCredentials(ctx, userID)
+}
 func (h emailChangeHost) EndRememberedDevices(ctx context.Context, userID ULID, reason string) error {
 	return h.a.endFamiliesForUser(ctx, userID, reason)
 }

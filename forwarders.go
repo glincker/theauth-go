@@ -234,9 +234,12 @@ func (a *TheAuth) consumeMagicLink(ctx context.Context, token string) (sessionTo
 		a.fireOnSignup(ctx, user, SignupMethodMagicLink)
 	}
 	sess := a.sessionFromToken(ctx, sessionToken)
-	a.noticeSignin(ctx, user.ID, sess, created)
-	if sess != nil {
-		a.fireOnSignin(ctx, user, sess)
+	// A pending_2fa step is not a sign-in yet; VerifyTOTP reports it when it completes.
+	if sess == nil || sess.AuthLevel != AuthLevelPending2FA {
+		a.noticeSignin(ctx, user.ID, sess, created)
+		if sess != nil {
+			a.fireOnSignin(ctx, user, sess)
+		}
 	}
 	return sessionToken, user, nil
 }
@@ -861,6 +864,10 @@ func (a *TheAuth) callbackOAuth(ctx context.Context, providerName, code, state, 
 		a.fireOnSignup(ctx, user, SignupMethodOAuth)
 	}
 	sess := a.sessionFromToken(ctx, sessionToken)
+	if sess != nil && sess.AuthLevel == AuthLevelPending2FA {
+		res.SecondFactorRequired = true
+		return res, user, nil
+	}
 	a.noticeSignin(ctx, user.ID, sess, created)
 	if sess != nil {
 		a.fireOnSignin(ctx, user, sess)
@@ -1003,7 +1010,7 @@ func (a *TheAuth) OAuthStart(r *http.Request, provider, returnTo string) (OAuthS
 // same hooks as the built-in callback; the caller sets the session cookie from SessionToken and
 // clears the binding cookie.
 func (a *TheAuth) OAuthCallback(r *http.Request, provider, code, state, binding string) (OAuthCallbackResult, *User, error) {
-	return a.callbackOAuth(r.Context(), provider, code, state, binding, r.UserAgent(), a.clientIPOf(r))
+	return a.callbackOAuth(a.signinCookies(r), provider, code, state, binding, r.UserAgent(), a.clientIPOf(r))
 }
 
 // CreateRegistrationToken mints an initial access token for POST /oauth/register. The plaintext is

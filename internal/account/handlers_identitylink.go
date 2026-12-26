@@ -174,6 +174,8 @@ func (h *Handler) handleMerge(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SecondaryUserID string `json:"secondaryUserId"`
 		Reason          string `json:"reason,omitempty"`
+		// SecondarySessionToken proves the caller controls the account being merged.
+		SecondarySessionToken string `json:"secondarySessionToken,omitempty"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil || body.SecondaryUserID == "" {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "secondaryUserId required", "")
@@ -196,7 +198,7 @@ func (h *Handler) handleMerge(w http.ResponseWriter, r *http.Request) {
 		r.Context(),
 		sessToken,
 		secondaryID,
-		identitylink.MergeInput{AuditReason: body.Reason},
+		identitylink.MergeInput{AuditReason: body.Reason, SecondarySessionToken: body.SecondarySessionToken},
 	); err != nil {
 		if errors.Is(err, models.ErrStepUpRequired) {
 			admin.Write(w, http.StatusForbidden, models.CodeStepUpRequired, err.Error(), "")

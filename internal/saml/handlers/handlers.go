@@ -53,6 +53,7 @@ type Handler struct {
 	connSvc     ConnectionService
 	roleCheck   RoleChecker
 	userFromCtx UserFromCtx
+	unbound     bool
 }
 
 // New constructs a Handler. postLoginRedirect is the URL the browser
@@ -98,7 +99,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relay := h.safeRelay(r.URL.Query().Get("RelayState"))
-	redirect, err := h.svc.BeginLogin(r.Context(), id, relay)
+	redirect, err := h.svc.BeginLogin(h.bindBrowser(w, r), id, relay)
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, "saml login failed")
 		return
@@ -121,7 +122,7 @@ func (h *Handler) handleACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relayState := r.FormValue("RelayState")
-	token, err := h.svc.FinishLogin(r.Context(), id, samlResponse, r.UserAgent(), clientIP(r))
+	token, err := h.svc.FinishLogin(h.bindBrowser(w, r), id, samlResponse, r.UserAgent(), clientIP(r))
 	if err != nil {
 		switch {
 		case errors.Is(err, saml.ErrSAMLUnsignedAssertion), errors.Is(err, saml.ErrSAMLMissingEmail),

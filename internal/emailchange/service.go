@@ -125,6 +125,10 @@ type Host interface {
 	CheckCredential(ctx context.Context, credentialID string) (ok bool, err error)
 	// CheckSignin applies the account state gate, nil when it is off.
 	CheckSignin(ctx context.Context, userID models.ULID) error
+	// HoldsAccount reports whether the request carries a full session of userID.
+	HoldsAccount(ctx context.Context, userID models.ULID) bool
+	// RemoveUnprovenCredentials drops the sign-in methods of a never verified account.
+	RemoveUnprovenCredentials(ctx context.Context, userID models.ULID) error
 	// RequirePasswordReset marks the account, a no-op without account state.
 	RequirePasswordReset(ctx context.Context, userID models.ULID) error
 	EndRememberedDevices(ctx context.Context, userID models.ULID, reason string) error
@@ -584,10 +588,18 @@ func (x *Service) Confirm(ctx context.Context, token string) (Result, error) {
 	if !free {
 		return res, invalid()
 	}
+	// Asked before the sessions end. Confirming the new address must not adopt what someone else set
+	// up on a never verified account.
+	drop := user.EmailVerifiedAt == nil && !x.host.HoldsAccount(ctx, user.ID)
 	// Revoking before the write means the address never moves beside sessions that survived. A
 	// failure after the requesting session ended means asking for a new link.
 	if err := x.endAll(ctx, user.ID); err != nil {
 		return res, err
+	}
+	if drop {
+		if err := x.host.RemoveUnprovenCredentials(ctx, user.ID); err != nil {
+			return res, fmt.Errorf("theauth: email change: remove credentials: %w", err)
+		}
 	}
 	now := x.host.Now()
 	var undo *models.EmailChange

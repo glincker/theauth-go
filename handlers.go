@@ -15,6 +15,7 @@ import (
 	internalas "github.com/glincker/theauth-go/v2/internal/as"
 	ashandlers "github.com/glincker/theauth-go/v2/internal/as/handlers"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
+	"github.com/glincker/theauth-go/v2/internal/mailboxclaim"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	internaloauth "github.com/glincker/theauth-go/v2/internal/oauth"
 	oauthhandlers "github.com/glincker/theauth-go/v2/internal/oauth/handlers"
@@ -29,7 +30,8 @@ import (
 // Mount wires TheAuth's HTTP routes onto the supplied chi router under /auth.
 //
 // POST /auth/magic-link - request a magic link
-// GET /auth/magic-link/verify - consume a magic link, set session cookie
+// GET /auth/magic-link/verify - consume a magic link, set session cookie (or ask first)
+// POST /auth/magic-link/verify - confirm a link that removes earlier credentials
 // POST /auth/email-password/signup - create user with email + password (rate-limited)
 // POST /auth/email-password/signin - sign in with email + password (rate-limited)
 // POST /auth/email-password/forgot - request a password reset link (rate-limited)
@@ -49,7 +51,7 @@ func (a *TheAuth) Mount(r chi.Router) {
 		if a.admission != nil {
 			r.Use(a.Admission(*a.admission))
 		}
-		r.Use(a.securityMiddleware, a.auditContextMiddleware)
+		r.Use(a.securityMiddleware, a.auditContextMiddleware, a.mailboxHolderContext)
 		a.mountRoutes(r)
 		a.mountAccountDelete(r)
 	})
@@ -70,6 +72,7 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 			// Captcha runs before the email budget, so unsolved requests cannot use it up.
 			r.With(ipLimit, a.requireCaptcha(CaptchaMagicLink), emailLimit).Post("/magic-link", a.handleMagicLinkRequest)
 			r.Get("/magic-link/verify", a.handleMagicLinkVerify)
+			r.With(ipLimit).Post("/magic-link/verify", a.handleMagicLinkConfirm)
 		})
 		if a.bootstrap != nil {
 			r.Get("/bootstrap/status", a.handleBootstrapStatus)
@@ -177,6 +180,25 @@ func (a *TheAuth) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) 
 		httpx.Error(w, http.StatusBadRequest, "missing token")
 		return
 	}
+	if a.magicLinkWouldRemove(r.Context(), token) {
+		mailboxclaim.WriteConfirmPage(w, token)
+		return
+	}
+	a.signInWithMagicLink(w, r, token)
+}
+
+// handleMagicLinkConfirm is the post of the confirm page.
+func (a *TheAuth) handleMagicLinkConfirm(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<14)
+	token := r.PostFormValue("token")
+	if token == "" {
+		httpx.Error(w, http.StatusBadRequest, "missing token")
+		return
+	}
+	a.signInWithMagicLink(w, r, token)
+}
+
+func (a *TheAuth) signInWithMagicLink(w http.ResponseWriter, r *http.Request, token string) {
 	sessToken, _, err := a.consumeMagicLink(r.Context(), token)
 	if err != nil {
 		errToHTTP(w, err)
@@ -184,6 +206,10 @@ func (a *TheAuth) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) 
 	}
 	a.setSessionCookie(w, sessToken)
 	w.WriteHeader(http.StatusOK)
+	if sess := a.sessionFromToken(r.Context(), sessToken); sess != nil && sess.AuthLevel == AuthLevelPending2FA {
+		_, _ = w.Write([]byte(`{"step":"totp_required"}`))
+		return
+	}
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
