@@ -528,7 +528,14 @@ func (a *TheAuth) newSAMLHandler() *samlhandlers.Handler {
 
 // mountSAML wires the public SAML SP-flow endpoints (login, ACS, metadata).
 func (a *TheAuth) mountSAML(r chi.Router) {
-	a.newSAMLHandler().Mount(r)
+	perMinute := a.samlCfg.LoginRateLimitPerMinute
+	if perMinute <= 0 {
+		perMinute = defaultSAMLLoginPerMinute
+	}
+	// Two limiters, so ACS posts from a busy network do not use up the login budget, or the reverse.
+	a.newSAMLHandler().Mount(r,
+		[]func(http.Handler) http.Handler{a.RateLimitByIP(perMinute)},
+		[]func(http.Handler) http.Handler{a.RateLimitByIP(perMinute)})
 }
 
 // mountSAMLConnectionCRUD mounts the per-org connection CRUD endpoints under

@@ -123,6 +123,8 @@ func (s *Service) ExchangeAuthorizationCode(ctx context.Context, req TokenReques
 	if err != nil {
 		return TokenResponse{}, err
 	}
+	// client_id is optional with a client assertion, and the DPoP requirement is keyed on it.
+	req.ClientID = client.ClientID
 	jkt, err := s.dpopThumbprintForRequest(req)
 	if err != nil {
 		return TokenResponse{}, err
@@ -197,6 +199,7 @@ func (s *Service) RefreshAccessToken(ctx context.Context, req TokenRequest) (res
 	// RFC 9449 section 8: a refresh token of a DPoP-bound grant stays bound to its key. The proof is
 	// verified before the token is consumed, so a bad proof does not burn it, and the token is never
 	// downgraded to Bearer.
+	req.ClientID = client.ClientID
 	jkt, err := s.dpopThumbprintForRequest(req)
 	if err != nil {
 		return TokenResponse{}, err
@@ -280,6 +283,10 @@ type mintInput struct {
 // mintAccessAndRefresh signs a fresh access token and stores a hashed refresh token in the same
 // rotation family.
 func (s *Service) mintAccessAndRefresh(ctx context.Context, in mintInput) (TokenResponse, error) {
+	// Before the parent token is claimed, so a refusal does not burn it.
+	if err := s.checkUserEnabled(ctx, in.UserID); err != nil {
+		return TokenResponse{}, err
+	}
 	now := time.Now().UTC()
 	accessExp := now.Add(s.Cfg.AccessTokenTTL)
 	if !in.GrantExpiry.IsZero() && in.GrantExpiry.Before(accessExp) {

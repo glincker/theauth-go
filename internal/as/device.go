@@ -462,6 +462,8 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 	}
 	// The DPoP proof is verified before the single-use record is spent, so a bad proof does not burn
 	// an approval.
+	// The DPoP requirement is keyed on the stored client id, not the spelling the caller sent.
+	req.ClientID = client.ClientID
 	jkt, err := s.dpopThumbprintForRequest(req.TokenRequest)
 	if err != nil {
 		return TokenResponse{}, err

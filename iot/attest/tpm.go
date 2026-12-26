@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 )
 
 var (
@@ -153,7 +155,11 @@ type tpmKey struct {
 
 func (p *tpmPublic) verificationKey(sig *tpmSignature) (*tpmKey, error) {
 	if p.isRSA {
-		return &tpmKey{rsa: &rsa.PublicKey{N: bigOf(p.rsaN), E: int(p.rsaE)}}, nil
+		key := &rsa.PublicKey{N: bigOf(p.rsaN), E: int(p.rsaE)}
+		if rsakey.Check(key) != nil {
+			return nil, reasonErr("RSA attestation key size is not accepted")
+		}
+		return &tpmKey{rsa: key}, nil
 	}
 	if sig.alg == tpmAlgECDSA {
 		size := curveSize(p.curve)

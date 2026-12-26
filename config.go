@@ -173,7 +173,15 @@ type SAMLConfig struct {
 	// started it. Needed when the login is started with BeginSAMLLogin instead of the mounted login
 	// route. Experimental: may change in a minor release.
 	DisableBrowserBinding bool
+
+	// LoginRateLimitPerMinute caps SP-initiated login starts and, counted separately, ACS posts per source
+	// IP (default 120 each). Neither uses Config.RateLimitPerIP; the metadata route is not rate limited.
+	// Experimental: may change in a minor release.
+	LoginRateLimitPerMinute int
 }
+
+// defaultSAMLLoginPerMinute leaves room for many users behind one address.
+const defaultSAMLLoginPerMinute = 120
 
 // SCIMConfig wires the SCIM 2.0 endpoint behavior.
 type SCIMConfig struct {

@@ -32,6 +32,12 @@ type ClientCompat struct {
 	// RFC 8252 section 8.3 warns that the name may resolve off loopback.
 	LoopbackAllowLocalhost bool
 
+	// AllowScopesOutsideRegistration lets the authorization endpoint and PAR grant catalog scopes a
+	// client did not register. Off by default. Device and CIBA requests always enforce the list.
+	//
+	// Experimental: may change before it is declared stable.
+	AllowScopesOutsideRegistration bool
+
 	// PathAudience lets a requested resource be a sub-path of a configured one, on a "/" boundary. The
 	// issued aud is always the configured identifier, never the sub-path.
 	PathAudience bool
@@ -158,6 +164,21 @@ func (s *Service) narrowResourceScopes(requested []string, resource models.Prote
 		return nil, models.ErrOAuthInvalidScope
 	}
 	return out, nil
+}
+
+// checkRegisteredScopes refuses scopes a client did not register. OIDC identity scopes are exempt,
+// as they are under DropUnknownScopes.
+func (s *Service) checkRegisteredScopes(client *models.OAuthClient, scope []string) error {
+	if s.Cfg.ClientCompat.AllowScopesOutsideRegistration {
+		return nil
+	}
+	if s.OIDCEnabled() {
+		_, scope = splitOIDCScopes(scope)
+	}
+	if !registeredScopesAllow(client, scope) {
+		return models.ErrOAuthInvalidScope
+	}
+	return nil
 }
 
 // narrowRefreshScopes returns the scope a refresh is granted. Scopes outside the original grant are

@@ -85,6 +85,11 @@ func (s *Service) RegisterClient(ctx context.Context, req ClientRegistrationRequ
 	if req.RequirePushedAuthorizationRequests && !s.IsPAREnabled() {
 		return models.RegisteredClient{}, wrapInvalidReg("pushed authorization requests are not enabled")
 	}
+	if len(req.Jwks) > 0 {
+		if err := checkRegisteredJWKS(req.Jwks); err != nil {
+			return models.RegisteredClient{}, err
+		}
+	}
 	clientID := dcrClientIDPrefix + ulid.New().String()
 	now := time.Now().UTC()
 	client := models.OAuthClient{

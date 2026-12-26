@@ -21,6 +21,9 @@ func TestIsBlockedIP(t *testing.T) {
 		want bool
 	}{
 		{"loopback v4", "127.0.0.1", true},
+		{"site-local v6", "fec0::1", true},
+		{"local-use NAT64", "64:ff9b:1::a00:1", true},
+		{"teredo", "2001:0:4136:e378::1", true},
 		{"loopback v6", "::1", true},
 		{"private 10/8", "10.1.2.3", true},
 		{"private 172.16/12", "172.16.0.1", true},

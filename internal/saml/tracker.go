@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -54,14 +56,33 @@ type memEntry struct {
 type MemoryTracker struct {
 	mu        sync.Mutex
 	requests  map[string]memEntry
+	byConn    map[string]map[string]struct{}
 	assertion map[string]time.Time
 	now       func() time.Time
+	fullSweep time.Time
+}
+
+const (
+	// defaultMaxPending bounds login starts awaiting a response, which anyone can create.
+	defaultMaxPending = 10_000
+	maxPendingEnv     = "THEAUTH_SAML_MAX_PENDING"
+	// The per-connection share keeps one connection from filling the whole map.
+	defaultMaxPendingPerConnection = 2_500
+	maxPendingPerConnectionEnv     = "THEAUTH_SAML_MAX_PENDING_PER_CONNECTION"
+)
+
+func envLimit(name string, fallback int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n > 0 {
+		return n
+	}
+	return fallback
 }
 
 // NewMemoryTracker returns an empty in-process tracker.
 func NewMemoryTracker() *MemoryTracker {
 	return &MemoryTracker{
 		requests:  map[string]memEntry{},
+		byConn:    map[string]map[string]struct{}{},
 		assertion: map[string]time.Time{},
 		now:       time.Now,
 	}
@@ -71,12 +92,64 @@ func NewMemoryTracker() *MemoryTracker {
 func (m *MemoryTracker) Issue(_ context.Context, connectionID, requestID, relayState string, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.remove(requestID)
+	m.makeRoom(connectionID)
 	m.requests[requestID] = memEntry{
 		connectionID: connectionID,
 		relayDigest:  digest(relayState),
 		deadline:     m.now().Add(ttl),
 	}
+	if m.byConn[connectionID] == nil {
+		m.byConn[connectionID] = map[string]struct{}{}
+	}
+	m.byConn[connectionID][requestID] = struct{}{}
 	return nil
+}
+
+// makeRoom evicts one pending request when a cap is reached, so new logins are still accepted.
+func (m *MemoryTracker) makeRoom(connectionID string) {
+	perConn := envLimit(maxPendingPerConnectionEnv, defaultMaxPendingPerConnection)
+	limit := envLimit(maxPendingEnv, defaultMaxPending)
+	if len(m.byConn[connectionID]) < perConn && len(m.requests) < limit {
+		return
+	}
+	// Sweep at most once a second so a full map does not cost a scan per request.
+	if now := m.now(); now.Sub(m.fullSweep) >= time.Second {
+		m.fullSweep = now
+		m.dropExpired(now)
+	}
+	if len(m.byConn[connectionID]) >= perConn {
+		for id := range m.byConn[connectionID] {
+			m.remove(id)
+			break
+		}
+	}
+	if len(m.requests) >= limit {
+		for id := range m.requests {
+			m.remove(id)
+			break
+		}
+	}
+}
+
+func (m *MemoryTracker) remove(requestID string) {
+	e, ok := m.requests[requestID]
+	if !ok {
+		return
+	}
+	delete(m.requests, requestID)
+	delete(m.byConn[e.connectionID], requestID)
+	if len(m.byConn[e.connectionID]) == 0 {
+		delete(m.byConn, e.connectionID)
+	}
+}
+
+func (m *MemoryTracker) dropExpired(now time.Time) {
+	for id, e := range m.requests {
+		if now.After(e.deadline) {
+			m.remove(id)
+		}
+	}
 }
 
 // Consume implements RequestTracker.
@@ -88,14 +161,14 @@ func (m *MemoryTracker) Consume(_ context.Context, connectionID, requestID, rela
 		return false, nil
 	}
 	if m.now().After(e.deadline) {
-		delete(m.requests, requestID)
+		m.remove(requestID)
 		return false, nil
 	}
 	if e.connectionID != connectionID || (relayState != "" && e.relayDigest != digest(relayState)) {
 		// A mismatch must not burn the legitimate request.
 		return false, nil
 	}
-	delete(m.requests, requestID)
+	m.remove(requestID)
 	return true, nil
 }
 
@@ -116,11 +189,7 @@ func (m *MemoryTracker) SeenAssertion(_ context.Context, connectionID, assertion
 func (m *MemoryTracker) Sweep(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for k, e := range m.requests {
-		if now.After(e.deadline) {
-			delete(m.requests, k)
-		}
-	}
+	m.dropExpired(now)
 	for k, dl := range m.assertion {
 		if now.After(dl) {
 			delete(m.assertion, k)

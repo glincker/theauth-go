@@ -8,6 +8,20 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ### Changed behavior (read before upgrading)
 
+- SCIM answers `403` to a profile change (name or external id) for a user shared between organizations.
+- SAML login and the ACS each have their own per IP limit (`SAMLConfig.LoginRateLimitPerMinute`, default 120 for each). Neither they nor the metadata route use `Config.RateLimitPerIP`.
+- A full in-memory SAML request tracker evicts an older pending request and accepts the new one.
+- RSA keys outside 2048 to `THEAUTH_RSA_MAX_BITS` (default 8192) are refused for passkeys, SPIFFE certificate chains and SAML IdP certificates. A SAML connection with an unreadable certificate can no longer be saved. Existing SAML IdP certificates, passkeys, DPoP keys and client keys outside that range stop working on upgrade.
+- The JWKS of a client or of a trusted JWT issuer may hold at most 20 keys (`THEAUTH_JWKS_MAX_KEYS`). A larger set is refused as a whole.
+- `/oauth/authorize` and PAR now return `invalid_scope` when a client asks for a scope it did not register. Before upgrading, check that each client's stored `scope` lists what it requests. Clients with no stored scope are unaffected, and the OIDC scopes `openid`, `profile` and `email` are exempt. `ClientCompat.AllowScopesOutsideRegistration` restores the previous behavior. Refresh tokens issued earlier keep their granted scope. A CIMD client takes its scope from its metadata document, so only the global opt-out applies to it, and a client that asks for more scope incrementally needs that scope registered first.
+- A client registered with a scoped registration token and no `scope` field is stored with the token's scopes. Clients registered that way earlier have no stored scope and stay unrestricted, so review them.
+- A disabled user gets no new tokens from the authorization code, refresh, device, CIBA or jwt-bearer grants, and the user's API tokens, including one from a pending device login, stop working.
+- Agents owned by a disabled user get no tokens from any grant, and tokens naming them, as subject or actor, introspect as inactive. Organization-owned agents are not affected.
+- With `Config.ConnectedApps`, `DisableUser` also revokes every connected app, so users consent again after `EnableUser`. Without it, OAuth refresh tokens work again after `EnableUser`.
+- ID-JAG issuance to an agent client requires a live agent and passes its mint policy and rate limit.
+- A session from a session link no longer counts as recent authentication, so it needs a step-up where one is required.
+- ID-JAG issuance refuses a delegated subject token (one with `act` or `delegation_grant_id`) and a disabled or missing user.
+- Clients in `DPoP.RequireDPoPForClients` must send a proof on the client credentials and jwt-bearer grants, and receive DPoP-bound tokens there.
 - SAML connections refuse IdP-initiated sign-in unless `AllowIDPInitiated` is set. Existing connections are off after the migration (SQLite 0048, Postgres 0051, MySQL 0052). If your users start from the identity provider's dashboard, enable it per connection. The connection update replaces the whole record, so send `allowIdpInitiated` on every update. Custom stores must persist the field before it can be enabled.
 - An email asserted by a SAML IdP or a SCIM token is marked verified only when a connection of that organization holds a verified SSO domain claim on it (`Config.SSODomains`). A SCIM email change follows the same rule, and a custom store needs `UserEmailVerificationStorage` before SCIM can move a verified account to an unproven address. Existing accounts are not rewritten.
 - While `Config.SAML` or `Config.SCIM` is set, social sign-in no longer links by email into an account whose address was never verified. A magic link verifies it. `Config.TrustAssertedEmails` restores the previous behavior for this and the item above.
@@ -26,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ### Added
 
+- `Config.RequireRecentAuthForFactorChanges` (experimental, off by default) requires recent authentication to enroll or disable TOTP, regenerate recovery codes, and register or delete a passkey.
 - `theauth-go init` takes `--storage sqlite` and `--framework stdlib|chi|gin|echo|fiber`. Every scaffold guards `GET /me`, and the printed `go get` line pins versions that build together.
 - `skills/theauth-go/SKILL.md`, a copy of `llms.txt` for agent tools, and `context7.json`.
 

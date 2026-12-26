@@ -242,6 +242,9 @@ func (s *Service) PollBackchannelToken(ctx context.Context, req CIBATokenRequest
 		if err := s.checkBackchannelGrant(ctx, row); err != nil {
 			return TokenResponse{}, err
 		}
+		if err := s.checkUserEnabled(ctx, row.UserID); err != nil {
+			return TokenResponse{}, err
+		}
 		// Only the winner of the approved to consumed transition gets tokens. Every other poll,
 		// concurrent or later, gets invalid_grant.
 		won, ok, err := redeemBackchannel(ctx, cibaStore, req.AuthReqID, now)

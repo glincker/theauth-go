@@ -63,7 +63,12 @@ type Handler struct {
 	cookie      CookieConfig
 	userFromCtx func(r *http.Request) (*models.User, bool)
 	clientIP    func(*http.Request) string
+	// factorAuth, when set, replaces requireAuth on routes that change a factor.
+	factorAuth func(http.Handler) http.Handler
 }
+
+// SetFactorChangeAuth installs a stricter auth middleware for enroll, delete and recovery codes.
+func (h *Handler) SetFactorChangeAuth(mw func(http.Handler) http.Handler) { h.factorAuth = mw }
 
 // New constructs a Handler. userFromCtx is invoked on requests that
 // run through RequireAuth (enroll/begin, enroll/finish, delete) to
@@ -93,14 +98,18 @@ func (h *Handler) ipOf(r *http.Request) string {
 // delete), and the requirePendingOrFull middleware (for verify/
 // recovery) so all auth + rate-limit state stays owned by root.
 func (h *Handler) Mount(r chi.Router, ipLimit, requireAuth, requirePendingOrFull func(http.Handler) http.Handler) {
+	factorAuth := requireAuth
+	if h.factorAuth != nil {
+		factorAuth = h.factorAuth
+	}
 	r.Route("/totp", func(r chi.Router) {
-		r.With(ipLimit, requireAuth).Post("/enroll/begin", h.handleEnrollBegin)
-		r.With(ipLimit, requireAuth).Post("/enroll/finish", h.handleEnrollFinish)
+		r.With(ipLimit, factorAuth).Post("/enroll/begin", h.handleEnrollBegin)
+		r.With(ipLimit, factorAuth).Post("/enroll/finish", h.handleEnrollFinish)
 		r.With(ipLimit, requirePendingOrFull).Post("/verify", h.handleVerify)
 		r.With(ipLimit, requirePendingOrFull).Post("/recovery", h.handleRecovery)
-		r.With(requireAuth).Delete("/", h.handleDelete)
+		r.With(factorAuth).Delete("/", h.handleDelete)
 		r.With(requireAuth).Get("/", h.handleStatus)
-		r.With(ipLimit, requireAuth).Post("/recovery-codes", h.handleRegenerate)
+		r.With(ipLimit, factorAuth).Post("/recovery-codes", h.handleRegenerate)
 	})
 }
 

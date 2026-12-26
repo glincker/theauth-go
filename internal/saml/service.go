@@ -21,6 +21,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/models"
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 )
 
@@ -981,6 +982,11 @@ func parseIdPCert(pemText string) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if k, ok := c.PublicKey.(*rsa.PublicKey); ok {
+		if err := rsakey.Check(k); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
@@ -993,6 +999,9 @@ func validateInput(in *SAMLConnectionInput) error {
 	}
 	if in.IdPEntityID == "" || in.IdPSSOURL == "" || in.IdPX509Cert == "" {
 		return errors.New("theauth: SAML connection requires idP entity id, sso url, and x509 cert")
+	}
+	if _, err := parseIdPCert(in.IdPX509Cert); err != nil {
+		return fmt.Errorf("theauth: SAML idP x509 cert invalid: %w", err)
 	}
 	if _, err := url.Parse(in.IdPSSOURL); err != nil {
 		return fmt.Errorf("theauth: SAML idP sso url invalid: %w", err)

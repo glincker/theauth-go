@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/glincker/theauth-go/v2/internal/jwt"
 	"github.com/glincker/theauth-go/v2/internal/models"
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 )
 
@@ -220,6 +222,7 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	// another client's name. The stored spelling keeps the revocation watermark matching. ID-JAG
 	// authenticates below.
 	var presented *models.OAuthClient
+	var jkt string
 	if header.Typ != jwt.TypeIDJAG && (req.ClientID != "" || req.ClientSecret != "" || req.ClientAssertion != "") {
 		client, err := s.AuthenticateClientFromRequest(ctx, req, s.tokenEndpointURL())
 		if err != nil {
@@ -230,6 +233,9 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 		}
 		req.ClientID = client.ClientID
 		presented = client
+		if jkt, err = s.requiredDPoPThumbprint(client.ClientID, req); err != nil {
+			return TokenResponse{}, err
+		}
 	}
 	// ID-JAG always authenticates its client. A public client proves nothing, so it does not count.
 	if issuer.RequireClient && header.Typ != jwt.TypeIDJAG {
@@ -301,6 +307,9 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 		if req.ClientID, grantScope, err = s.vetIDJAGRedemption(ctx, req, claims.raw); err != nil {
 			return TokenResponse{}, err
 		}
+		if jkt, err = s.requiredDPoPThumbprint(req.ClientID, req); err != nil {
+			return TokenResponse{}, err
+		}
 	}
 	if len(grantScope) > 0 {
 		res, _, rerr := s.resolveResource(audience)
@@ -310,6 +319,9 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 		if grantScope, err = s.narrowScopes(grantScope, res, nil); err != nil {
 			return TokenResponse{}, err
 		}
+	}
+	if err := s.checkUserEnabled(ctx, &userID); err != nil {
+		return TokenResponse{}, err
 	}
 	assertionGrant := func() error {
 		return s.checkGrant(ctx, &userID, req.ClientID, tokenIssuedAt(claims.Jti, claims.Iat), models.ErrOAuthInvalidGrant)
@@ -326,9 +338,17 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	var gated models.AgentMintResult
 	var agentExp time.Time
 	if req.ClientID != "" {
-		if ag, lerr := s.Storage.AgentByClientID(ctx, req.ClientID); lerr == nil && ag != nil {
+		// Only "no agent" skips the checks: a failed lookup must not mint ungated.
+		ag, lerr := s.Storage.AgentByClientID(ctx, req.ClientID)
+		switch {
+		case errors.Is(lerr, models.ErrStorageNotFound), errors.Is(lerr, models.ErrAgentNotFound):
+			ag = nil
+		case lerr != nil:
+			return TokenResponse{}, fmt.Errorf("load client agent: %w", lerr)
+		}
+		if ag != nil {
 			// An expired agent mints nothing, and its tokens never outlive it.
-			if aerr := agentLiveErr(ag, s.now()); aerr != nil {
+			if aerr := s.checkAgentUsable(ctx, ag, s.now()); aerr != nil {
 				return TokenResponse{}, aerr
 			}
 			agentExp = agentExpiryBound(ag)
@@ -367,6 +387,14 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 		accessClaims.Extra = map[string]any{"agent_policy": c}
 	}
 	addAgentPolicy(nil, bearerMeta, gated)
+	tokenType := "Bearer"
+	if jkt != "" {
+		if accessClaims.Extra == nil {
+			accessClaims.Extra = map[string]any{}
+		}
+		accessClaims.Extra["cnf"] = map[string]string{"jkt": jkt}
+		tokenType = "DPoP"
+	}
 	if herr := s.applyOnTokenIssued(ctx, &accessClaims); herr != nil {
 		return TokenResponse{}, herr
 	}
@@ -381,7 +409,7 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	s.Audit.EmitAudit(ctx, "jwt_bearer.token_minted", models.TargetRef{Type: "user", ID: userID.String()}, bearerMeta)
 	return TokenResponse{
 		AccessToken: access,
-		TokenType:   "Bearer",
+		TokenType:   tokenType,
 		ExpiresIn:   int(bearerExp.Sub(now).Seconds()),
 		Scope:       scopeJoin(grantScope),
 	}, nil
@@ -437,6 +465,21 @@ func (s *Service) findTrustedIssuer(issuer string) (TrustedJWTIssuer, bool) {
 	return TrustedJWTIssuer{}, false
 }
 
+const (
+	// defaultMaxJWKSKeys bounds how many keys one signature may be tried against.
+	defaultMaxJWKSKeys = 20
+	maxJWKSKeysEnv     = "THEAUTH_JWKS_MAX_KEYS"
+)
+
+func maxJWKSKeys() int {
+	if n, err := strconv.Atoi(os.Getenv(maxJWKSKeysEnv)); err == nil && n > 0 {
+		return n
+	}
+	return defaultMaxJWKSKeys
+}
+
+var errTooManyJWKSKeys = errors.New("jwks has too many keys")
+
 type jwksEntry struct {
 	Kid string
 	Alg string
@@ -459,6 +502,38 @@ func (s *Service) trustedIssuerJWKS(issuer TrustedJWTIssuer) ([]jwksEntry, error
 	return s.jwks.Fetch(context.Background(), issuer.JWKSURL)
 }
 
+// checkRegisteredJWKS refuses an inline jwks that is not a key set or holds an RSA key outside the
+// accepted size, so it is rejected at registration and not on every later request.
+func checkRegisteredJWKS(data []byte) error {
+	var doc struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			N   string `json:"n"`
+			E   string `json:"e"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return wrapInvalidReg("jwks is not a key set")
+	}
+	if len(doc.Keys) > maxJWKSKeys() {
+		return wrapInvalidReg("jwks has too many keys")
+	}
+	for _, k := range doc.Keys {
+		if k.Kty != "RSA" {
+			continue
+		}
+		n, nerr := base64.RawURLEncoding.DecodeString(k.N)
+		e, eerr := base64.RawURLEncoding.DecodeString(k.E)
+		if nerr != nil || eerr != nil {
+			return wrapInvalidReg("jwks RSA key is not base64url")
+		}
+		if _, err := rsakey.New(n, e); err != nil {
+			return wrapInvalidReg("jwks: " + err.Error())
+		}
+	}
+	return nil
+}
+
 // parseJWKSBytes parses a JWKS document. Keys with use "sig" or no use are kept; encryption keys are skipped.
 func parseJWKSBytes(data []byte) ([]jwksEntry, error) {
 	var doc struct {
@@ -466,6 +541,10 @@ func parseJWKSBytes(data []byte) ([]jwksEntry, error) {
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse jwks: %w", err)
+	}
+	// Truncating would drop keys silently, and a signature by a dropped one would fail unexplained.
+	if len(doc.Keys) > maxJWKSKeys() {
+		return nil, fmt.Errorf("parse jwks: %w", errTooManyJWKSKeys)
 	}
 	out := make([]jwksEntry, 0, len(doc.Keys))
 	for _, raw := range doc.Keys {
@@ -501,11 +580,11 @@ func parseJWKSBytes(data []byte) ([]jwksEntry, error) {
 			if err != nil {
 				continue
 			}
-			e := 0
-			for _, b := range eBytes {
-				e = e<<8 | int(b)
+			key, err := rsakey.New(nBytes, eBytes)
+			if err != nil {
+				continue
 			}
-			pub = &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: e}
+			pub = key
 			alg = base.Alg
 			if alg == "" {
 				alg = "RS256"

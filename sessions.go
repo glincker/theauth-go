@@ -258,6 +258,11 @@ func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Sessi
 	if err != nil {
 		return "", Session{}, fmt.Errorf("theauth: rotate session: issue: %w", err)
 	}
+	if linkIssued(&old) {
+		if err := a.markLinkIssued(ctx, &ns); err != nil {
+			return "", Session{}, fmt.Errorf("theauth: rotate session: %w", err)
+		}
+	}
 	if remembered {
 		if err := a.persist.Svc.Rebind(ctx, old.ID, ns.ID); err != nil {
 			_ = a.storage.RevokeSession(ctx, ns.ID)
@@ -443,14 +448,30 @@ func (a *TheAuth) verifyStepUp(ctx context.Context, sess *Session, in StepUpInpu
 	return nil, errStepUpMethod
 }
 
-// lastAuthAt is when the session's user last proved identity. Sessions tied to a credential never
-// count their creation.
+// linkIssued reports a session link's session that has not stepped up since.
+func linkIssued(s *Session) bool {
+	return s.ElevatedUntil != nil && s.ElevatedUntil.Equal(models.NoInteractiveAuth)
+}
+
+// markLinkIssued persists the linkIssued marker and revokes the session if it cannot.
+func (a *TheAuth) markLinkIssued(ctx context.Context, sess *Session) error {
+	until := models.NoInteractiveAuth
+	if err := a.sx.mgmt.SetSessionElevatedUntil(ctx, sess.ID, &until); err != nil {
+		return errors.Join(fmt.Errorf("mark link session: %w", err), a.storage.RevokeSession(ctx, sess.ID))
+	}
+	sess.ElevatedUntil = &until
+	return nil
+}
+
+// lastAuthAt is when the session's user last proved identity. Sessions tied to a credential or
+// issued from a link never count their creation.
 func (a *TheAuth) lastAuthAt(s *Session) time.Time {
 	t := s.AuthTime
-	if s.CredentialID == "" && s.CreatedAt.After(t) {
+	if s.CredentialID == "" && !linkIssued(s) && s.CreatedAt.After(t) {
 		t = s.CreatedAt
 	}
-	if s.ElevatedUntil != nil {
+	// The link marker is not a step-up, so it yields no time of its own.
+	if s.ElevatedUntil != nil && !linkIssued(s) {
 		if e := s.ElevatedUntil.Add(-a.sx.stepUpTTL); e.After(t) {
 			t = e
 		}
@@ -619,6 +640,9 @@ func (a *TheAuth) ConsumeSessionLink(ctx context.Context, token, userAgent, ip s
 	})
 	if err != nil {
 		return "", Session{}, fmt.Errorf("theauth: consume session link: issue session: %w", err)
+	}
+	if err := a.markLinkIssued(ctx, &sess); err != nil {
+		return "", Session{}, fmt.Errorf("theauth: consume session link: %w", err)
 	}
 	a.EmitAudit(ctx, "session.link.consumed", TargetRef{Type: "session", ID: sess.ID.String()}, nil)
 	return tok, sess, nil

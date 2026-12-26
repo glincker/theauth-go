@@ -95,6 +95,9 @@ func validateConfig(cfg *Config) (providers map[string]Provider, sp samlParsed, 
 	if err := selectStorage(cfg); err != nil {
 		return nil, samlParsed{}, nil, err
 	}
+	if cfg.RequireRecentAuthForFactorChanges < 0 {
+		return nil, samlParsed{}, nil, errors.New("theauth: Config.RequireRecentAuthForFactorChanges must not be negative")
+	}
 	if cfg.BaseURL == "" {
 		return nil, samlParsed{}, nil, errors.New("theauth: Config.BaseURL is required")
 	}
@@ -336,6 +339,8 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 		if cfg.LifecycleHooks != nil {
 			asCfg.OnTokenIssued = cfg.LifecycleHooks.OnTokenIssued
 		}
+		// The raw store, so a partial CoreStorage keeps its optional account state capability.
+		users, _ := cfg.storageRaw.(internalas.UserLookup)
 		a.as = internalas.New(internalas.Deps{
 			Cfg:              asCfg,
 			Storage:          oss,
@@ -344,7 +349,7 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 			Audit:            a,
 			Hooks:            a.hooks,
 			JWTBearerStorage: jwtBearerStore,
-			Users:            cfg.Storage,
+			Users:            users,
 		})
 		var agentPolicy *agent.Config
 		if cfg.AgentIdentity != nil {

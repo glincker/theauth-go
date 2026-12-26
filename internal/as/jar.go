@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/models"
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 )
 
 // jar.go implements RFC 9101 JWT-Secured Authorization Requests. When a "request" parameter is
@@ -260,6 +261,9 @@ func parseJWKS(data []byte) ([]clientPublicKey, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse jwks: %w", err)
 	}
+	if len(doc.Keys) > maxJWKSKeys() {
+		return nil, fmt.Errorf("parse jwks: %w", errTooManyJWKSKeys)
+	}
 	var out []clientPublicKey
 	for _, raw := range doc.Keys {
 		var base jwkBase
@@ -355,14 +359,13 @@ func parseRSAJWK(raw json.RawMessage, base jwkBase) (*rsa.PublicKey, string, err
 	if err != nil {
 		return nil, "", err
 	}
-	eInt := new(big.Int).SetBytes(eBytes)
+	pub, err := rsakey.New(nBytes, eBytes)
+	if err != nil {
+		return nil, "", err
+	}
 	alg := "RS256"
 	if base.Alg != "" {
 		alg = base.Alg
-	}
-	pub := &rsa.PublicKey{
-		N: new(big.Int).SetBytes(nBytes),
-		E: int(eInt.Int64()),
 	}
 	return pub, alg, nil
 }

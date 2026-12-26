@@ -271,6 +271,13 @@ type Config struct {
 	// sign-in. Needs AccountStateStorage. SCIM turns the same checks on when the store has it.
 	AccountState bool
 
+	// RequireRecentAuthForFactorChanges, when positive, makes the TOTP enroll, disable and recovery
+	// code routes and the passkey register and delete routes need authentication no older than this.
+	// Zero leaves them open to any full session.
+	//
+	// Experimental: may change before it is declared stable.
+	RequireRecentAuthForFactorChanges time.Duration
+
 	// AccountDeletion mounts DELETE /account when non-nil. The session must have authenticated recently.
 	AccountDeletion *AccountDeletionConfig
 
@@ -396,6 +403,8 @@ type TheAuth struct {
 	agentCfg *AgentConfig
 
 	accountUX bool
+	// factorRecentAuth mirrors Config.RequireRecentAuthForFactorChanges.
+	factorRecentAuth time.Duration
 
 	// lifecycle is never nil after New; it is substituted with an empty LifecycleHooks so forwarders
 	// need no nil check.
@@ -539,6 +548,7 @@ func New(cfg Config) (*TheAuth, error) {
 		hooks:                      coalesceHooks(cfg.Observability),
 		lifecycle:                  coalesceLifecycleHooks(cfg.LifecycleHooks),
 		tenancyCfg:                 cfg.Tenancy,
+		factorRecentAuth:           cfg.RequireRecentAuthForFactorChanges,
 	}
 	a.doctorCfg = cfg
 	if a.revocations == nil {
@@ -553,6 +563,12 @@ func New(cfg Config) (*TheAuth, error) {
 	}
 	if a.apiTokens != nil && cfg.ErrorResponder != nil {
 		a.apiTokens.SetErrorResponder(cfg.ErrorResponder)
+	}
+	if a.apiTokens != nil && a.acct != nil && a.acct.state != nil {
+		a.apiTokens.SetAccountDisabled(func(ctx context.Context, id ULID) (bool, error) {
+			st, err := a.acct.state.AccountStateByUserID(ctx, id)
+			return st.DisabledAt != nil, err
+		})
 	}
 	return a, nil
 }

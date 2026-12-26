@@ -122,6 +122,9 @@ func (s *Service) startAuthorize(ctx context.Context, req AuthorizeRequest, user
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
+	if err := s.checkRegisteredScopes(client, scope); err != nil {
+		return AuthorizeResult{}, err
+	}
 	_, details, err := s.parseAuthorizationDetails(client, req.AuthorizationDetails)
 	if err != nil {
 		return AuthorizeResult{}, err

@@ -65,6 +65,19 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 	if err != nil {
 		return TokenResponse{}, err
 	}
+	// An agent client must be live here as on its other grants. Only "no agent" skips the check.
+	agent, err := s.Storage.AgentByClientID(ctx, client.ClientID)
+	switch {
+	case errors.Is(err, models.ErrStorageNotFound), errors.Is(err, models.ErrAgentNotFound):
+		agent = nil
+	case err != nil:
+		return TokenResponse{}, fmt.Errorf("load client agent: %w", err)
+	}
+	if agent != nil {
+		if aerr := s.checkAgentUsable(ctx, agent, s.now()); aerr != nil {
+			return TokenResponse{}, aerr
+		}
+	}
 	if req.SubjectToken == "" {
 		return TokenResponse{}, models.ErrOAuthInvalidRequest
 	}
@@ -89,6 +102,9 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 		return TokenResponse{}, models.ErrSubjectTokenInvalid
 	}
 	subjectGrant := func() error {
+		if err := s.checkSubjectAuthority(ctx, subject, now); err != nil {
+			return err
+		}
 		return s.checkTokenGrant(ctx, subject.Sub, subject.ClientID, subject.Jti, subject.Iat, models.ErrSubjectTokenInvalid)
 	}
 	if err := subjectGrant(); err != nil {
@@ -113,7 +129,19 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 		}
 		scope = req.Scope
 	}
+	var gated models.AgentMintResult
 	exp := now.Add(cfg.TTL)
+	if agent != nil {
+		resource := req.Resource
+		if resource == "" {
+			resource = req.Audience
+		}
+		if gated, err = s.gateMint(ctx, *agent, models.AgentMintTokenExchange, resource, scope, len(req.Scope) > 0, append([]string{}, agent.Scope...)); err != nil {
+			return TokenResponse{}, err
+		}
+		scope = gated.Scopes
+		exp = capExpiry(exp, agentExpiryBound(agent))
+	}
 	if subjectExp := time.Unix(subject.Exp, 0); subjectExp.Before(exp) {
 		exp = subjectExp
 	}
@@ -130,6 +158,9 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 	if req.Resource != "" {
 		claims.Extra = map[string]any{"resource": req.Resource}
 	}
+	auditMeta := map[string]any{"client_id": client.ClientID, "audience": req.Audience, "resource": req.Resource, "scope": scope, "jti": claims.Jti}
+	// The policy ids stay in the audit event: the assertion leaves for another authorization server.
+	addAgentPolicy(nil, auditMeta, gated)
 	alg := s.defaultSigningAlg()
 	key, signer, err := s.SigningKeyFor(ctx, alg)
 	if err != nil {
@@ -142,13 +173,7 @@ func (s *Service) exchangeForIDJAG(ctx context.Context, req TokenExchangeRequest
 	if err := subjectGrant(); err != nil {
 		return TokenResponse{}, err
 	}
-	s.Audit.EmitAudit(ctx, "id_jag.issued", models.TargetRef{Type: "user", ID: subject.Sub}, map[string]any{
-		"client_id": client.ClientID,
-		"audience":  req.Audience,
-		"resource":  req.Resource,
-		"scope":     scope,
-		"jti":       claims.Jti,
-	})
+	s.Audit.EmitAudit(ctx, "id_jag.issued", models.TargetRef{Type: "user", ID: subject.Sub}, auditMeta)
 	return TokenResponse{
 		AccessToken:     assertion,
 		TokenType:       "N_A",
@@ -183,6 +208,12 @@ func (s *Service) idJAGSubject(ctx context.Context, token string, now time.Time)
 	// Neither restriction survives redemption of the assertion, so refuse rather than drop it.
 	if _, ok := claims.Extra["authorization_details"]; ok {
 		return jwt.Claims{}, models.ErrSubjectTokenInvalid
+	}
+	// A delegated token would become a plain user assertion, without its actor or resource limits.
+	for _, k := range []string{"act", "delegation_grant_id"} {
+		if _, ok := claims.Extra[k]; ok {
+			return jwt.Claims{}, models.ErrSubjectTokenInvalid
+		}
 	}
 	if cnf, known := confirmationOf(claims.Extra); !known || (cnf != nil && cnf.X5tS256 != "") {
 		return jwt.Claims{}, models.ErrSubjectTokenInvalid

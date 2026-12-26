@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -234,13 +235,36 @@ type accountStateReader interface {
 	AccountStateByUserID(ctx context.Context, userID models.ULID) (models.AccountState, error)
 }
 
+// checkUserEnabled refuses to mint for a disabled user. A missing state row reads as enabled, so
+// subjects mapped to non-users are unaffected, and other lookup failures fail closed.
+func (s *Service) checkUserEnabled(ctx context.Context, userID *models.ULID) error {
+	if userID == nil {
+		return nil
+	}
+	rd, ok := s.Users.(accountStateReader)
+	if !ok {
+		return nil
+	}
+	st, err := rd.AccountStateByUserID(ctx, *userID)
+	if errors.Is(err, models.ErrStorageNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load account state: %w", err)
+	}
+	if st.DisabledAt != nil {
+		return models.ErrOAuthInvalidGrant
+	}
+	return nil
+}
+
 // subjectActiveLookup reports whether the token subject may still act. Agent subjects must be
 // active, user subjects must exist and not be disabled, and other subjects pass. Lookup failures,
 // not-found included, fail closed.
 func (s *Service) subjectActiveLookup(ctx context.Context, sub string) bool {
 	if strings.HasPrefix(sub, models.AgentSubjectPrefix) {
 		ag, err := s.lookupAgent(ctx, sub)
-		return err == nil && agentLive(ag, s.Cfg.Clock.Now())
+		return err == nil && s.checkAgentUsable(ctx, ag, s.Cfg.Clock.Now()) == nil
 	}
 	if s.Users == nil || sub == "" {
 		return true
@@ -316,7 +340,7 @@ func (s *Service) chainStillActive(ctx context.Context, resp *IntrospectionRespo
 			active = false
 			break
 		}
-		if !agentLive(ag, now) {
+		if s.checkAgentUsable(ctx, ag, now) != nil {
 			active = false
 			break
 		}

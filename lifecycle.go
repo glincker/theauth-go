@@ -184,8 +184,9 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 	return nil
 }
 
-// DisableUser blocks sign-in and revokes the user's sessions and API tokens. Needs
-// Config.AccountState or Config.SCIM. EnableUser lifts the block but not the revocations.
+// DisableUser blocks sign-in and revokes the user's sessions, API tokens and, with
+// Config.ConnectedApps, OAuth grants. Needs Config.AccountState or Config.SCIM. EnableUser lifts the
+// block but not the revocations. Without ConnectedApps, OAuth refresh tokens work again after it.
 func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	if a.acct == nil || a.acct.state == nil {
 		return ErrAccountStateDisabled
@@ -209,9 +210,14 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 			return fmt.Errorf("theauth: disable user: revoke trusted devices: %w", err)
 		}
 	}
+	if a.connected != nil {
+		if _, err := a.RevokeAllConnectedApps(ctx, userID); err != nil {
+			ferr = errors.Join(ferr, fmt.Errorf("revoke connected apps: %w", err))
+		}
+	}
 	a.EmitAudit(ctx, "account.disabled", TargetRef{Type: "user", ID: userID.String()}, nil)
 	if ferr != nil {
-		return fmt.Errorf("theauth: disable user: end remembered devices and pending changes: %w", ferr)
+		return fmt.Errorf("theauth: disable user: %w", ferr)
 	}
 	return nil
 }

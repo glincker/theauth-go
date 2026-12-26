@@ -2,12 +2,15 @@ package spiffe
 
 import (
 	"context"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
 	"time"
+
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 )
 
 // Failure codes, shared with the TypeScript implementation.
@@ -156,6 +159,10 @@ func VerifyX509(ctx context.Context, chain []*x509.Certificate, store *Store, op
 			anchors = append(anchors, a)
 		}
 	}
+	// Before verifyChain, which verifies signatures with the presented keys.
+	if reason := checkChainKeys(chain); reason != "" {
+		return nil, fail(CodeUntrustedChain, reason)
+	}
 	if reason := verifyChain(chain, anchors); reason != "" {
 		return nil, fail(CodeUntrustedChain, reason)
 	}
@@ -233,6 +240,16 @@ func allowsClientAuth(c *x509.Certificate) bool {
 		}
 	}
 	return false
+}
+
+// checkChainKeys applies the RSA bounds to every presented certificate.
+func checkChainKeys(chain []*x509.Certificate) string {
+	for _, c := range chain {
+		if k, ok := c.PublicKey.(*rsa.PublicKey); ok && rsakey.Check(k) != nil {
+			return "a certificate key is outside the accepted size"
+		}
+	}
+	return ""
 }
 
 // verifyChain checks each certificate is signed by the next, every issuer is a CA that may sign

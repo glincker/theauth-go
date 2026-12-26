@@ -103,7 +103,7 @@ func (a *TheAuth) mountRoutes(r chi.Router) {
 		// SAML flow endpoints mount only when Config.SAML is set. Connection CRUD lives under
 		// /auth/orgs/{orgId}/saml/connections.
 		if a.samlCfg != nil {
-			a.mountRemembered(r, "saml", a.mountSAML)
+			a.mountRemembered(r, "saml", func(r chi.Router) { a.mountSAML(r) })
 		}
 
 		if a.apiTokens != nil {
@@ -459,7 +459,17 @@ func (a *TheAuth) mountTOTP(r chi.Router, ipLimit func(http.Handler) http.Handle
 		},
 	)
 	h.SetClientIP(a.clientIPOf)
+	h.SetFactorChangeAuth(a.factorChangeAuth())
 	h.Mount(r, ipLimit, a.RequireAuth(), a.RequirePendingOrFull())
+}
+
+// factorChangeAuth gates routes that add or remove a sign-in factor. Without
+// Config.RequireRecentAuthForFactorChanges a full session is enough.
+func (a *TheAuth) factorChangeAuth() func(http.Handler) http.Handler {
+	if a.factorRecentAuth > 0 {
+		return a.RequireRecentAuth(a.factorRecentAuth)
+	}
+	return a.RequireAuth()
 }
 
 // mountWebAuthn mounts /auth/webauthn/* via internal/webauthn/handlers. The adapter routes
@@ -527,6 +537,7 @@ func (a *TheAuth) mountWebAuthn(r chi.Router, ipLimit func(http.Handler) http.Ha
 		return SessionFromContext(r.Context())
 	})
 	h.SetSignalsInResponses(a.webauthnCfg.SignalsInResponses)
+	h.SetFactorChangeAuth(a.factorChangeAuth())
 	h.Mount(r, ipLimit, a.RequireAuth())
 }
 

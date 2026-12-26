@@ -102,7 +102,8 @@ func (s *Service) requireRecentSession(ctx context.Context, sessionToken string)
 	now := time.Now()
 	authed := sess.AuthTime
 	// A session minted from an upstream credential carries no sign-in of its own.
-	if authed.IsZero() && sess.CredentialID == "" {
+	linked := sess.ElevatedUntil != nil && sess.ElevatedUntil.Equal(models.NoInteractiveAuth)
+	if authed.IsZero() && sess.CredentialID == "" && !linked {
 		authed = sess.CreatedAt
 	}
 	elevated := sess.ElevatedUntil != nil && sess.ElevatedUntil.After(now)
