@@ -9,7 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  # A Go module is published by its tag, so everything is built before release-please can create one.
+  preflight:
+    name: release preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOWORK: off
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.26"
+      - run: bash scripts/release-preflight.sh
+
   release-please:
+    needs: preflight
     permissions:
       contents: write
       pull-requests: write
