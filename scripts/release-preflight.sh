@@ -12,7 +12,10 @@ failed=0
 
 while read -r mod; do
 	dir=$(dirname "$mod")
-	case "$dir" in examples/* | */examples/* | integration/*) continue ;; esac
+	case "$dir" in
+	examples/* | */examples/* | integration/*) continue ;;
+	*) ;;
+	esac
 	echo "== $dir"
 	(cd "$dir" && go build ./... && go vet ./...) || {
 		echo "preflight: $dir does not build"
