@@ -133,7 +133,9 @@ func (a *TheAuth) emailReserved(ctx context.Context, addr string) (bool, error) 
 // CancelEmailChangeUndo withdraws the outstanding undo links of the changes that led to the session
 // user's current address, and the reservation of the addresses they would restore. The session must
 // have authenticated within EmailChangeConfig.RecentAuth. It returns how many links it cancelled,
-// and mails each address that held one. It needs EmailChangeConfig.AllowUndoCancel.
+// and mails each address that held one. It needs EmailChangeConfig.AllowUndoCancel. A session bound
+// to a credential, or from a link and not stepped up, is refused with CodeReauthRequired unless
+// Config.AllowLinkSessionCredentialChanges is set.
 func (a *TheAuth) CancelEmailChangeUndo(ctx context.Context, sess Session) (int, error) {
 	if a.emailChange == nil {
 		return 0, ErrEmailChangeDisabled
@@ -145,7 +147,7 @@ func (a *TheAuth) CancelEmailChangeUndo(ctx context.Context, sess Session) (int,
 // authenticated within EmailChangeConfig.RecentAuth. A confirm link goes to newEmail and, unless
 // disabled, a notice without a link to the current address. A new request replaces the pending one.
 // The answer is the same whether or not another account holds newEmail; in that case nothing is
-// sent to it. Mail is delivered in the background.
+// sent to it. Mail is delivered in the background. Sessions are refused as by CancelEmailChangeUndo.
 func (a *TheAuth) RequestEmailChange(ctx context.Context, sess Session, newEmail string) error {
 	if a.emailChange == nil {
 		return ErrEmailChangeDisabled
@@ -252,6 +254,12 @@ func (h emailChangeHost) RequirePasswordReset(ctx context.Context, userID ULID) 
 	}
 	return h.a.SetMustChangePassword(ctx, userID, true)
 }
+func (h emailChangeHost) HoldsAccount(ctx context.Context, userID ULID) bool {
+	return h.a.keepUnproven || mailboxHost(h).HoldsAccount(ctx, userID)
+}
+func (h emailChangeHost) RemoveUnprovenCredentials(ctx context.Context, userID ULID) error {
+	return mailboxHost(h).RemoveCredentials(ctx, userID)
+}
 func (h emailChangeHost) EndRememberedDevices(ctx context.Context, userID ULID, reason string) error {
 	return h.a.endFamiliesForUser(ctx, userID, reason)
 }
@@ -350,6 +358,8 @@ func (h emailChangeHost) IPLimit() func(http.Handler) http.Handler {
 	return h.a.RateLimitByIP(h.a.rateLimitPerIP)
 }
 func (h emailChangeHost) RequireAuth() func(http.Handler) http.Handler { return h.a.RequireAuth() }
+func (h emailChangeHost) OwnSignIn() func(http.Handler) http.Handler   { return h.a.ownSignInForWrites }
+func (h emailChangeHost) MayChangeCredentials(s *Session) bool         { return h.a.mayChangeCredentials(s) }
 func (h emailChangeHost) SessionFromContext(ctx context.Context) (*Session, bool) {
 	return SessionFromContext(ctx)
 }
@@ -568,8 +578,11 @@ func (h noticeHost) ReportedNotMe(ctx context.Context, user *User, r signinnotic
 	})
 }
 
-// onlyCarryCookie reports whether r is a SAML ACS post whose only cookie is the SAML carry cookie.
-func (a *TheAuth) onlyCarryCookie(r *http.Request) bool { return a.notices.OnlyCarryCookie(r) }
+// onlyCarryCookie reports whether r is a SAML ACS post carrying nothing but SAML login cookies.
+func (a *TheAuth) onlyCarryCookie(r *http.Request) bool {
+	// The login cookies exist without sign-in notices too.
+	return a.notices.OnlyCarryCookie(r) || signinnotice.OnlyLoginCookies(r, a.pathPrefix, "")
+}
 
 // noticeRequests puts the request's device ids in the context for the sign-in routes.
 func (a *TheAuth) noticeRequests(next http.Handler) http.Handler { return a.notices.Requests(next) }

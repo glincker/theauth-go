@@ -7,8 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/audit"
@@ -130,6 +133,8 @@ type Service struct {
 	emitter audit.Emitter
 
 	cache sync.Map // map[string]*cacheEntry, keyed by canonical URL
+	// cached counts the entries in cache, so it can be capped.
+	cached atomic.Int64
 
 	// fence drops a cache store whose fetch began before an Invalidate of the same URL, so an
 	// invalidated document is never put back (see internal/epoch).
@@ -245,6 +250,42 @@ func (s *Service) Stop() {
 	}
 }
 
+const (
+	// defaultMaxCacheEntries bounds the cache: with an open trust policy callers choose the URLs.
+	defaultMaxCacheEntries = 1000
+	maxCacheEntriesEnv     = "THEAUTH_CIMD_MAX_CACHE_ENTRIES"
+)
+
+func maxCacheEntries() int64 {
+	if n, err := strconv.ParseInt(os.Getenv(maxCacheEntriesEnv), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return defaultMaxCacheEntries
+}
+
+// cacheStore stores entry, evicting an arbitrary other one when the cache is full.
+func (s *Service) cacheStore(key string, entry *cacheEntry) {
+	if _, loaded := s.cache.Swap(key, entry); loaded {
+		return
+	}
+	if s.cached.Add(1) <= maxCacheEntries() {
+		return
+	}
+	s.cache.Range(func(k, _ any) bool {
+		if k == key {
+			return true
+		}
+		s.cacheDelete(k)
+		return false
+	})
+}
+
+func (s *Service) cacheDelete(key any) {
+	if _, loaded := s.cache.LoadAndDelete(key); loaded {
+		s.cached.Add(-1)
+	}
+}
+
 // gcLoop sweeps expired cache entries.
 func (s *Service) gcLoop(stop chan struct{}, done chan struct{}) {
 	defer close(done)
@@ -258,7 +299,7 @@ func (s *Service) gcLoop(stop chan struct{}, done chan struct{}) {
 			s.cache.Range(func(k, v any) bool {
 				if entry, ok := v.(*cacheEntry); ok {
 					if now.Sub(entry.fetchedAt) >= s.entryTTL(entry) {
-						s.cache.Delete(k)
+						s.cacheDelete(k)
 					}
 				}
 				return true
@@ -275,7 +316,7 @@ func (s *Service) Invalidate(rawURL string) {
 	}
 	key := cacheKey(rawURL)
 	s.fence.Invalidate(key, func() {
-		s.cache.Delete(key)
+		s.cacheDelete(key)
 		// A caller arriving now must not join a fetch that started before the invalidation, which
 		// may carry the old document.
 		s.inflightMu.Lock()
@@ -368,7 +409,7 @@ func (s *Service) Resolve(ctx context.Context, rawURL string) (*models.OAuthClie
 	// flight turns every store of this call into a no-op.
 	tok := s.fence.Token(key)
 	if doc, ok := s.sharedLoad(ctx, key, rawURL); ok {
-		s.fence.Commit(key, tok, func() { s.cache.Store(key, &cacheEntry{doc: doc, fetchedAt: time.Now()}) })
+		s.fence.Commit(key, tok, func() { s.cacheStore(key, &cacheEntry{doc: doc, fetchedAt: time.Now()}) })
 		return synthesizeClient(doc), nil
 	}
 	doc, err := s.fetchOnce(ctx, key, rawURL)
@@ -436,10 +477,10 @@ func (s *Service) runFlight(ctx context.Context, f *flight, tok uint64, key, raw
 	f.doc, f.err = s.fetch(ctx, rawURL)
 	if f.err == nil {
 		s.fence.Commit(key, tok, func() {
-			s.cache.Store(key, &cacheEntry{doc: f.doc, fetchedAt: time.Now(), ttl: f.doc.cacheTTL})
+			s.cacheStore(key, &cacheEntry{doc: f.doc, fetchedAt: time.Now(), ttl: f.doc.cacheTTL})
 		})
 	} else if s.cfg.NegativeCacheTTL > 0 {
-		s.fence.Commit(key, tok, func() { s.cache.Store(key, &cacheEntry{fetchedAt: time.Now(), err: f.err}) })
+		s.fence.Commit(key, tok, func() { s.cacheStore(key, &cacheEntry{fetchedAt: time.Now(), err: f.err}) })
 	}
 	s.inflightMu.Lock()
 	// Invalidate may have replaced this flight with a newer one, which must stay registered.

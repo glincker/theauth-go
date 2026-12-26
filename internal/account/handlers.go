@@ -39,9 +39,10 @@ type UserFromCtx func(r *http.Request) (*models.User, bool)
 
 // Handler owns the /account/* endpoints.
 type Handler struct {
-	agents      AgentService
-	delegations DelegationService
-	userFromCtx UserFromCtx
+	mayAddCredentials func(*http.Request) bool
+	agents            AgentService
+	delegations       DelegationService
+	userFromCtx       UserFromCtx
 	// v2.3 identity-linking fields. Both are optional; routes are mounted
 	// only when identityLink is non-nil.
 	identityLink       IdentityLinkService
@@ -73,6 +74,22 @@ func (h *Handler) WithIdentityLink(svc IdentityLinkService, sessToken SessionTok
 	return h
 }
 
+// WithCredentialGate refuses identity changes and agent and delegation creation when may reports false. It returns h.
+func (h *Handler) WithCredentialGate(may func(*http.Request) bool) *Handler {
+	h.mayAddCredentials = may
+	return h
+}
+
+func (h *Handler) credentialGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.mayAddCredentials != nil && !h.mayAddCredentials(r) {
+			httpx.WriteProblemJSON(w, http.StatusForbidden, "auth.interactive_session_required", "Sign in directly to add a credential", "")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Mount wires /account/* under r. requireAuth is supplied by root
 // since the session middleware owns the cookie / RBAC plumbing.
 func (h *Handler) Mount(r chi.Router, requireAuth func(http.Handler) http.Handler) {
@@ -82,10 +99,10 @@ func (h *Handler) Mount(r chi.Router, requireAuth func(http.Handler) http.Handle
 			r.With(h.selfDeleteGate).Delete("/", h.selfDelete)
 		}
 		r.Get("/agents", h.listAgents)
-		r.Post("/agents", h.createAgent)
+		r.With(h.credentialGate).Post("/agents", h.createAgent)
 		r.Delete("/agents/{agentID}", h.revokeAgent)
 		r.Get("/delegations", h.listDelegations)
-		r.Post("/delegations", h.createDelegation)
+		r.With(h.credentialGate).Post("/delegations", h.createDelegation)
 		r.Post("/delegations/{grantID}/revoke", h.revokeDelegation)
 	})
 	// Identity-linking routes (v2.3). Mounted outside /account so the path
@@ -211,11 +228,11 @@ func (h *Handler) createDelegation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		AgentID            string    `json:"agentId"`
-		Scope              []string  `json:"scope"`
-		Resource           string    `json:"resource"`
-		MaxDurationSeconds int       `json:"maxDurationSeconds"`
-		ExpiresAt          time.Time `json:"expiresAt,omitempty"`
+		AgentID            string     `json:"agentId"`
+		Scope              []string   `json:"scope"`
+		Resource           string     `json:"resource"`
+		MaxDurationSeconds int        `json:"maxDurationSeconds"`
+		ExpiresAt          *time.Time `json:"expiresAt,omitempty"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")
@@ -233,10 +250,7 @@ func (h *Handler) createDelegation(w http.ResponseWriter, r *http.Request) {
 		Resource:           body.Resource,
 		MaxDurationSeconds: body.MaxDurationSeconds,
 	}
-	if !body.ExpiresAt.IsZero() {
-		t := body.ExpiresAt
-		in.ExpiresAt = &t
-	}
+	in.ExpiresAt = body.ExpiresAt
 	grant, err := h.delegations.GrantDelegation(r.Context(), in)
 	if err != nil {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")

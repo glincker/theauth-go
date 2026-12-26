@@ -17,8 +17,10 @@ import (
 	"github.com/glincker/theauth-go/v2/crypto"
 	"github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/models"
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	gowebauthn "github.com/go-webauthn/webauthn/webauthn"
 )
 
@@ -432,6 +434,20 @@ func dbToGoWebauthnCredential(c models.WebAuthnCredential) gowebauthn.Credential
 	return gc
 }
 
+// checkKeySize applies the RSA bounds to a COSE public key. Other key types have a fixed size.
+func checkKeySize(coseKey []byte) error {
+	key, err := webauthncose.ParsePublicKey(coseKey)
+	if err != nil {
+		return fmt.Errorf("theauth: passkey public key: %w", err)
+	}
+	if k, ok := key.(webauthncose.RSAPublicKeyData); ok {
+		if _, err := rsakey.New(k.Modulus, k.Exponent); err != nil {
+			return fmt.Errorf("theauth: passkey public key: %w", err)
+		}
+	}
+	return nil
+}
+
 // newChallengeToken mints an opaque token used as the cookie value
 // bridging /begin and /finish. The token never leaves the server in clear
 // other than in the short-lived HttpOnly cookie; we do not accept it in
@@ -536,6 +552,10 @@ func (s *Service) FinishRegistrationInSession(
 	parsed, err := protocol.ParseCredentialCreationResponseBody(body)
 	if err != nil {
 		return models.WebAuthnCredential{}, false, models.NewError(models.CodeWebAuthn, "invalid attestation body", err)
+	}
+	// Before CreateCredential, which may verify a signature with this key.
+	if err := checkKeySize(parsed.Response.AttestationObject.AuthData.AttData.CredentialPublicKey); err != nil {
+		return models.WebAuthnCredential{}, false, models.NewError(models.CodeWebAuthn, "create credential failed", err)
 	}
 	cred, err := s.wa.CreateCredential(wu, *chal.session, parsed)
 	if err != nil {
@@ -659,7 +679,13 @@ func (s *Service) FinishLogin(ctx context.Context, challengeToken string, body i
 		wu := &webauthnUser{u: *u, credentials: make([]gowebauthn.Credential, 0, len(creds)), handle: handle}
 		for _, c := range creds {
 			gc := dbToGoWebauthnCredential(c)
-			if bytes.Equal(c.CredentialID, rawID) && (c.BackupEligible == nil || c.BackupState == nil) {
+			asserted := bytes.Equal(c.CredentialID, rawID)
+			if asserted {
+				if err := checkKeySize(c.PublicKey); err != nil {
+					return nil, err
+				}
+			}
+			if asserted && (c.BackupEligible == nil || c.BackupState == nil) {
 				// Trust-on-first-use for a pre-fix legacy credential: adopt
 				// the asserted flags so go-webauthn's equality check passes
 				// for this one login, then persist them afterward. This does

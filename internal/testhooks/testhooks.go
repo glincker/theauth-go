@@ -33,7 +33,7 @@ var (
 	NewKeyedLimiter      func(perMinute int, evictAfter, tick time.Duration) Limiter
 	LinkOAuth            func(a any, ctx context.Context, sessionToken, provider, providerUserID string) error
 	LinkPassword         func(a any, ctx context.Context, sessionToken, password string) error
-	MergeAccounts        func(a any, ctx context.Context, sessionToken string, secondaryID models.ULID) error
+	MergeAccounts        func(a any, ctx context.Context, sessionToken string, secondaryID models.ULID, secondaryToken string) error
 	UnlinkOAuth          func(a any, ctx context.Context, sessionToken, provider string) error
 	SetAPITokenClock     func(a any, now func() time.Time)
 	SetSessionClock      func(a any, now func() time.Time)

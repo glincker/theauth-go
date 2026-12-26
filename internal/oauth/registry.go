@@ -80,24 +80,30 @@ func NewRegistry(static map[string]Provider, resolver ProviderResolver, resolver
 // Lookup returns the provider for name. A resolver error is returned as
 // ErrProviderUnavailable and never falls through to the other source.
 func (r *Registry) Lookup(ctx context.Context, name string) (Provider, bool, error) {
+	p, _, ok, err := r.lookupSource(ctx, name)
+	return p, ok, err
+}
+
+// lookupSource is Lookup that also reports whether the resolver supplied the provider.
+func (r *Registry) lookupSource(ctx context.Context, name string) (p Provider, resolved, ok bool, err error) {
 	if r.resolver == nil {
-		p, ok := r.static[name]
-		return p, ok, nil
+		p, ok = r.static[name]
+		return p, false, ok, nil
 	}
 	if !r.resolverFirst {
-		if p, ok := r.static[name]; ok {
-			return p, true, nil
+		if p, ok = r.static[name]; ok {
+			return p, false, true, nil
 		}
 	}
-	p, ok, err := r.resolve(ctx, name)
+	p, ok, err = r.resolve(ctx, name)
 	if err != nil || ok {
-		return p, ok, err
+		return p, ok, ok, err
 	}
 	if r.resolverFirst {
 		p, ok = r.static[name]
-		return p, ok, nil
+		return p, false, ok, nil
 	}
-	return nil, false, nil
+	return nil, false, false, nil
 }
 
 func (r *Registry) resolve(ctx context.Context, name string) (Provider, bool, error) {

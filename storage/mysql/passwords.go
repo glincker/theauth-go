@@ -217,3 +217,18 @@ func (s *Store) ConsumePasswordResetToken(ctx context.Context, tokenHash []byte)
 	}
 	return &rt, nil
 }
+
+// MagicLinkByTokenHash reads an unused, unexpired link without spending it.
+func (s *Store) MagicLinkByTokenHash(ctx context.Context, tokenHash []byte) (*theauth.MagicLink, error) {
+	ml := theauth.MagicLink{TokenHash: tokenHash}
+	err := s.db.QueryRowContext(ctx,
+		`SELECT email FROM magic_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`,
+		tokenHash, timeUTC(time.Now())).Scan(&ml.Email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, storage.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ml, nil
+}

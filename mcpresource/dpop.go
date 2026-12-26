@@ -124,6 +124,9 @@ type dpopVerifyParams struct {
 // inbound proof and confirms the proof key thumbprint matches the
 // supplied cnf.jkt. Returns the canonical thumbprint on success.
 func (v *dpopVerifier) verifyAndBind(proofJWT string, params dpopVerifyParams) (string, error) {
+	if len(proofJWT) > maxDPoPProofBytes() {
+		return "", fmt.Errorf("%w: proof too long", errDPoPMalformed)
+	}
 	parts := strings.Split(proofJWT, ".")
 	if len(parts) != 3 {
 		return "", errDPoPMalformed
@@ -333,6 +336,10 @@ func dpopVerifyECDSA(jwk *dpopJWK, signingInput, sig []byte, curve elliptic.Curv
 	byteSize := (curve.Params().BitSize + 7) / 8
 	uncompressed := make([]byte, 1+2*byteSize)
 	uncompressed[0] = 0x04
+	// Short (unpadded) coordinates are accepted; longer ones would slice out of range.
+	if len(xBytes) > byteSize || len(yBytes) > byteSize {
+		return fmt.Errorf("%w: jwk x/y too long", errDPoPMalformed)
+	}
 	copy(uncompressed[1+byteSize-len(xBytes):], xBytes)
 	copy(uncompressed[1+2*byteSize-len(yBytes):], yBytes)
 	var ecdhCurve ecdh.Curve
@@ -373,14 +380,10 @@ func dpopVerifyRSA(jwk *dpopJWK, signingInput, sig []byte, hashAlg crypto.Hash, 
 	if err != nil {
 		return fmt.Errorf("%w: jwk e decode", errDPoPMalformed)
 	}
-	if len(nBytes)*8 < 2048 {
-		return fmt.Errorf("%w: rsa modulus shorter than 2048 bits", errDPoPMalformed)
+	pub, err := newBoundedRSAKey(nBytes, eBytes)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errDPoPMalformed, err)
 	}
-	e := new(big.Int).SetBytes(eBytes).Int64()
-	if e <= 0 {
-		return fmt.Errorf("%w: jwk e out of range", errDPoPMalformed)
-	}
-	pub := &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: int(e)}
 	h := hashAlg.New()
 	h.Write(signingInput)
 	digest := h.Sum(nil)

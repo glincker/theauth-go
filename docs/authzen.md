@@ -185,9 +185,9 @@ Policy sources:
   subject list, except when a wrapper passes the source a context it derived itself.
 - Any `PolicySource`.
 
-The decision point trusts the caller for the attributes it sends (section 11.4). A `not_equals`,
-`not_in` or `not_ip_cidr` condition holds when the attribute is absent, so write allow statements
-with positive conditions.
+The decision point trusts the caller for the attributes it sends (section 11.4). A `not_equals` or
+`not_in` condition holds when the attribute is absent, except on `ip`, where an unknown address never
+satisfies an allow. Write allow statements with positive conditions.
 
 ## Audit
 

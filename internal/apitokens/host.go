@@ -19,6 +19,7 @@ type Host interface {
 	EmitAudit(ctx context.Context, action string, target models.TargetRef, metadata map[string]any)
 	ClientIP(r *http.Request) string
 	RequireAuth() func(http.Handler) http.Handler
+	MayAddCredentials(ctx context.Context) bool
 	RateLimitByIP(perMinute int) func(http.Handler) http.Handler
 	UserFromContext(ctx context.Context) (*User, bool)
 	WithUser(ctx context.Context, u *User) context.Context

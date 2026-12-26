@@ -88,7 +88,16 @@ type Config struct {
 	// non-nil. Needs SAML and SSODomainStorage. See SSODomainsConfig.
 	SSODomains   *SSODomainsConfig
 	MagicLinkTTL time.Duration
-	CookieName   string
+	// KeepCredentialsOnEmailVerification keeps what an unverified account had before its mailbox was
+	// first proven. By default a magic link, password reset or verified OAuth sign-in from a browser
+	// without that account's session removes its password, passkeys, TOTP, linked providers, API
+	// tokens and sessions. Experimental: may change in a minor release.
+	KeepCredentialsOnEmailVerification bool
+	// SkipTOTPForFederatedSignin trusts the OAuth provider's own second factor. By default a user
+	// with confirmed TOTP gets a pending_2fa session after OAuth sign-in, as after a password or
+	// magic link. Experimental: may change in a minor release.
+	SkipTOTPForFederatedSignin bool
+	CookieName                 string
 	// SecureCookie forces the Secure attribute on session cookies. It defaults to true when BaseURL is
 	// https; otherwise Secure is still set per request when the connection is TLS or a trusted proxy
 	// sent X-Forwarded-Proto: https.
@@ -149,6 +158,13 @@ type Config struct {
 	// closed. EncryptionKey is required with it.
 	ProviderResolver      ProviderResolver
 	ProviderResolverFirst bool
+	// ProviderResolverEmailTrust decides whether a ProviderResolver provider may vouch for an email
+	// address, for example by checking the SSO domains the host verified for it. True lets the sign-in
+	// link to an existing account, satisfy the signup policy and mark the address verified. False
+	// does none of these and creates no new account. Nil does none of these either, but a new account
+	// is still created, unverified. An error fails the sign-in. OnOAuthConflict is still called on an
+	// email match. Experimental.
+	ProviderResolverEmailTrust func(ctx context.Context, provider, email string) (bool, error)
 	// ProviderResolverTTL caches resolver answers, including "not found". Zero disables caching; use
 	// InvalidateProvider to drop an entry early.
 	ProviderResolverTTL time.Duration
@@ -261,6 +277,20 @@ type Config struct {
 	// AccountState enforces per-user lifecycle flags (forced password change, disabled users) at every
 	// sign-in. Needs AccountStateStorage. SCIM turns the same checks on when the store has it.
 	AccountState bool
+
+	// RequireRecentAuthForFactorChanges, when positive, makes the TOTP enroll, disable and recovery
+	// code routes and the passkey register and delete routes need authentication no older than this.
+	// Zero leaves them open to any full session.
+	//
+	// Experimental: may change before it is declared stable.
+	RequireRecentAuthForFactorChanges time.Duration
+	// AllowLinkSessionCredentialChanges lets a session link's session, or one bound to a
+	// CredentialID, create API tokens, agents and delegations, approve device logins and OAuth
+	// authorization requests, change identities, email, passkeys and TOTP, delete the account,
+	// create organizations, add or remove members, and write SAML connections, SCIM tokens and the
+	// admin API. Merging accounts still needs a recent sign-in.
+	// Experimental: may change in a minor release.
+	AllowLinkSessionCredentialChanges bool
 
 	// AccountDeletion mounts DELETE /account when non-nil. The session must have authenticated recently.
 	AccountDeletion *AccountDeletionConfig
@@ -387,6 +417,10 @@ type TheAuth struct {
 	agentCfg *AgentConfig
 
 	accountUX bool
+	// factorRecentAuth mirrors Config.RequireRecentAuthForFactorChanges.
+	factorRecentAuth time.Duration
+	// allowLinkCredentials mirrors Config.AllowLinkSessionCredentialChanges.
+	allowLinkCredentials bool
 
 	// lifecycle is never nil after New; it is substituted with an empty LifecycleHooks so forwarders
 	// need no nil check.
@@ -449,6 +483,8 @@ type TheAuth struct {
 	acct         *accountLifecycle
 	devices      *trusteddevice.Service
 	deviceCookie string
+	// keepUnproven is Config.KeepCredentialsOnEmailVerification.
+	keepUnproven bool
 	deletion     *AccountDeletionConfig
 }
 
@@ -528,6 +564,8 @@ func New(cfg Config) (*TheAuth, error) {
 		hooks:                      coalesceHooks(cfg.Observability),
 		lifecycle:                  coalesceLifecycleHooks(cfg.LifecycleHooks),
 		tenancyCfg:                 cfg.Tenancy,
+		factorRecentAuth:           cfg.RequireRecentAuthForFactorChanges,
+		allowLinkCredentials:       cfg.AllowLinkSessionCredentialChanges,
 	}
 	a.doctorCfg = cfg
 	if a.revocations == nil {
@@ -542,6 +580,12 @@ func New(cfg Config) (*TheAuth, error) {
 	}
 	if a.apiTokens != nil && cfg.ErrorResponder != nil {
 		a.apiTokens.SetErrorResponder(cfg.ErrorResponder)
+	}
+	if a.apiTokens != nil && a.acct != nil && a.acct.state != nil {
+		a.apiTokens.SetAccountDisabled(func(ctx context.Context, id ULID) (bool, error) {
+			st, err := a.acct.state.AccountStateByUserID(ctx, id)
+			return st.DisabledAt != nil, err
+		})
 	}
 	return a, nil
 }
@@ -646,8 +690,8 @@ func init() {
 	testhooks.LinkPassword = func(a any, ctx context.Context, sessionToken, pw string) error {
 		return a.(*TheAuth).identityLinkSvc.LinkPasswordToCurrentUser(ctx, sessionToken, pw)
 	}
-	testhooks.MergeAccounts = func(a any, ctx context.Context, sessionToken string, secondary ULID) error {
-		return a.(*TheAuth).identityLinkSvc.MergeAccounts(ctx, sessionToken, secondary, identitylink.MergeInput{})
+	testhooks.MergeAccounts = func(a any, ctx context.Context, sessionToken string, secondary ULID, secondaryToken string) error {
+		return a.(*TheAuth).identityLinkSvc.MergeAccounts(ctx, sessionToken, secondary, identitylink.MergeInput{SecondarySessionToken: secondaryToken})
 	}
 	testhooks.UnlinkOAuth = func(a any, ctx context.Context, sessionToken, provider string) error {
 		return a.(*TheAuth).identityLinkSvc.UnlinkOAuthProvider(ctx, sessionToken, provider)

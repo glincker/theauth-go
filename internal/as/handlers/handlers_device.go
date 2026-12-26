@@ -53,6 +53,8 @@ func (h *Handler) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 			http.NotFound(w, r)
 		case errors.Is(err, models.ErrOAuthInvalidClient):
 			writeOAuthError(w, http.StatusUnauthorized, oauthErrInvalidClient, "client authentication failed")
+		case errors.Is(err, models.ErrDeviceClientRefused):
+			writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "self-registered clients may not use the device grant")
 		case errors.Is(err, models.ErrOAuthUnsupportedGrantType):
 			writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "client is not registered for the device_code grant")
 		case errors.Is(err, models.ErrOAuthInvalidScope):
@@ -80,6 +82,8 @@ func (h *Handler) writeDeviceTokenError(w http.ResponseWriter, err error) {
 		writeOAuthError(w, http.StatusBadRequest, "slow_down", "polling too fast, increase the interval by 5 seconds")
 	case errors.Is(err, models.ErrDeviceAccessDenied):
 		writeOAuthError(w, http.StatusBadRequest, oauthErrAccessDenied, "the user denied the request")
+	case errors.Is(err, models.ErrDeviceClientRefused):
+		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "self-registered clients may not use the device grant")
 	case errors.Is(err, models.ErrDeviceExpiredToken):
 		writeOAuthError(w, http.StatusBadRequest, "expired_token", "the device_code has expired")
 	default:
@@ -185,6 +189,17 @@ func (h *Handler) handleDeviceDecision(w http.ResponseWriter, r *http.Request) {
 		h.lookupAndRender(w, r, subject, req.UserCode)
 	case deviceActionApprove, deviceActionDeny:
 		approve := req.Action == deviceActionApprove
+		if approve && h.authContext != nil {
+			if ac, ok := h.authContext(r); ok && ac.NeedsSignIn {
+				const msg = "Sign in directly to approve a device."
+				if wantsJSON(r) {
+					writeOAuthError(w, http.StatusForbidden, oauthErrLoginRequired, msg)
+					return
+				}
+				h.renderDevice(w, r, http.StatusForbidden, internalas.DevicePage{State: internalas.DevicePageError, Error: msg})
+				return
+			}
+		}
 		if err := h.svc.DecideDeviceUserCode(r.Context(), subject, req.UserCode, user.ID, approve); err != nil {
 			h.deviceError(w, r, err)
 			return

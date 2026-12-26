@@ -125,6 +125,10 @@ type Host interface {
 	CheckCredential(ctx context.Context, credentialID string) (ok bool, err error)
 	// CheckSignin applies the account state gate, nil when it is off.
 	CheckSignin(ctx context.Context, userID models.ULID) error
+	// HoldsAccount reports whether the request carries a full session of userID.
+	HoldsAccount(ctx context.Context, userID models.ULID) bool
+	// RemoveUnprovenCredentials drops the sign-in methods of a never verified account.
+	RemoveUnprovenCredentials(ctx context.Context, userID models.ULID) error
 	// RequirePasswordReset marks the account, a no-op without account state.
 	RequirePasswordReset(ctx context.Context, userID models.ULID) error
 	EndRememberedDevices(ctx context.Context, userID models.ULID, reason string) error
@@ -159,6 +163,8 @@ type Host interface {
 	RateLimitByIP(perMinute int) func(http.Handler) http.Handler
 	IPLimit() func(http.Handler) http.Handler
 	RequireAuth() func(http.Handler) http.Handler
+	OwnSignIn() func(http.Handler) http.Handler
+	MayChangeCredentials(sess *models.Session) bool
 	SessionFromContext(ctx context.Context) (*models.Session, bool)
 	WriteError(w http.ResponseWriter, r *http.Request, status int, code, message string)
 	RecentAuthRequired(w http.ResponseWriter, r *http.Request)
@@ -286,6 +292,18 @@ func (x *Service) addressFree(ctx context.Context, addr string, userID models.UL
 	return !reserved, nil
 }
 
+// ownRecentSession is recentSession for a change only the account holder may start.
+func (x *Service) ownRecentSession(ctx context.Context, sess models.Session) (*models.Session, error) {
+	cur, err := x.recentSession(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	if !x.host.MayChangeCredentials(cur) {
+		return nil, models.NewError(models.CodeReauthRequired, "sign in directly to change the email address", nil)
+	}
+	return cur, nil
+}
+
 // recentSession is RecentSession with Settings.RecentAuth.
 func (x *Service) recentSession(ctx context.Context, sess models.Session) (*models.Session, error) {
 	return x.host.RecentSession(ctx, sess, x.cfg.RecentAuth)
@@ -300,7 +318,7 @@ func (x *Service) CancelUndo(ctx context.Context, sess models.Session) (int, err
 	if !x.cfg.AllowUndoCancel {
 		return 0, ErrUndoCancelDisabled
 	}
-	cur, err := x.recentSession(ctx, sess)
+	cur, err := x.ownRecentSession(ctx, sess)
 	if err != nil {
 		return 0, err
 	}
@@ -341,7 +359,7 @@ func (x *Service) tellUndoCancelled(ctx context.Context, userID models.ULID, rem
 
 // Request starts a change of the session user's address.
 func (x *Service) Request(ctx context.Context, sess models.Session, newEmail string) error {
-	cur, err := x.recentSession(ctx, sess)
+	cur, err := x.ownRecentSession(ctx, sess)
 	if err != nil {
 		return err
 	}
@@ -584,10 +602,18 @@ func (x *Service) Confirm(ctx context.Context, token string) (Result, error) {
 	if !free {
 		return res, invalid()
 	}
+	// Asked before the sessions end. Confirming the new address must not adopt what someone else set
+	// up on a never verified account.
+	drop := user.EmailVerifiedAt == nil && !x.host.HoldsAccount(ctx, user.ID)
 	// Revoking before the write means the address never moves beside sessions that survived. A
 	// failure after the requesting session ended means asking for a new link.
 	if err := x.endAll(ctx, user.ID); err != nil {
 		return res, err
+	}
+	if drop {
+		if err := x.host.RemoveUnprovenCredentials(ctx, user.ID); err != nil {
+			return res, fmt.Errorf("theauth: email change: remove credentials: %w", err)
+		}
 	}
 	now := x.host.Now()
 	var undo *models.EmailChange
@@ -886,9 +912,9 @@ func (x *Service) removeConnectedAppsSince(ctx context.Context, userID models.UL
 // Mount wires the routes.
 func (x *Service) Mount(r chi.Router) {
 	h := x.host
-	r.With(h.IPLimit(), h.RequireAuth()).Post(requestPath, x.handleRequest)
+	r.With(h.IPLimit(), h.RequireAuth(), h.OwnSignIn()).Post(requestPath, x.handleRequest)
 	if x.cfg.AllowUndoCancel {
-		r.With(h.IPLimit(), h.RequireAuth()).Post(cancelPath, x.handleCancelUndo)
+		r.With(h.IPLimit(), h.RequireAuth(), h.OwnSignIn()).Post(cancelPath, x.handleCancelUndo)
 	}
 	limit := h.RateLimitByIP(x.cfg.ConfirmRateLimitPerIP)
 	confirm := linkRoute{

@@ -183,7 +183,7 @@ func appendCanonical(dst []byte, v any) ([]byte, bool) {
 		if x == nil {
 			return append(dst, "null"...), true
 		}
-		return appendMapAny(dst, x, nil)
+		return appendMapAny(dst, x)
 	case map[string]string:
 		if x == nil {
 			return append(dst, "null"...), true
@@ -214,8 +214,7 @@ func appendCanonical(dst []byte, v any) ([]byte, bool) {
 }
 
 // appendMapAny writes a map with its keys in byte order, which is the order encoding/json uses.
-// A key for which skip returns true is validated like any other entry but left out of the output.
-func appendMapAny(dst []byte, m map[string]any, skip func(string) bool) ([]byte, bool) {
+func appendMapAny(dst []byte, m map[string]any) ([]byte, bool) {
 	var kb [16]string
 	keys := kb[:0]
 	for k := range m {
@@ -223,10 +222,8 @@ func appendMapAny(dst []byte, m map[string]any, skip func(string) bool) ([]byte,
 	}
 	slices.Sort(keys)
 	dst = append(dst, '{')
-	first := true
-	for _, k := range keys {
-		mark := len(dst)
-		if !first {
+	for i, k := range keys {
+		if i > 0 {
 			dst = append(dst, ',')
 		}
 		var ok bool
@@ -237,11 +234,6 @@ func appendMapAny(dst []byte, m map[string]any, skip func(string) bool) ([]byte,
 		if dst, ok = appendCanonical(dst, m[k]); !ok {
 			return dst, false
 		}
-		if skip != nil && skip(k) {
-			dst = dst[:mark]
-			continue
-		}
-		first = false
 	}
 	return append(dst, '}'), true
 }
@@ -276,7 +268,7 @@ func fastHashApproval(action, resource string, args any) (string, bool) {
 			dst = append(dst, "{}"...)
 			break
 		}
-		dst, ok = appendMapAny(dst, m, reservedArgKey)
+		dst, ok = appendMapAny(dst, m)
 	default:
 		// Only the object shapes above are fast: a top level scalar or array keeps its slow path
 		// (it is rare, and the slow path defines what null like values hash to).

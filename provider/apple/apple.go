@@ -237,6 +237,9 @@ func (p *provider) UserInfo(_ context.Context, token *theauth.ProviderToken) (*t
 		return nil, fmt.Errorf("apple: id_token not available; persist user info from first sign-in form POST")
 	}
 
+	if err := checkIDTokenClaims(idToken, p.cfg.BundleID, p.now()); err != nil {
+		return nil, err
+	}
 	return parseIDToken(idToken)
 }
 
@@ -273,6 +276,50 @@ func parseIDToken(idToken string) (*theauth.ProviderUser, error) {
 		Name:      "",
 		AvatarURL: "",
 	}, nil
+}
+
+// checkIDTokenClaims requires Apple as issuer, this client in aud and an unexpired exp.
+func checkIDTokenClaims(idToken, clientID string, now time.Time) error {
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 {
+		return fmt.Errorf("apple: malformed id_token (expected 3 parts, got %d)", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return fmt.Errorf("apple: id_token payload base64: %w", err)
+	}
+	var claims struct {
+		Iss string `json:"iss"`
+		Aud any    `json:"aud"`
+		Exp int64  `json:"exp"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return fmt.Errorf("apple: id_token parse: %w", err)
+	}
+	switch {
+	case claims.Iss != appleAudience:
+		return fmt.Errorf("apple: id_token issuer mismatch")
+	case !audienceContains(claims.Aud, clientID):
+		return fmt.Errorf("apple: id_token audience mismatch")
+	case claims.Exp <= now.Unix():
+		return fmt.Errorf("apple: id_token expired or missing exp")
+	}
+	return nil
+}
+
+// audienceContains accepts the string and array forms of aud.
+func audienceContains(aud any, clientID string) bool {
+	switch v := aud.(type) {
+	case string:
+		return v == clientID
+	case []any:
+		for _, a := range v {
+			if a == clientID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // parseEmailVerified handles Apple's dual bool/string encoding.

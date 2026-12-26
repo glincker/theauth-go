@@ -21,6 +21,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/models"
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 )
 
@@ -336,6 +337,9 @@ func (s *Service) BeginLogin(ctx context.Context, connectionID models.ULID, rela
 	}
 	if err := s.tracker.Issue(ctx, connectionID.String(), req.ID, relayState, s.requestTTL()); err != nil {
 		return "", fmt.Errorf("theauth: saml track authn request: %w", err)
+	}
+	if b := bindingFrom(ctx); b.Issued != nil {
+		b.Issued(req.ID, s.requestTTL())
 	}
 	redirectURL, err := req.Redirect(relayState, sp)
 	if err != nil {
@@ -735,6 +739,9 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 				return models.User{}, false, err
 			}
 		}
+		if err := s.requireProvenForVerified(ctx, conn.OrganizationID, *user); err != nil {
+			return models.User{}, false, err
+		}
 		_ = s.storage.TouchSAMLIdentityLastLogin(ctx, ident.ID, time.Now())
 		return *user, false, nil
 	} else if !errors.Is(err, models.ErrStorageNotFound) {
@@ -745,6 +752,9 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 	// reach an account that organization holds exclusively.
 	if user, err := s.storage.UserByEmail(ctx, mapped.Email); err == nil {
 		if err := s.requireExclusiveMember(ctx, conn.OrganizationID, user.ID); err != nil {
+			return models.User{}, false, err
+		}
+		if err := s.requireProvenForVerified(ctx, conn.OrganizationID, *user); err != nil {
 			return models.User{}, false, err
 		}
 		if _, err := s.storage.UpsertSAMLIdentity(ctx, models.SAMLIdentity{
@@ -829,6 +839,21 @@ func (s *Service) findOrCreateUser(ctx context.Context, conn *models.SAMLConnect
 	return created, true, nil
 }
 
+// requireProvenForVerified keeps an organization's IdP away from an account whose owner proved the
+// address, unless the organization has proven that domain.
+func (s *Service) requireProvenForVerified(ctx context.Context, orgID models.ULID, user models.User) error {
+	if user.EmailVerifiedAt == nil {
+		return nil
+	}
+	if s.proof != nil {
+		proven, err := s.proof(ctx, orgID, user.Email)
+		if err != nil || proven {
+			return err
+		}
+	}
+	return errors.Join(ErrSAMLInvalidAssertion, errSAMLForeignAccount)
+}
+
 // requireExclusiveMember passes only for a member of orgID who belongs to no other organization.
 func (s *Service) requireExclusiveMember(ctx context.Context, orgID, userID models.ULID) error {
 	if _, err := s.storage.OrganizationMemberRole(ctx, orgID, userID); err != nil {
@@ -890,6 +915,10 @@ func (s *Service) enforceReplay(ctx context.Context, connID string, a *saml.Asse
 				continue
 			}
 			seen[id] = true
+			// Checked before Consume, so another browser cannot use up the request.
+			if b := bindingFrom(ctx); b.Holds != nil && !b.Holds(id) {
+				return errors.Join(ErrSAMLInvalidAssertion, errors.New("login was not started by this browser"))
+			}
 			ok, err := s.tracker.Consume(ctx, connID, id, "")
 			if err != nil {
 				return fmt.Errorf("theauth: saml request tracker: %w", err)
@@ -953,6 +982,11 @@ func parseIdPCert(pemText string) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if k, ok := c.PublicKey.(*rsa.PublicKey); ok {
+		if err := rsakey.Check(k); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
@@ -965,6 +999,9 @@ func validateInput(in *SAMLConnectionInput) error {
 	}
 	if in.IdPEntityID == "" || in.IdPSSOURL == "" || in.IdPX509Cert == "" {
 		return errors.New("theauth: SAML connection requires idP entity id, sso url, and x509 cert")
+	}
+	if _, err := parseIdPCert(in.IdPX509Cert); err != nil {
+		return fmt.Errorf("theauth: SAML idP x509 cert invalid: %w", err)
 	}
 	if _, err := url.Parse(in.IdPSSOURL); err != nil {
 		return fmt.Errorf("theauth: SAML idP sso url invalid: %w", err)

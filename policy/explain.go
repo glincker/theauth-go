@@ -88,7 +88,7 @@ func (e Evaluator) Explain(req Request, policies ...*Policy) Explanation {
 		}
 		if p, s, ok := findDecided(d, req, policies); ok {
 			for _, c := range s.Conditions {
-				x.Conditions = append(x.Conditions, conditionResult(p.ID, d.StatementID, c, req))
+				x.Conditions = append(x.Conditions, conditionResult(p.ID, d.StatementID, c, req, s.Effect))
 			}
 		}
 		return x
@@ -102,7 +102,7 @@ func (e Evaluator) Explain(req Request, policies ...*Policy) Explanation {
 				continue
 			}
 			for _, c := range s.Conditions {
-				if r := conditionResult(p.ID, stmtID(s, i), c, req); !r.Passed {
+				if r := conditionResult(p.ID, stmtID(s, i), c, req, s.Effect); !r.Passed {
 					x.Conditions = append(x.Conditions, r)
 				}
 			}
@@ -139,10 +139,10 @@ func findDecided(d Decision, req Request, policies []*Policy) (*Policy, Statemen
 	return nil, Statement{}, false
 }
 
-func conditionResult(policyID, statement string, c Condition, req Request) ConditionResult {
+func conditionResult(policyID, statement string, c Condition, req Request, effect Effect) ConditionResult {
 	r := ConditionResult{
 		PolicyID: policyID, StatementID: statement, Op: c.Op, Key: c.Key,
-		Values: slices.Clone(c.Values), Passed: c.holds(req),
+		Values: slices.Clone(c.Values), Passed: c.met(req, effect),
 	}
 	state := "failed"
 	if r.Passed {

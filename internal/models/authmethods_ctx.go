@@ -7,6 +7,10 @@ import (
 
 type authRecordKey struct{}
 
+// NoInteractiveAuth is the expired ElevatedUntil stamped on a session link's session, so its
+// creation never counts as a sign-in. A later step-up overwrites it.
+var NoInteractiveAuth = time.Unix(86400, 0).UTC()
+
 // AuthRecord is the authentication record a sign-in flow asks the session
 // service to store on the session it is about to mint.
 type AuthRecord struct {

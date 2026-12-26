@@ -147,6 +147,9 @@ func (s *Service) GrantDelegation(ctx context.Context, in models.GrantDelegation
 		return models.DelegationGrant{}, models.ErrAgentExpired
 	}
 	now := time.Now().UTC()
+	if in.ExpiresAt != nil && !in.ExpiresAt.After(now) {
+		return models.DelegationGrant{}, errors.New("theauth: GrantDelegation ExpiresAt must be in the future")
+	}
 	row := models.DelegationGrant{
 		ID:                 ulid.New(),
 		UserID:             in.UserID,
@@ -268,13 +271,8 @@ func Active(g *models.DelegationGrant, now time.Time) bool {
 // than carry a duplicate.
 func NarrowScope(requested, subjectScope, grantScope []string) ([]string, bool) {
 	if len(requested) == 0 {
-		// Default to the strict intersection of subject and grant; falls
-		// back to the grant scope when subject scope is empty.
-		base := subjectScope
-		if len(base) == 0 {
-			base = grantScope
-		}
-		return chain.ScopeIntersect(base, grantScope), true
+		// Default to the strict intersection: an empty subject scope yields nothing.
+		return chain.ScopeIntersect(subjectScope, grantScope), true
 	}
 	if !chain.ScopeSubset(requested, subjectScope) {
 		return nil, false

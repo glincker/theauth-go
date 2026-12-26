@@ -87,8 +87,8 @@ func LinkPasswordForTest(a *theauth.TheAuth, ctx context.Context, sessionToken, 
 	return testhooks.LinkPassword(a, ctx, sessionToken, password)
 }
 
-func MergeAccountsForTest(a *theauth.TheAuth, ctx context.Context, sessionToken string, secondaryID theauth.ULID) error {
-	return testhooks.MergeAccounts(a, ctx, sessionToken, secondaryID)
+func MergeAccountsForTest(a *theauth.TheAuth, ctx context.Context, sessionToken string, secondaryID theauth.ULID, secondaryToken string) error {
+	return testhooks.MergeAccounts(a, ctx, sessionToken, secondaryID, secondaryToken)
 }
 
 func UnlinkOAuthForTest(a *theauth.TheAuth, ctx context.Context, sessionToken, provider string) error {

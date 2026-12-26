@@ -42,6 +42,16 @@ func (s *Service) dpopThumbprintForRequest(req TokenRequest) (string, error) {
 	return proof.Thumbprint, nil
 }
 
+// requiredDPoPThumbprint verifies the proof only for clients on RequireDPoPForClients, on grants
+// that issue Bearer tokens to everyone else.
+func (s *Service) requiredDPoPThumbprint(clientID string, req TokenRequest) (string, error) {
+	if s.dpopSvc == nil || !s.dpopSvc.ClientRequiresDPoP(clientID) {
+		return "", nil
+	}
+	req.ClientID = clientID
+	return s.dpopThumbprintForRequest(req)
+}
+
 // IssueDPoPNonce mints a DPoP-Nonce value, or "" when DPoP is disabled.
 func (s *Service) IssueDPoPNonce() string {
 	if s == nil || s.dpopSvc == nil {

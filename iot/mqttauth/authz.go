@@ -16,13 +16,27 @@ func (h *Handler) authorize(ctx context.Context, req brokerRequest, action Actio
 	id := req.DeviceID
 	bound := id != "" // the broker relays client_attrs.device_id that authn set
 	if id == "" {
+		// The username fallback is only safe when login already tied the username to the device
+		// (Mosquitto), or the client ID does.
+		if h.cfg.AllowAnyClientID && !req.usernameBound {
+			return Decision{Reason: "no device attribute"}, nil, false
+		}
 		id = req.Username
 	}
 	if id == "" {
 		return Decision{Reason: "no device identity"}, nil, false
 	}
-	if !bound && !h.cfg.AllowAnyClientID && !clientIDBound(req.ClientID, id) {
-		return Decision{Reason: "client id not bound to device"}, nil, false
+	if !bound && !h.cfg.AllowAnyClientID {
+		if !clientIDBound(req.ClientID, id) {
+			return Decision{Reason: "client id not bound to device"}, nil, false
+		}
+		if reason := h.suffixOwner(ctx, req.ClientID, id); reason != "" {
+			dec := Decision{Reason: reason}
+			if reason == "store error" {
+				dec.Code = CodeIndeterminate
+			}
+			return dec, nil, false
+		}
 	}
 	// The token comes before any cache or store read: a purge after this point stops the puts below.
 	tok := h.cache.token(id)

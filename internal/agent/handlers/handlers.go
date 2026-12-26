@@ -243,12 +243,12 @@ func (h *Handler) listDelegations(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) createDelegation(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := httpx.ParseULIDPath(r, "orgID")
 	var body struct {
-		UserID             string    `json:"userId"`
-		AgentID            string    `json:"agentId"`
-		Scope              []string  `json:"scope"`
-		Resource           string    `json:"resource"`
-		MaxDurationSeconds int       `json:"maxDurationSeconds"`
-		ExpiresAt          time.Time `json:"expiresAt,omitempty"`
+		UserID             string     `json:"userId"`
+		AgentID            string     `json:"agentId"`
+		Scope              []string   `json:"scope"`
+		Resource           string     `json:"resource"`
+		MaxDurationSeconds int        `json:"maxDurationSeconds"`
+		ExpiresAt          *time.Time `json:"expiresAt,omitempty"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")
@@ -283,10 +283,7 @@ func (h *Handler) createDelegation(w http.ResponseWriter, r *http.Request) {
 		Resource:           body.Resource,
 		MaxDurationSeconds: body.MaxDurationSeconds,
 	}
-	if !body.ExpiresAt.IsZero() {
-		t := body.ExpiresAt
-		in.ExpiresAt = &t
-	}
+	in.ExpiresAt = body.ExpiresAt
 	grant, err := h.delegations.GrantDelegation(r.Context(), in)
 	if err != nil {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, err.Error(), "")

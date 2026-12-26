@@ -79,7 +79,12 @@ type Handler struct {
 	challengeCfg  ChallengeCookieConfig
 	userFromCtx   func(r *http.Request) (*models.User, bool)
 	clientIP      func(*http.Request) string
+	// factorAuth, when set, replaces requireAuth on routes that add or remove a passkey.
+	factorAuth func(http.Handler) http.Handler
 }
+
+// SetFactorChangeAuth installs a stricter auth middleware for register and delete.
+func (h *Handler) SetFactorChangeAuth(mw func(http.Handler) http.Handler) { h.factorAuth = mw }
 
 // New constructs a Handler. The userFromCtx indirection lets the
 // register and credential endpoints pull the authenticated user out
@@ -127,13 +132,17 @@ func (h *Handler) ipOf(r *http.Request) string {
 // ipLimit rate-limit middleware and the requireAuth middleware so the
 // auth + rate-limit state stays owned by root.
 func (h *Handler) Mount(r chi.Router, ipLimit, requireAuth func(http.Handler) http.Handler) {
+	factorAuth := requireAuth
+	if h.factorAuth != nil {
+		factorAuth = h.factorAuth
+	}
 	r.Route("/webauthn", func(r chi.Router) {
-		r.With(ipLimit, requireAuth).Post("/register/begin", h.handleRegisterBegin)
-		r.With(ipLimit, requireAuth).Post("/register/finish", h.handleRegisterFinish)
+		r.With(ipLimit, factorAuth).Post("/register/begin", h.handleRegisterBegin)
+		r.With(ipLimit, factorAuth).Post("/register/finish", h.handleRegisterFinish)
 		r.With(ipLimit).Post("/login/begin", h.handleLoginBegin)
 		r.With(ipLimit).Post("/login/finish", h.handleLoginFinish)
 		r.With(requireAuth).Get("/credentials", h.handleCredentialsList)
-		r.With(requireAuth).Delete("/credentials/{id}", h.handleCredentialsDelete)
+		r.With(factorAuth).Delete("/credentials/{id}", h.handleCredentialsDelete)
 		r.With(requireAuth).Patch("/credentials/{id}", h.handleCredentialsRename)
 		r.With(requireAuth).Get("/signals", h.handleSignals)
 	})

@@ -54,6 +54,7 @@ type AttachGate func(ctx context.Context, orgID, actorID, userID models.ULID, ro
 
 // Handler owns the seven /auth/orgs/* endpoints.
 type Handler struct {
+	writeGate   func(http.Handler) http.Handler
 	svc         Service
 	requireRole RoleChecker
 	userFromCtx UserFromCtx
@@ -77,18 +78,29 @@ func New(svc Service, requireRole RoleChecker, userFromCtx UserFromCtx, sessFrom
 // the same /auth/orgs tree.
 func (h *Handler) RequireRole() RoleChecker { return h.requireRole }
 
+// WithWriteGate runs gate, after authentication, on creating an organization and on adding or
+// removing a member. It returns h.
+func (h *Handler) WithWriteGate(gate func(http.Handler) http.Handler) *Handler {
+	h.writeGate = gate
+	return h
+}
+
 // Mount registers /orgs/* under r. requireAuth wraps every endpoint
 // (matches the legacy root which called .With(a.RequireAuth()) on each
 // route). The caller is expected to mount subroute trees (SAML
 // connections, SCIM tokens) after Mount returns, using the same chi
 // router and any additional handlers the root owns.
 func (h *Handler) Mount(r chi.Router, requireAuth func(http.Handler) http.Handler, mountSub func(r chi.Router)) {
+	gate := h.writeGate
+	if gate == nil {
+		gate = func(next http.Handler) http.Handler { return next }
+	}
 	r.Route("/orgs", func(r chi.Router) {
-		r.With(requireAuth).Post("/", h.handleCreate)
+		r.With(requireAuth, gate).Post("/", h.handleCreate)
 		r.With(requireAuth).Get("/", h.handleList)
 		r.With(requireAuth).Get("/{id}", h.handleGet)
-		r.With(requireAuth).Post("/{id}/members", h.handleAddMember)
-		r.With(requireAuth).Delete("/{id}/members/{userId}", h.handleRemoveMember)
+		r.With(requireAuth, gate).Post("/{id}/members", h.handleAddMember)
+		r.With(requireAuth, gate).Delete("/{id}/members/{userId}", h.handleRemoveMember)
 		r.With(requireAuth).Post("/{id}/activate", h.handleActivate)
 		r.With(requireAuth).Post("/clear-active", h.handleClearActive)
 		if mountSub != nil {

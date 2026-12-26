@@ -104,6 +104,11 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (*theauth.User, e
 		}
 		return nil, err
 	}
+	// The column collation must never decide which account an address names.
+	// EqualFold would also match lookalike letters such as U+017F, so it is not used.
+	if strings.ToLower(u.Email) != strings.ToLower(email) { //nolint:staticcheck
+		return nil, storage.ErrNotFound
+	}
 	return &u, nil
 }
 

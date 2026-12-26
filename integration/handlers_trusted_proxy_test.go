@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/internal/ratelimit"
 	"github.com/glincker/theauth-go/v2/storage/memory"
 	"github.com/go-chi/chi/v5"
 )
@@ -105,7 +106,8 @@ func TestPasswordHandlersResolveClientIPBehindTrustedProxy(t *testing.T) {
 				t.Fatalf("bad signin unexpectedly succeeded")
 			}
 
-			if want := "login:" + tc.want + "|" + email; !rec.hasKey(want) {
+			// The throttle counts an IPv6 /64 as one client.
+			if want := "login:" + ratelimit.Key(tc.want) + "|" + email; !rec.hasKey(want) {
 				t.Errorf("throttle key %q not recorded; keys=%v", want, rec.keys)
 			}
 

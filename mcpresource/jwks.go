@@ -41,6 +41,10 @@ type jwksCache struct {
 	mu          sync.RWMutex
 	keys        map[string]jwksKey
 	lastFetched time.Time
+	// lastAttempt and lastErr throttle refreshes while the AS is failing; fetching is single flight.
+	lastAttempt time.Time
+	lastErr     error
+	fetching    sync.Mutex
 }
 
 func newJWKSCache(uri string, client *http.Client, ttl time.Duration) *jwksCache {
@@ -142,13 +146,23 @@ func (c *jwksCache) staleLimit() time.Duration {
 // refresh pulls the JWKS document and rebuilds the cache. Throttled by
 // minRefreshInterval so a flood of unknown-kid tokens cannot DoS the AS.
 func (c *jwksCache) refresh() error {
-	c.mu.Lock()
-	if c.clock().Sub(c.lastFetched) < c.minRefreshInterval && len(c.keys) > 0 {
-		c.mu.Unlock()
-		return nil
+	c.fetching.Lock()
+	defer c.fetching.Unlock()
+	c.mu.RLock()
+	recent := c.clock().Sub(c.lastAttempt) < c.minRefreshInterval
+	lastErr := c.lastErr
+	c.mu.RUnlock()
+	if recent {
+		return lastErr
 	}
+	err := c.fetch()
+	c.mu.Lock()
+	c.lastAttempt, c.lastErr = c.clock(), err
 	c.mu.Unlock()
+	return err
+}
 
+func (c *jwksCache) fetch() error {
 	req, err := http.NewRequest(http.MethodGet, c.uri, nil)
 	if err != nil {
 		return fmt.Errorf("mcpresource: jwks request build: %w", err)
@@ -226,6 +240,7 @@ func (c *jwksCache) refresh() error {
 func (c *jwksCache) forceRefresh() {
 	c.mu.Lock()
 	c.lastFetched = time.Time{}
+	c.lastAttempt = time.Time{}
 	c.mu.Unlock()
 }
 

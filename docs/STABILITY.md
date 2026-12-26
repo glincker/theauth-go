@@ -129,7 +129,9 @@ SAML SSO, SCIM, organizations and RBAC are Beta: the API is listed stable and th
 - Persistent sessions: `Config.PersistentSessions`, `PersistentSessionStorage` and related symbols.
 - Social login redirect control: `OAuthConfig.RedirectURI`, `OAuthConfig.RedirectURIAllowedHosts`, `OAuthConfig.AllowInsecureRedirectURI`, `OAuthStart`, `OAuthCallback`, `OAuthStartResult`, `OAuthCallbackResult`.
 - Authorization server extensions: OpenID Provider features, the OAuth device grant, DPoP, CIMD, PAR, JAR, CIBA, RAR and ID-JAG. This includes `CIMDConfig.AllowPrivateNetworks` and `CIMDConfig.DenyHost`.
-- `SAMLConfig.AllowedRelayStates`.
+- `SAMLConfig.AllowedRelayStates`, `SAMLConfig.DisableBrowserBinding` and `SAMLConfig.LoginRateLimitPerMinute`.
+- `Config.RequireRecentAuthForFactorChanges` and `ClientCompat.AllowScopesOutsideRegistration`.
+- `Config.ProviderResolverEmailTrust`, `Config.AllowLinkSessionCredentialChanges`, `ErrPasswordAlreadySet` and `DeviceAuthorizationConfig.AllowSelfRegisteredClients`.
 - `Config.TrustAssertedEmails`, `SAMLConnection.AllowIDPInitiated`, `SAMLConnectionInput.AllowIDPInitiated`, `AgentStatusGuardStorage` and `UserEmailVerificationStorage`.
 - Imports: `ImportAPIToken`, the legacy token and bcrypt options, `sqlite.NewTx` and the `Import*To` helpers.
 - Root symbols added after v2.6.0 that are not in the stable list, for example email change, data export, sign-in notices, connected apps, captcha and SSO domains.

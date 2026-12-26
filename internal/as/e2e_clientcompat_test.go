@@ -114,6 +114,7 @@ func TestClientCompatRecordedShapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			clientID, httpClient := compatFixtureServer(t, tc.fixture)
 			withCIMD := func(c *theauth.AuthorizationServerConfig) {
+				c.AllowUnconsentedClients = true
 				c.CIMD = &theauth.CIMDConfig{
 					TrustPolicy: theauth.AllowAnyHTTPS(), HTTPClient: httpClient, CacheTTL: time.Minute,
 					// The cursor fixture registers a bare cursor:// redirect.
@@ -232,6 +233,7 @@ func TestClientCompatDefaultsStayStrict(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			a, store := newASInstance(t, func(c *theauth.AuthorizationServerConfig) {
+				c.AllowUnconsentedClients = true
 				c.CIMD = &theauth.CIMDConfig{TrustPolicy: theauth.AllowAnyHTTPS(), HTTPClient: httpClient, CacheTTL: time.Minute}
 				c.ClientCompat = tc.compat
 			})
@@ -333,6 +335,7 @@ func TestCursorSchemeNeedsOperatorOptIn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, store := newASInstance(t, func(c *theauth.AuthorizationServerConfig) {
+				c.AllowUnconsentedClients = true
 				c.CIMD = &theauth.CIMDConfig{
 					TrustPolicy: theauth.AllowAnyHTTPS(), HTTPClient: httpClient, CacheTTL: time.Minute,
 					AllowedRedirectSchemes: tc.schemes,

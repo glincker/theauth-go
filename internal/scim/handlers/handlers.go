@@ -347,13 +347,19 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, models.ErrStorageNotFound) {
 			// Only an account with no organization left (deprovisioned) may be claimed back by email.
 			if byEmail, eerr := h.storage.UserByEmail(r.Context(), email); eerr == nil && byEmail.ExternalID == body.ExternalID && h.unaffiliated(r.Context(), byEmail.ID) {
-				existing = byEmail
-				err = nil
+				proven, ok := h.emailProven(w, r, orgID, byEmail.Email)
+				if !ok {
+					return
+				}
+				if proven {
+					existing = byEmail
+					err = nil
+				}
 			}
 		}
 		if err == nil && existing != nil {
-			before := existing.Email
-			if before != email && !h.mayChangeEmail(w, r, orgID, existing.ID) {
+			before, profile := existing.Email, profileOf(existing)
+			if before != email && !h.mayChangeEmail(w, r, orgID, existing.ID, before) {
 				return
 			}
 			existing.Email = email
@@ -361,6 +367,9 @@ func (h *Handler) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 			existing.FamilyName = body.Name.FamilyName
 			existing.DisplayName = internalscim.NonEmpty(body.DisplayName, body.Name.Formatted)
 			existing.Name = internalscim.NonEmpty(body.Name.Formatted, existing.DisplayName)
+			if profileOf(existing) != profile && !h.mayChangeProfile(w, r, orgID, existing.ID) {
+				return
+			}
 			if !h.saveUser(w, r, orgID, existing, before) {
 				return
 			}
@@ -438,13 +447,40 @@ func (h *Handler) handleUserPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	active := true
-	before := user.Email
+	before, profile := user.Email, profileOf(user)
 	if err := internalscim.ApplyUserPatch(user, body.Operations, &active); err != nil {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "unsupported patch op or path")
 		return
 	}
-	if user.Email != before && !h.mayChangeEmail(w, r, orgID, user.ID) {
-		return
+	if user.Email != before {
+		user.Email = h.cfg.Email.Normalize(user.Email)
+	}
+	if user.Email != before {
+		refusal, ok := h.emailChangeRefusal(w, r, orgID, user.ID, before)
+		if !ok {
+			return
+		}
+		if refusal != "" {
+			if active {
+				writeSCIMError(w, http.StatusForbidden, "mutability", refusal)
+				return
+			}
+			// A deactivation still runs; only the refused address change is dropped.
+			user.Email = before
+		}
+	}
+	if profileOf(user) != profile {
+		shared, ok := h.sharedElsewhere(w, r, orgID, user.ID)
+		if !ok {
+			return
+		}
+		if shared {
+			if active {
+				writeSCIMError(w, http.StatusForbidden, "mutability", sharedProfileRefusal)
+				return
+			}
+			profile.apply(user)
+		}
 	}
 	// Refused before the first write, so a rejected deprovision changes nothing.
 	if !active && !h.mayDeprovision(w, r, orgID, user.ID) {
@@ -753,21 +789,70 @@ func (h *Handler) unaffiliated(ctx context.Context, userID models.ULID) bool {
 	return err == nil && len(orgs) == 0
 }
 
-// mayChangeEmail refuses to move the sign-in email of a user other organizations also hold. It writes
-// the SCIM error on refusal.
-func (h *Handler) mayChangeEmail(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
+const sharedProfileRefusal = "profile of a user shared with another organization cannot be changed"
+
+// userProfile holds the SCIM fields that are global to a user, not scoped to one organization.
+type userProfile struct {
+	externalID, name, givenName, familyName, displayName string
+}
+
+func profileOf(u *models.User) userProfile {
+	return userProfile{u.ExternalID, u.Name, u.GivenName, u.FamilyName, u.DisplayName}
+}
+
+func (p userProfile) apply(u *models.User) {
+	u.ExternalID, u.Name, u.GivenName, u.FamilyName, u.DisplayName = p.externalID, p.name, p.givenName, p.familyName, p.displayName
+}
+
+// sharedElsewhere reports whether another organization holds the user. It returns ok false after
+// writing an error.
+func (h *Handler) sharedElsewhere(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) (shared, ok bool) {
 	orgs, err := h.storage.OrganizationsByUser(r.Context(), userID)
 	if err != nil {
 		writeSCIMError(w, http.StatusInternalServerError, "", "update failed")
-		return false
+		return false, false
 	}
 	for _, o := range orgs {
 		if o.ID != orgID {
-			writeSCIMError(w, http.StatusForbidden, "mutability", "email of a user shared with another organization cannot be changed")
-			return false
+			return true, true
 		}
 	}
-	return true
+	return false, true
+}
+
+// mayChangeProfile writes the SCIM error when the user is shared.
+func (h *Handler) mayChangeProfile(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID) bool {
+	shared, ok := h.sharedElsewhere(w, r, orgID, userID)
+	if ok && shared {
+		writeSCIMError(w, http.StatusForbidden, "mutability", sharedProfileRefusal)
+	}
+	return ok && !shared
+}
+
+// mayChangeEmail writes the SCIM error when emailChangeRefusal refuses.
+func (h *Handler) mayChangeEmail(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, current string) bool {
+	refusal, ok := h.emailChangeRefusal(w, r, orgID, userID, current)
+	if ok && refusal != "" {
+		writeSCIMError(w, http.StatusForbidden, "mutability", refusal)
+	}
+	return ok && refusal == ""
+}
+
+// emailChangeRefusal allows moving a sign-in email only for a user no other organization holds, at
+// an address the organization has proven. It returns why not, or ok false after writing an error.
+func (h *Handler) emailChangeRefusal(w http.ResponseWriter, r *http.Request, orgID, userID models.ULID, current string) (string, bool) {
+	shared, ok := h.sharedElsewhere(w, r, orgID, userID)
+	if !ok {
+		return "", false
+	}
+	if shared {
+		return "email of a user shared with another organization cannot be changed", true
+	}
+	proven, ok := h.emailProven(w, r, orgID, current)
+	if ok && !proven {
+		return "email domain is not verified for this organization", true
+	}
+	return "", ok
 }
 
 // emailProven runs the proof for orgID. It writes the SCIM error when the check itself fails.
@@ -956,6 +1041,27 @@ func (h *Handler) deprovision(w http.ResponseWriter, r *http.Request, orgID, use
 		if o.ID != orgID {
 			last = false
 			break
+		}
+	}
+	// The whole account is disabled only for an address the organization has proven. Otherwise the
+	// user just leaves this organization.
+	if last {
+		user, err := h.storage.UserByID(ctx, userID)
+		if err != nil {
+			writeSCIMError(w, http.StatusInternalServerError, "", "user disable failed")
+			return false
+		}
+		proven, ok := h.emailProven(w, r, orgID, user.Email)
+		if !ok {
+			return false
+		}
+		last = proven
+		// Leaving the only organization still ends the tokens, without disabling the account.
+		if t, ok := h.storage.(ownerTokenRevoker); ok && !proven {
+			if _, err := t.RevokeAPITokensByOwner(ctx, userID, time.Now().UTC()); err != nil {
+				writeSCIMError(w, http.StatusInternalServerError, "", "token revocation failed")
+				return false
+			}
 		}
 	}
 	if last {

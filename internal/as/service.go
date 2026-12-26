@@ -434,6 +434,13 @@ func scopeSubset(sub, sup []string) bool {
 	return true
 }
 
+// registeredScopesAllow reports whether scope stays within the client's registered scopes. A client
+// registered without a scope list is not restricted.
+func registeredScopesAllow(client *models.OAuthClient, scope []string) bool {
+	registered := scopeSplit(client.Scope)
+	return len(registered) == 0 || scopeSubset(scope, registered)
+}
+
 // scopeJoin renders scopes in the space-separated form used by JWT claims and client metadata.
 func scopeJoin(scope []string) string { return strings.Join(scope, " ") }
 

@@ -274,6 +274,9 @@ var (
 	inputRe  = regexp.MustCompile(`(?is)<input[^>]*?\sname="([^"]+)"[^>]*?\svalue="([^"]*)"`)
 )
 
+// spCookies are the login cookies the service provider set, which a browser sends back to the ACS.
+var spCookies []*http.Cookie
+
 // signIn plays the browser: SP login, Keycloak password form, then the auto-submitted response form.
 // It returns the form Keycloak wants posted to the ACS.
 func signIn(t *testing.T, sp *serviceProvider, conn theauth.SAMLConnection, email, relay string) url.Values {
@@ -287,6 +290,7 @@ func signIn(t *testing.T, sp *serviceProvider, conn theauth.SAMLConnection, emai
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("sp login: %d %s", resp.StatusCode, body)
 	}
+	spCookies = append(spCookies, resp.Cookies()...)
 	idp := &http.Client{Jar: &looseJar{cookies: map[string]*http.Cookie{}}}
 	resp, err = idp.Get(resp.Header.Get("Location"))
 	if err != nil {
@@ -312,7 +316,8 @@ func signIn(t *testing.T, sp *serviceProvider, conn theauth.SAMLConnection, emai
 	return form
 }
 
-// postACS submits the response the way a cross-site form post does: foreign Origin, no SP cookies.
+// postACS submits the response the way a cross-site form post does: foreign Origin, only
+// the SameSite=None login cookies.
 func postACS(t *testing.T, k *keycloakAdmin, conn theauth.SAMLConnection, form url.Values) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, conn.SPACSURL, strings.NewReader(form.Encode()))
@@ -321,11 +326,19 @@ func postACS(t *testing.T, k *keycloakAdmin, conn theauth.SAMLConnection, form u
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", k.base)
+	for _, c := range spCookies {
+		req.AddCookie(c)
+	}
 	resp, err := (&http.Client{CheckRedirect: noRedirect}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp, read(t, resp)
+	body := read(t, resp)
+	// A refusal by the Origin check would let the negative cases pass for the wrong reason.
+	if strings.Contains(body, "csrf_origin_rejected") {
+		t.Fatalf("acs: origin check refused the post: %s", body)
+	}
+	return resp, body
 }
 
 func sessionUser(t *testing.T, sp *serviceProvider, resp *http.Response) theauth.User {

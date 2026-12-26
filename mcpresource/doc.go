@@ -5,6 +5,7 @@
 //
 //	v := mcpresource.New(
 //	    "https://mcp.example.com",
+//	    mcpresource.WithIssuer("https://as.example.com"),
 //	    mcpresource.WithJWKS("https://as.example.com/oauth/jwks"),
 //	    mcpresource.WithIntrospection(
 //	        "https://as.example.com/oauth/introspect",
@@ -39,6 +40,7 @@
 // introspection endpoint.
 //
 // The package validates the JWT signature against a cached JWKS, enforces the
+// issuer set with WithIssuer (iss is not checked without it) and the
 // audience claim against the configured resource URI and checks expiry with a
 // small skew tolerance. Only tokens that carry an act claim or a
 // delegation_grant_id are rechecked against the AS introspection endpoint

@@ -85,6 +85,15 @@ type Config struct {
 	MaxAttempts int
 	// LockoutDuration is how long a destination stays locked. Default 15 minutes.
 	LockoutDuration time.Duration
+	// MaxTotalAttempts is the number of attempts against pending codes allowed within AttemptWindow
+	// before the destination is locked for that long. Default 4 times MaxAttempts.
+	//
+	// Experimental: may change in a minor release.
+	MaxTotalAttempts int
+	// AttemptWindow is the window for MaxTotalAttempts. Default 1 hour.
+	//
+	// Experimental: may change in a minor release.
+	AttemptWindow time.Duration
 	// Rand is the entropy source. Defaults to crypto/rand.
 	Rand io.Reader
 }
@@ -122,6 +131,12 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.LockoutDuration <= 0 {
 		cfg.LockoutDuration = 15 * time.Minute
+	}
+	if cfg.MaxTotalAttempts <= 0 {
+		cfg.MaxTotalAttempts = 4 * cfg.MaxAttempts
+	}
+	if cfg.AttemptWindow <= 0 {
+		cfg.AttemptWindow = time.Hour
 	}
 	if cfg.Rand == nil {
 		cfg.Rand = rand.Reader
@@ -197,6 +212,21 @@ func (s *Service) Verify(ctx context.Context, purpose, to, code string) error {
 	if err != nil {
 		return err
 	}
+	// Counted across codes, and only while one is pending, so calls with nothing to guess cannot
+	// lock a destination. Issue never resets it, only a successful Verify does.
+	if ok {
+		total, err := s.cfg.Cache.Incr(ctx, "otp:total:"+id, s.cfg.AttemptWindow)
+		if err != nil {
+			return err
+		}
+		if total > int64(s.cfg.MaxTotalAttempts) {
+			if err := s.cfg.Cache.Set(ctx, "otp:lock:"+id, []byte{1}, s.cfg.AttemptWindow); err != nil {
+				return err
+			}
+			_ = s.cfg.Cache.Delete(ctx, "otp:code:"+id)
+			return ErrLocked
+		}
+	}
 	if !ok {
 		// Compare against a dummy so absent and wrong codes cost the same.
 		want = []byte(s.mac(id, "absent"))
@@ -218,6 +248,7 @@ func (s *Service) Verify(ctx context.Context, purpose, to, code string) error {
 	}
 	_ = s.cfg.Cache.Delete(ctx, "otp:code:"+id)
 	_ = s.cfg.Cache.Delete(ctx, "otp:att:"+id)
+	_ = s.cfg.Cache.Delete(ctx, "otp:total:"+id)
 	return nil
 }
 

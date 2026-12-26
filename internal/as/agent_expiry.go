@@ -1,6 +1,7 @@
 package as
 
 import (
+	"context"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/internal/chain"
@@ -24,9 +25,13 @@ func agentLiveErr(ag *models.Agent, now time.Time) error {
 	return nil
 }
 
-// agentLive reports whether the agent is active and not expired at now.
-func agentLive(ag *models.Agent, now time.Time) bool {
-	return agentLiveErr(ag, now) == nil
+// checkAgentUsable is agentLiveErr plus the owner check: an agent acts for its owner, so a disabled
+// owner stops it. Org-owned agents have no owner user.
+func (s *Service) checkAgentUsable(ctx context.Context, ag *models.Agent, now time.Time) error {
+	if err := agentLiveErr(ag, now); err != nil {
+		return err
+	}
+	return s.checkUserEnabled(ctx, ag.OwnerUserID)
 }
 
 // agentExpiryBound returns the agent's expiry, or the zero time when it has none. The zero value

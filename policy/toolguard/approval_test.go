@@ -41,8 +41,6 @@ func TestHashApprovalAction(t *testing.T) {
 	}{
 		{"struct equals map", pay{To: "bob", Amount: 5}},
 		{"key order", map[string]any{"amount": 5, "to": "bob"}},
-		{"reserved prefix dropped", map[string]any{"to": "bob", "amount": 5, "theauthHook": "allow", "TheAuthX": 1}},
-		{"approvalId dropped", map[string]any{"to": "bob", "amount": 5, "approvalId": "x", "inputProvenance": "y"}},
 	}
 	for _, tc := range same {
 		if got := h(tc.args); got != base {
@@ -54,6 +52,9 @@ func TestHashApprovalAction(t *testing.T) {
 	}
 	for name, args := range map[string]any{
 		"other value": map[string]any{"to": "eve", "amount": 5},
+		"theauth key": map[string]any{"to": "bob", "amount": 5, "theauthHook": "allow"},
+		"approvalId":  map[string]any{"to": "bob", "amount": 5, "approvalId": "x"},
+		"provenance":  map[string]any{"to": "bob", "amount": 5, "inputProvenance": "y"},
 		"extra key":   map[string]any{"to": "bob", "amount": 5, "note": "x"},
 		"nested":      map[string]any{"to": "bob", "amount": map[string]any{"v": 5}},
 	} {

@@ -16,8 +16,12 @@ import (
 	"hash"
 	"math/big"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 )
 
 // proof.go is the RFC 9449 section 4 proof parser and verifier. It has no third-party JWT
@@ -41,6 +45,19 @@ const (
 // DefaultAllowedAlgs is the set Service.New uses when AllowedSignAlgs is unset. EdDSA is included
 // because browsers and mobile SDKs use it, even though RFC 9449 leaves it optional.
 var DefaultAllowedAlgs = []string{AlgES256, AlgES384, AlgRS256, AlgPS256, AlgEdDSA}
+
+const (
+	// defaultMaxProofBytes is well above a proof carrying an 8192 bit RSA key.
+	defaultMaxProofBytes = 8 << 10
+	maxProofBytesEnv     = "THEAUTH_DPOP_MAX_PROOF_BYTES"
+)
+
+func maxProofBytes() int {
+	if n, err := strconv.Atoi(os.Getenv(maxProofBytesEnv)); err == nil && n > 0 {
+		return n
+	}
+	return defaultMaxProofBytes
+}
 
 // JWK is the minimal JSON Web Key the verifier needs: public members only. Private members are not
 // parsed, so a malformed proof cannot steer the verifier into unexpected fields.
@@ -127,6 +144,9 @@ var (
 // ParseProof splits a compact JWT and parses its header and payload. The signature is not verified,
 // so callers must use Service.Verify.
 func ParseProof(token string) (ProofHeader, ProofClaims, []byte, []byte, error) {
+	if len(token) > maxProofBytes() {
+		return ProofHeader{}, ProofClaims{}, nil, nil, fmt.Errorf("%w: proof too long", ErrMalformedProof)
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return ProofHeader{}, ProofClaims{}, nil, nil, ErrMalformedProof
@@ -197,6 +217,10 @@ func verifyECDSA(jwk *JWK, signingInput, sig []byte, curve elliptic.Curve, h has
 	byteSize := (curve.Params().BitSize + 7) / 8
 	uncompressed := make([]byte, 1+2*byteSize)
 	uncompressed[0] = 0x04
+	// Short (unpadded) coordinates are accepted; longer ones would slice out of range.
+	if len(xBytes) > byteSize || len(yBytes) > byteSize {
+		return fmt.Errorf("%w: jwk x/y too long", ErrMalformedProof)
+	}
 	copy(uncompressed[1+byteSize-len(xBytes):], xBytes)
 	copy(uncompressed[1+2*byteSize-len(yBytes):], yBytes)
 	var ecdhCurve ecdh.Curve
@@ -245,16 +269,11 @@ func verifyRSA(jwk *JWK, signingInput, sig []byte, hashAlg crypto.Hash, pss bool
 	if len(nBytes) == 0 || len(eBytes) == 0 {
 		return fmt.Errorf("%w: jwk n/e empty", ErrMalformedProof)
 	}
-	// RSA moduli must be at least 2048 bits, to block weak keys smuggled in by a client (RFC 7518
-	// section 6.3.1).
-	if len(nBytes)*8 < 2048 {
-		return fmt.Errorf("%w: rsa modulus shorter than 2048 bits", ErrMalformedProof)
+	// The size bounds follow RFC 7518 section 3.3 and keep verification cost predictable.
+	pub, err := rsakey.New(nBytes, eBytes)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrMalformedProof, err)
 	}
-	e := new(big.Int).SetBytes(eBytes).Int64()
-	if e <= 0 || e > 1<<31-1 {
-		return fmt.Errorf("%w: jwk e out of range", ErrMalformedProof)
-	}
-	pub := &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: int(e)}
 	h := hashAlg.New()
 	h.Write(signingInput)
 	digest := h.Sum(nil)

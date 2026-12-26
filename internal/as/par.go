@@ -118,6 +118,9 @@ func (s *Service) PushAuthorize(ctx context.Context, req AuthorizeRequest) (PARR
 	if err != nil {
 		return PARResponse{}, err
 	}
+	if err := s.checkRegisteredScopes(client, scope); err != nil {
+		return PARResponse{}, err
+	}
 	if _, _, err := s.parseAuthorizationDetails(client, req.AuthorizationDetails); err != nil {
 		return PARResponse{}, err
 	}

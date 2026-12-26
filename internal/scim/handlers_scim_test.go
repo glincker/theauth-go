@@ -27,6 +27,8 @@ func newSCIMTestStack(t *testing.T) (*theauth.TheAuth, *memory.Store, theauth.Or
 		BaseURL:       "https://scim.example.test",
 		Organizations: &theauth.OrganizationsConfig{},
 		SCIM:          &theauth.SCIMConfig{RequireHTTPS: false, MaxPageSize: 200},
+		// Moving or disabling an account needs a proven address.
+		TrustAssertedEmails: true,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -87,7 +87,7 @@ A custom `Approvals` that implements only `Open` and `Consume` still works and r
 
 ### Arguments are bound
 
-`Open` stores `toolguard.HashApprovalAction(action, resource, args)`: a SHA-256 of the canonical JSON of the action, the resource and the arguments. Object keys are sorted at every depth, so key order does not matter, and nil arguments hash like an empty object. Top level keys that belong to the library are left out of the hash, the same ones the TypeScript library strips: anything starting with `theauth` in any case, plus `approvalId` and `inputProvenance`. The guard audit metadata never copies tool arguments, so no separate stripping is needed there.
+`Open` stores `toolguard.HashApprovalAction(action, resource, args)`: a SHA-256 of the canonical JSON of the action, the resource and the arguments. Object keys are sorted at every depth, so key order does not matter, and nil arguments hash like an empty object. Every argument key is part of the hash, including `approvalId`, `inputProvenance` and keys that start with `theauth`, the same as the TypeScript library. An approval opened by an earlier release for arguments with one of those keys no longer matches, so open it again. The guard audit metadata never copies tool arguments, so no separate stripping is needed there.
 
 `toolguard.Tool` fills `Call.Args` from the typed arguments, so wrapped tools are bound without extra code. If you call `Authorize` directly, set `Call.Args`. Arguments that cannot be encoded as JSON (a channel, a cycle) make `Open` fail closed instead of storing an approval nobody could spend. The digest is stable inside this library. It is not promised byte for byte equal to the TypeScript digest for every input, so do not compare hashes across the two servers.
 

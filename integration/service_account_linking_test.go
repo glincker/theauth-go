@@ -188,7 +188,7 @@ func TestMergeAccountsMovesAllIdentities(t *testing.T) {
 	}
 
 	// Merge B into A.
-	if err := testutil.MergeAccountsForTest(a, ctx, sessA, userB.ID); err != nil {
+	if err := testutil.MergeAccountsForTest(a, ctx, sessA, userB.ID, sessB); err != nil {
 		t.Fatalf("MergeAccounts: %v", err)
 	}
 
@@ -394,7 +394,7 @@ func TestMergeRequiresStepUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = testutil.MergeAccountsForTest(a, ctx, tok, secondary.ID)
+	err = testutil.MergeAccountsForTest(a, ctx, tok, secondary.ID, "")
 	if err == nil {
 		t.Fatal("expected ErrStepUpRequired, got nil")
 	}

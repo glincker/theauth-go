@@ -3,9 +3,11 @@ package theauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/glincker/theauth-go/v2/crypto"
 	accounthandlers "github.com/glincker/theauth-go/v2/internal/account"
 	adminhandlers "github.com/glincker/theauth-go/v2/internal/admin"
 	agenthandlers "github.com/glincker/theauth-go/v2/internal/agent/handlers"
@@ -13,10 +15,12 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/doctor"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/identitylink"
+	"github.com/glincker/theauth-go/v2/internal/mailboxclaim"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	orghandlers "github.com/glincker/theauth-go/v2/internal/organizations/handlers"
 	samlhandlers "github.com/glincker/theauth-go/v2/internal/saml/handlers"
 	scimhandlers "github.com/glincker/theauth-go/v2/internal/scim/handlers"
+
 	"github.com/go-chi/chi/v5"
 )
 
@@ -95,6 +99,7 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 		sessionFromRequest,
 	)
 	h.WithLifecycle(adminLifecycleAdapter{a: a})
+	h.WithEmailNormalizer(a.normalizeEmail)
 	h.WithAttachGate(a.mayAttachMember)
 	h.WithMemberRemover(a.RemoveOrganizationMember)
 	h.WithPermissionCatalog(func(name string) bool {
@@ -103,7 +108,8 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 	})
 	h.Mount(
 		r,
-		a.RequireAuth(),
+		// Every admin write needs the caller's own sign-in.
+		a.requireAuthForWrites(),
 		func(permission string) func(http.Handler) http.Handler {
 			return a.RequirePermission(permission)
 		},
@@ -297,12 +303,12 @@ func (a *TheAuth) sessionTokenFromRequest(r *http.Request) (string, bool) {
 	return cookie.Value, true
 }
 
-// mountAccount wires the /account routes. It mounts only when AccountUX, AgentIdentity and the AS
-// are all configured. Identity-linking routes mount whenever identityLinkSvc is set.
+// mountAccount wires the /account routes and runs only with Config.AccountUX. Without AgentIdentity
+// and the AS it would serve identity linking alone, which New currently rules out.
 func (a *TheAuth) mountAccount(r chi.Router) {
 	if !a.accountUX || a.agentCfg == nil || a.as == nil {
 		if a.identityLinkSvc != nil {
-			h := accounthandlers.New(nil, nil, userFromRequest)
+			h := accounthandlers.New(nil, nil, userFromRequest).WithCredentialGate(a.requestMayChangeCredentials)
 			a.withSelfDelete(h)
 			h.WithIdentityLink(
 				accountIdentityLinkAdapter{a: a},
@@ -317,7 +323,7 @@ func (a *TheAuth) mountAccount(r chi.Router) {
 		accountAgentAdapter{a: a},
 		accountDelegationAdapter{a: a},
 		userFromRequest,
-	)
+	).WithCredentialGate(a.requestMayChangeCredentials)
 	a.withSelfDelete(h)
 	if a.identityLinkSvc != nil {
 		h.WithIdentityLink(
@@ -398,18 +404,18 @@ func (a *TheAuth) mountOrganizations(r chi.Router) {
 	mountSub := func(r chi.Router) {
 		if a.samlCfg != nil {
 			r.Route("/{orgId}/saml/connections", func(r chi.Router) {
-				r.Use(requireAuth)
+				r.Use(requireAuth, a.ownSignInForWrites)
 				a.mountSAMLConnectionCRUD(r)
 			})
 		}
 		if a.scimCfg != nil {
 			r.Route("/{orgId}/scim/tokens", func(r chi.Router) {
-				r.Use(requireAuth)
+				r.Use(requireAuth, a.ownSignInForWrites)
 				a.mountSCIMTokenCRUD(r)
 			})
 		}
 	}
-	h.Mount(r, requireAuth, mountSub)
+	h.WithWriteGate(a.ownSignInForWrites).Mount(r, requireAuth, mountSub)
 }
 
 // requireOrgRoleHTTP adapts the root requireOrgRole helper to the signature the extracted handler
@@ -514,6 +520,9 @@ func (a *TheAuth) newSAMLHandler() *samlhandlers.Handler {
 	)
 	if a.samlCfg != nil {
 		h.SetAllowedRelayStates(a.samlCfg.AllowedRelayStates)
+		if a.samlCfg.DisableBrowserBinding {
+			h.DisableBrowserBinding()
+		}
 	}
 	h.AttachCRUD(samlConnectionServiceAdapter{a: a}, a.requireOrgRoleHTTP, userFromRequest)
 	return h
@@ -521,7 +530,14 @@ func (a *TheAuth) newSAMLHandler() *samlhandlers.Handler {
 
 // mountSAML wires the public SAML SP-flow endpoints (login, ACS, metadata).
 func (a *TheAuth) mountSAML(r chi.Router) {
-	a.newSAMLHandler().Mount(r)
+	perMinute := a.samlCfg.LoginRateLimitPerMinute
+	if perMinute <= 0 {
+		perMinute = defaultSAMLLoginPerMinute
+	}
+	// Two limiters, so ACS posts from a busy network do not use up the login budget, or the reverse.
+	a.newSAMLHandler().Mount(r,
+		[]func(http.Handler) http.Handler{a.RateLimitByIP(perMinute)},
+		[]func(http.Handler) http.Handler{a.RateLimitByIP(perMinute)})
 }
 
 // mountSAMLConnectionCRUD mounts the per-org connection CRUD endpoints under
@@ -616,3 +632,187 @@ func (a *TheAuth) RecordAuthZENMount(rateLimited bool) {
 // RecordAuthZENNoAuthorize is called by authzen.Mount when it mounts without Config.Authorize, so
 // Doctor can report it. Hosts do not need to call it.
 func (a *TheAuth) RecordAuthZENNoAuthorize() { a.authzenNoAuthorize.Store(true) }
+
+// mailboxHolderKey carries the request's session cookie to the mailbox proof.
+type mailboxHolderKey struct{}
+
+func (a *TheAuth) mailboxHolderContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(a.signinCookies(r)))
+	})
+}
+
+type trustedDeviceKey struct{}
+
+// signinCookies copies the cookies that sign-in services consult onto the request context.
+func (a *TheAuth) signinCookies(r *http.Request) context.Context {
+	ctx := r.Context()
+	if tok, ok := a.sessionTokenFromRequest(r); ok {
+		ctx = context.WithValue(ctx, mailboxHolderKey{}, tok)
+	}
+	if a.deviceCookie != "" {
+		if c, err := r.Cookie(a.deviceCookie); err == nil {
+			ctx = context.WithValue(ctx, trustedDeviceKey{}, c.Value)
+		}
+	}
+	return ctx
+}
+
+func (a *TheAuth) trustedSignin(ctx context.Context, userID ULID) bool {
+	tok, _ := ctx.Value(trustedDeviceKey{}).(string)
+	return a.devices != nil && tok != "" && a.devices.Trusted(ctx, userID, tok)
+}
+
+func (a *TheAuth) proveMailbox(ctx context.Context, userID ULID) error {
+	return mailboxclaim.Prove(ctx, mailboxHost{a}, userID, true)
+}
+
+// mailboxHost is the unexported adapter internal/mailboxclaim reaches the root through.
+type mailboxHost struct{ a *TheAuth }
+
+func (h mailboxHost) UserByID(ctx context.Context, id ULID) (*User, error) {
+	return h.a.storage.UserByID(ctx, id)
+}
+
+func (h mailboxHost) MarkEmailVerified(ctx context.Context, userID ULID) error {
+	return h.a.storage.MarkEmailVerified(ctx, userID)
+}
+
+func (h mailboxHost) HoldsAccount(ctx context.Context, userID ULID) bool {
+	tok, _ := ctx.Value(mailboxHolderKey{}).(string)
+	if tok == "" {
+		return false
+	}
+	sess, _, err := h.a.validateSession(ctx, tok)
+	return err == nil && sess.UserID == userID && (sess.AuthLevel == "" || sess.AuthLevel == AuthLevelFull)
+}
+
+func (h mailboxHost) EndSessions(ctx context.Context, userID ULID) error {
+	errs := []error{h.a.RevokeUserSessions(ctx, userID)}
+	if h.a.devices != nil {
+		_, err := h.a.devices.RevokeAll(ctx, userID)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// RemoveCredentials drops every other way into the account that the configured storage supports.
+func (h mailboxHost) RemoveCredentials(ctx context.Context, userID ULID) error {
+	a := h.a
+	errs := []error{a.storage.SetUserPassword(ctx, userID, "")}
+	if _, ok := a.storageRaw.(WebAuthnStorage); ok {
+		creds, err := a.storage.WebAuthnCredentialsByUserID(ctx, userID)
+		errs = append(errs, err)
+		for _, c := range creds {
+			if err := a.storage.DeleteWebAuthnCredential(ctx, c.ID, userID); !errors.Is(err, ErrStorageNotFound) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if _, ok := a.storageRaw.(TOTPStorage); ok {
+		errs = append(errs, a.storage.DeleteTOTPSecret(ctx, userID))
+	}
+	if _, ok := a.storageRaw.(OAuthAccountStorage); ok {
+		accts, err := a.storage.OAuthAccountsByUserID(ctx, userID)
+		errs = append(errs, err)
+		for _, acct := range accts {
+			// Some stores remove every row of a provider at once, others one per call.
+			err := a.storage.DeleteOAuthAccountByProvider(ctx, userID, acct.Provider)
+			if !errors.Is(err, ErrStorageNotFound) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if ts, ok := a.storageRaw.(APITokenStorage); ok {
+		if a.apiTokens != nil {
+			_, err := a.RevokeOwnerAPITokens(ctx, userID)
+			errs = append(errs, err)
+		} else {
+			_, err := ts.RevokeAPITokensByOwner(ctx, userID, time.Now())
+			errs = append(errs, err)
+		}
+	}
+	if a.connected != nil {
+		_, err := a.RevokeAllConnectedApps(ctx, userID)
+		errs = append(errs, err)
+	} else if store, ok := a.storageRaw.(ConnectedAppStorage); ok {
+		errs = append(errs, revokeStoredGrants(ctx, store, userID))
+	}
+	return errors.Join(errs...)
+}
+
+// revokeStoredGrants ends the user's codes and refresh tokens when Config.ConnectedApps is off.
+func revokeStoredGrants(ctx context.Context, store ConnectedAppStorage, userID ULID) error {
+	now := time.Now().UTC()
+	evidence, err := store.UserOAuthGrantEvidence(ctx, userID, now, now)
+	if err != nil {
+		return fmt.Errorf("theauth: list granted clients: %w", err)
+	}
+	var errs []error
+	done := map[string]bool{}
+	for _, e := range evidence {
+		if done[e.ClientID] {
+			continue
+		}
+		done[e.ClientID] = true
+		_, cerr := store.DeleteUserClientAuthorizationCodes(ctx, userID, e.ClientID)
+		_, rerr := store.RevokeUserClientRefreshTokens(ctx, userID, e.ClientID, "mailbox_proof", now)
+		errs = append(errs, cerr, rerr)
+	}
+	return errors.Join(errs...)
+}
+
+// magicLinkWouldRemove reports whether spending token would remove credentials from an account this
+// request does not hold. A failed lookup of an existing link counts as yes, which removes nothing.
+func (a *TheAuth) magicLinkWouldRemove(ctx context.Context, token string) bool {
+	peek, ok := a.storageRaw.(MagicLinkPeekStorage)
+	if !ok || a.keepUnproven {
+		return false
+	}
+	ml, err := peek.MagicLinkByTokenHash(ctx, crypto.HashToken(token))
+	if err != nil {
+		return !errors.Is(err, ErrStorageNotFound)
+	}
+	user, err := a.storage.UserByEmail(ctx, ml.Email)
+	if err != nil {
+		return !errors.Is(err, ErrStorageNotFound)
+	}
+	if user.EmailVerifiedAt != nil || (mailboxHost{a}).HoldsAccount(ctx, user.ID) {
+		return false
+	}
+	return a.hasCredentials(ctx, user.ID)
+}
+
+// hasCredentials reports whether the user has any stored way in, or true when that cannot be read.
+func (a *TheAuth) hasCredentials(ctx context.Context, userID ULID) bool {
+	if hash, err := a.storage.UserPasswordHashByID(ctx, userID); err != nil || hash != "" {
+		return true
+	}
+	if _, ok := a.storageRaw.(WebAuthnStorage); ok {
+		if creds, err := a.storage.WebAuthnCredentialsByUserID(ctx, userID); err != nil || len(creds) > 0 {
+			return true
+		}
+	}
+	if _, ok := a.storageRaw.(TOTPStorage); ok {
+		if _, err := a.storage.TOTPSecretByUserID(ctx, userID); !errors.Is(err, ErrStorageNotFound) {
+			return true
+		}
+	}
+	if _, ok := a.storageRaw.(OAuthAccountStorage); ok {
+		if accts, err := a.storage.OAuthAccountsByUserID(ctx, userID); err != nil || len(accts) > 0 {
+			return true
+		}
+	}
+	if ts, ok := a.storageRaw.(APITokenStorage); ok {
+		tokens, err := ts.APITokensByOwner(ctx, userID)
+		if err != nil {
+			return true
+		}
+		for _, t := range tokens {
+			if t.RevokedAt == nil {
+				return true
+			}
+		}
+	}
+	return false
+}

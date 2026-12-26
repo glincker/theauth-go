@@ -53,6 +53,7 @@ func bootOpaqueOAuth(t *testing.T) *oaEnv {
 			}},
 			DisableRotation:                true,
 			AllowAnonymousRegistration:     true,
+			AllowUnconsentedClients:        true,
 			RegistrationRateLimitPerMinute: -1,
 			RegistrationTokens:             []string{oaIAT},
 			AccessTokenRevocation:          true,

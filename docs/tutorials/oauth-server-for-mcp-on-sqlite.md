@@ -94,6 +94,11 @@ The pragmas turn on foreign keys, WAL mode and a busy timeout. One process shoul
 			AllowAnonymousRegistration: true,
 			AccessTokenRevocation:      true,
 			RegistrationTokens:         []string{"demo-initial-access-token"},
+			// Self-registered clients need a consent decision. A real app returns ConsentInteract
+			// and shows its own page; approving everything is for this local demo only.
+			ConsentHandler: func(_ context.Context, r theauth.ConsentRequest) (theauth.ConsentDecision, error) {
+				return theauth.ConsentDecision{Action: theauth.ConsentApprove, GrantedScopes: r.RequestedScopes}, nil
+			},
 		},
 	})
 	if err != nil {
@@ -108,7 +113,7 @@ The pragmas turn on foreign keys, WAL mode and a busy timeout. One process shoul
 
 ```
 
-`Resources` lists your MCP endpoint and the scopes it understands. `AllowAnonymousRegistration` lets MCP clients register themselves, which is what they expect. `RegistrationTokens` is the alternative: an operator-issued bearer token needed to register. `AccessTokenRevocation` stores a denylist entry for each revoked token until it expires.
+`Resources` lists your MCP endpoint and the scopes it understands. `AllowAnonymousRegistration` lets MCP clients register themselves, which is what they expect. Because anyone can register that way, such clients get a code only after your `ConsentHandler` approves (or with `AllowUnconsentedClients` set). `RegistrationTokens` is the alternative: an operator-issued bearer token needed to register. `AccessTokenRevocation` stores a denylist entry for each revoked token until it expires.
 
 ## 4. Register clients
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glincker/theauth-go/v2/internal/cimd"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 )
@@ -50,6 +51,10 @@ type DeviceConfig struct {
 	ExpiresIn time.Duration
 
 	Interval time.Duration
+
+	// AllowSelfRegisteredClients lets anonymously registered and CIMD clients use the device grant,
+	// which shows the user a name the client chose and does not call ConsentHandler.
+	AllowSelfRegisteredClients bool
 
 	// UserCodeLength and UserCodeAlphabet shape the typed code. Alphabets under 16 symbols or lengths
 	// under 6 are rejected.
@@ -229,6 +234,9 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, req DeviceAuthRe
 	if !containsString(client.GrantTypes, models.GrantTypeDeviceCode) {
 		return DeviceAuthResponse{}, models.ErrOAuthUnsupportedGrantType
 	}
+	if s.deviceClientRefused(client) {
+		return DeviceAuthResponse{}, models.ErrDeviceClientRefused
+	}
 	resource, err := s.deviceResource(req.Resource)
 	if err != nil {
 		return DeviceAuthResponse{}, err
@@ -239,6 +247,10 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, req DeviceAuthRe
 			return DeviceAuthResponse{}, models.ErrOAuthInvalidScope
 		}
 		return DeviceAuthResponse{}, err
+	}
+
+	if !registeredScopesAllow(client, scope) {
+		return DeviceAuthResponse{}, models.ErrOAuthInvalidScope
 	}
 
 	deviceCode, err := newDeviceCode()
@@ -407,6 +419,9 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 	if err != nil {
 		return TokenResponse{}, err
 	}
+	if s.deviceClientRefused(client) {
+		return TokenResponse{}, models.ErrDeviceClientRefused
+	}
 	if req.DeviceCode == "" {
 		return TokenResponse{}, models.ErrOAuthInvalidRequest
 	}
@@ -456,8 +471,17 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 	if err := s.checkGrant(ctx, row.UserID, client.ClientID, approvedAt, models.ErrOAuthInvalidGrant); err != nil {
 		return TokenResponse{}, err
 	}
+	var grantExpiry time.Time
+	if m := s.Cfg.ConsentMaxGrantTTL; m > 0 {
+		grantExpiry = approvedAt.Add(m).UTC().Truncate(time.Second)
+		if !grantExpiry.After(now) {
+			return TokenResponse{}, models.ErrOAuthInvalidGrant
+		}
+	}
 	// The DPoP proof is verified before the single-use record is spent, so a bad proof does not burn
 	// an approval.
+	// The DPoP requirement is keyed on the stored client id, not the spelling the caller sent.
+	req.ClientID = client.ClientID
 	jkt, err := s.dpopThumbprintForRequest(req.TokenRequest)
 	if err != nil {
 		return TokenResponse{}, err
@@ -470,12 +494,13 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
 	resp, err := s.mintAccessAndRefresh(ctx, mintInput{
-		Evidence: approvedAt,
-		ClientID: client.ClientID,
-		UserID:   row.UserID,
-		Scope:    row.Scope,
-		Resource: row.Resource,
-		DPoPJKT:  jkt,
+		Evidence:    approvedAt,
+		GrantExpiry: grantExpiry,
+		ClientID:    client.ClientID,
+		UserID:      row.UserID,
+		Scope:       row.Scope,
+		Resource:    row.Resource,
+		DPoPJKT:     jkt,
 	})
 	if err != nil {
 		return TokenResponse{}, err
@@ -484,6 +509,11 @@ func (s *Service) PollDeviceToken(ctx context.Context, req DeviceTokenRequest) (
 		models.TargetRef{Type: "oauth_client", ID: client.ClientID},
 		map[string]any{"user_id": row.UserID.String()})
 	return resp, nil
+}
+
+func (s *Service) deviceClientRefused(c *models.OAuthClient) bool {
+	return !s.Cfg.DeviceAuthorization.AllowSelfRegisteredClients &&
+		(c.AnonymousRegistered || cimd.LooksLikeCIMD(c.ClientID))
 }
 
 func containsString(list []string, v string) bool {

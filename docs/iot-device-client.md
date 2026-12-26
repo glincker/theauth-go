@@ -24,7 +24,9 @@ claims, err := device.VerifyBundle(bundle, device.VerifyOptions{
 if err != nil { /* keep using the previous bundle, or deny */ }
 storedSeq = claims.Seq // persist it, see rollback below
 
-d := device.Evaluate(claims, "publish", "mqtt:sensors:temp:42", device.WithNow(now))
+// Pass the call arguments, an empty map when the call has none.
+d := device.Evaluate(claims, "publish", "mqtt:sensors:temp:42",
+    device.WithNow(now), device.WithArguments(map[string]any{}))
 if !d.Allowed { /* d.Code is one of the TS decision codes */ }
 ```
 
@@ -39,7 +41,7 @@ Rule for rule the same as the TS side:
 3. Constraints, in server order: `maxCallsPerHour`, `allowedArgPatterns`, `requireApproval`, `timeWindow`, `ipAllowlist`. Two fail closed rules apply offline. `requireApproval` always denies (`approval_required`), because no human is reachable. A rate limited permission denies (`rate_limited`) unless you pass your own count with `WithCallsInLastHour`.
 4. No audit rows exist offline. Queue your decisions and upload them when you are back online.
 
-Pass arguments with `WithArguments`, the caller address with `WithIP`. Resource names follow design D8: topic `sensors/temp/42` is `mqtt:sensors:temp:42`, CoAP `/actuators/valve` is `coap:actuators:valve`.
+Pass arguments with `WithArguments`, the caller address with `WithIP`. A permission with `allowedArgPatterns` is denied (`argument_rejected`) when no arguments are supplied, so pass an empty map for a call that has none. `fleet.Device.DecideOfflineWith` takes the same options. Resource names follow design D8: topic `sensors/temp/42` is `mqtt:sensors:temp:42`, CoAP `/actuators/valve` is `coap:actuators:valve`.
 
 ### Where Go differs from TS, on purpose
 

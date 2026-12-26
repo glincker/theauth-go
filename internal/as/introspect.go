@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ type IntrospectionResponse struct {
 	// to render the chain.
 	Act               *models.ActorClaim `json:"act,omitempty"`
 	DelegationGrantID string             `json:"delegation_grant_id,omitempty"`
-	// Cnf is the RFC 7800 confirmation claim, set for DPoP-bound tokens (cnf.jkt is the proof key thumbprint).
+	// Cnf is the RFC 7800 confirmation claim, set for DPoP-bound (jkt) and certificate-bound (x5t#S256) tokens.
 	Cnf *ConfirmationClaim `json:"cnf,omitempty"`
 	// AuthorizationDetails carries the RFC 9396 details the token was granted, when it has any.
 	AuthorizationDetails json.RawMessage `json:"authorization_details,omitempty"`
@@ -48,9 +49,11 @@ type IntrospectionResponse struct {
 	DeviceID string `json:"device_id,omitempty"`
 }
 
-// ConfirmationClaim is the JSON shape of the RFC 7800 cnf claim. Only jkt is populated today.
+// ConfirmationClaim is the JSON shape of the RFC 7800 cnf claim.
 type ConfirmationClaim struct {
 	JKT string `json:"jkt,omitempty"`
+	// X5tS256 is the RFC 8705 client certificate thumbprint.
+	X5tS256 string `json:"x5t#S256,omitempty"`
 }
 
 // IntrospectToken validates a token and returns its introspection response. JWTs are recognised by
@@ -200,13 +203,12 @@ func (s *Service) introspectClaims(ctx context.Context, claims jwt.Claims) Intro
 		}
 	}
 	resp.AuthTime, resp.ACR, resp.AMR = authContextFromExtra(claims.Extra)
-	if v, ok := claims.Extra["cnf"]; ok {
-		if m, ok := v.(map[string]any); ok {
-			if jkt, ok := m["jkt"].(string); ok && jkt != "" {
-				resp.Cnf = &ConfirmationClaim{JKT: jkt}
-				resp.TokenType = "DPoP"
-			}
-		}
+	cnf, known := confirmationOf(claims.Extra)
+	if !known {
+		return IntrospectionResponse{Active: false}
+	}
+	if resp.Cnf = cnf; cnf != nil && cnf.JKT != "" {
+		resp.TokenType = "DPoP"
 	}
 	if id, ok := claims.Extra["device_id"].(string); ok && id != "" {
 		resp.DeviceID = id
@@ -233,13 +235,36 @@ type accountStateReader interface {
 	AccountStateByUserID(ctx context.Context, userID models.ULID) (models.AccountState, error)
 }
 
+// checkUserEnabled refuses to mint for a disabled user. A missing state row reads as enabled, so
+// subjects mapped to non-users are unaffected, and other lookup failures fail closed.
+func (s *Service) checkUserEnabled(ctx context.Context, userID *models.ULID) error {
+	if userID == nil {
+		return nil
+	}
+	rd, ok := s.Users.(accountStateReader)
+	if !ok {
+		return nil
+	}
+	st, err := rd.AccountStateByUserID(ctx, *userID)
+	if errors.Is(err, models.ErrStorageNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load account state: %w", err)
+	}
+	if st.DisabledAt != nil {
+		return models.ErrOAuthInvalidGrant
+	}
+	return nil
+}
+
 // subjectActiveLookup reports whether the token subject may still act. Agent subjects must be
 // active, user subjects must exist and not be disabled, and other subjects pass. Lookup failures,
 // not-found included, fail closed.
 func (s *Service) subjectActiveLookup(ctx context.Context, sub string) bool {
 	if strings.HasPrefix(sub, models.AgentSubjectPrefix) {
 		ag, err := s.lookupAgent(ctx, sub)
-		return err == nil && agentLive(ag, s.Cfg.Clock.Now())
+		return err == nil && s.checkAgentUsable(ctx, ag, s.Cfg.Clock.Now()) == nil
 	}
 	if s.Users == nil || sub == "" {
 		return true
@@ -315,7 +340,7 @@ func (s *Service) chainStillActive(ctx context.Context, resp *IntrospectionRespo
 			active = false
 			break
 		}
-		if !agentLive(ag, now) {
+		if s.checkAgentUsable(ctx, ag, now) != nil {
 			active = false
 			break
 		}

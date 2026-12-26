@@ -303,7 +303,10 @@ func (g *Guard) evaluate(ctx context.Context, c Call) (map[string][]string, *pol
 		tracked = g.Tracker.ArgLabels(c.Args)
 	}
 	prov := MergeProvenance(c.Provenance, tracked)
+	// The caller address comes from the request context, never from tool arguments.
+	md, _ := audit.MetadataFromContext(ctx)
 	d := g.Evaluator.Evaluate(policy.Request{
+		IP:           md.IP,
 		Action:       c.action(),
 		Resource:     c.resource(),
 		Attributes:   attrs,

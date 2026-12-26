@@ -116,6 +116,7 @@ func bootOAuth(t *testing.T, path string, key []byte, clock *oaClock, dev *oaDev
 			}},
 			DisableRotation:                true,
 			AllowAnonymousRegistration:     true,
+			AllowUnconsentedClients:        true,
 			RegistrationRateLimitPerMinute: -1,
 			RegistrationTokens:             []string{oaIAT},
 			AccessTokenRevocation:          true,

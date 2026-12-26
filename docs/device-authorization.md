@@ -23,6 +23,8 @@ The AS metadata gains `device_authorization_endpoint` and lists the grant.
 3. The user opens `verification_uri_complete`, signs in if needed, checks the client name and scopes, and presses Allow or Deny.
 4. Poll results follow RFC 8628: `authorization_pending`, `slow_down` (the interval grows by 5 seconds), `access_denied`, `expired_token`, then tokens. A `device_code` redeems once. DPoP works on the token request like any other grant.
 
+Anonymously registered and CIMD clients get `unauthorized_client` unless `DeviceAuthorizationConfig.AllowSelfRegisteredClients` is set. `ConsentMaxGrantTTL` also caps device grants.
+
 ## Verification page
 
 `GET /oauth/device` renders minimal HTML. Anonymous browsers are redirected to `LoginURL` with a `next` parameter; anonymous JSON callers get `401`. Opening the link never approves anything; the user must press the button.

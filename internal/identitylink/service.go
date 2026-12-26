@@ -53,6 +53,23 @@ type Service struct {
 	storage Storage
 	encKey  []byte
 	auditEm audit.Emitter
+	recent  time.Duration
+	// mayChange reports whether a session may change identities. Nil allows every session.
+	mayChange func(*models.Session) bool
+}
+
+// SetMayChange sets the check for sessions that did not come from the account holder's own
+// sign-in. Call before use.
+func (s *Service) SetMayChange(fn func(*models.Session) bool) { s.mayChange = fn }
+
+// defaultRecentAuth applies when SetRecentAuthWindow was not called.
+const defaultRecentAuth = 5 * time.Minute
+
+// SetRecentAuthWindow sets how fresh a sign-in must be for an account merge. Call before use.
+func (s *Service) SetRecentAuthWindow(d time.Duration) {
+	if d > 0 {
+		s.recent = d
+	}
 }
 
 // New constructs a Service. encKey is the same 32-byte AES key used by the
@@ -61,21 +78,68 @@ func New(storage Storage, encKey []byte, em audit.Emitter) *Service {
 	if em == nil {
 		em = audit.NoopEmitter{}
 	}
-	return &Service{storage: storage, encKey: encKey, auditEm: em}
+	return &Service{storage: storage, encKey: encKey, auditEm: em, recent: defaultRecentAuth}
 }
 
-// requireFullSession resolves sessionToken and requires AuthLevel full. It returns
-// ErrStepUpRequired for a pending or missing session.
+// requireFullSession resolves sessionToken and requires a live session at AuthLevel full. It
+// returns ErrStepUpRequired for a pending, expired or missing session.
 func (s *Service) requireFullSession(ctx context.Context, sessionToken string) (*models.Session, error) {
 	hash := crypto.HashToken(sessionToken)
 	sess, err := s.storage.SessionByTokenHash(ctx, hash)
 	if err != nil {
 		return nil, models.ErrStepUpRequired
 	}
-	if sess == nil || sess.RevokedAt != nil {
+	if sess == nil || sess.RevokedAt != nil || !sess.ExpiresAt.After(time.Now()) {
 		return nil, models.ErrStepUpRequired
 	}
 	if sess.AuthLevel != "" && sess.AuthLevel != models.AuthLevelFull {
+		return nil, models.ErrStepUpRequired
+	}
+	if s.mayChange != nil && !s.mayChange(sess) {
+		return nil, models.ErrStepUpRequired
+	}
+	return sess, nil
+}
+
+// delegated reports a session that carries no sign-in of its own: bound to an upstream credential,
+// or issued from a link and not stepped up since.
+func delegated(sess *models.Session) bool {
+	return sess.CredentialID != "" || linkIssued(sess)
+}
+
+func linkIssued(sess *models.Session) bool {
+	return sess.ElevatedUntil != nil && sess.ElevatedUntil.Equal(models.NoInteractiveAuth)
+}
+
+// requirePasswordLinkSession is requireRecentSession, except that a delegated session the host
+// allows to change identities has no sign-in to be recent.
+func (s *Service) requirePasswordLinkSession(ctx context.Context, sessionToken string) (*models.Session, error) {
+	sess, err := s.requireFullSession(ctx, sessionToken)
+	if err != nil {
+		return nil, err
+	}
+	if s.mayChange != nil && delegated(sess) {
+		return sess, nil
+	}
+	return s.requireRecentSession(ctx, sessionToken)
+}
+
+// requireRecentSession is requireFullSession plus an unexpired session that signed in or stepped up
+// within the recent-auth window.
+func (s *Service) requireRecentSession(ctx context.Context, sessionToken string) (*models.Session, error) {
+	sess, err := s.requireFullSession(ctx, sessionToken)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	authed := sess.AuthTime
+	// A session minted from an upstream credential carries no sign-in of its own.
+	linked := linkIssued(sess)
+	if authed.IsZero() && sess.CredentialID == "" && !linked {
+		authed = sess.CreatedAt
+	}
+	elevated := sess.ElevatedUntil != nil && sess.ElevatedUntil.After(now)
+	if !elevated && now.Sub(authed) > s.recent {
 		return nil, models.ErrStepUpRequired
 	}
 	return sess, nil
@@ -176,9 +240,17 @@ func (s *Service) LinkOAuthToCurrentUser(
 // The password is hashed with the same Argon2id parameters as password.Service. A pending session
 // gets ErrStepUpRequired.
 func (s *Service) LinkPasswordToCurrentUser(ctx context.Context, sessionToken, password string) error {
-	sess, err := s.requireFullSession(ctx, sessionToken)
+	sess, err := s.requirePasswordLinkSession(ctx, sessionToken)
 	if err != nil {
 		return err
+	}
+	// Changing a password needs the current one, so this only adds the first.
+	existing, err := s.storage.UserPasswordHashByID(ctx, sess.UserID)
+	if err != nil {
+		return fmt.Errorf("identitylink: load password hash: %w", err)
+	}
+	if existing != "" {
+		return models.ErrPasswordAlreadySet
 	}
 
 	if len(password) < 12 {
@@ -206,10 +278,14 @@ type MergeInput struct {
 	// AuditReason is an optional free-text reason for the merge, written to
 	// the audit event metadata.
 	AuditReason string
+	// SecondarySessionToken is a session token of the account being merged, proving the caller
+	// controls it.
+	SecondarySessionToken string
 }
 
 // MergeAccounts moves every authentication method from secondaryID to primaryID and revokes the
 // secondary user's sessions. primaryID must be the authenticated user and the two IDs must differ.
+// Both accounts need a recently authenticated full session, otherwise it returns ErrStepUpRequired.
 // Not transactional, but a retry is safe because each move no-ops once done.
 func (s *Service) MergeAccounts(
 	ctx context.Context,
@@ -217,7 +293,7 @@ func (s *Service) MergeAccounts(
 	secondaryID models.ULID,
 	input MergeInput,
 ) error {
-	sess, err := s.requireFullSession(ctx, sessionToken)
+	sess, err := s.requireRecentSession(ctx, sessionToken)
 	if err != nil {
 		return err
 	}
@@ -225,6 +301,14 @@ func (s *Service) MergeAccounts(
 
 	if primaryID == secondaryID {
 		return fmt.Errorf("identitylink: cannot merge a user into themselves")
+	}
+
+	other, err := s.requireRecentSession(ctx, input.SecondarySessionToken)
+	if err != nil {
+		return err
+	}
+	if other.UserID != secondaryID {
+		return models.ErrStepUpRequired
 	}
 
 	// Verify the secondary user exists.

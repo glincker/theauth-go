@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 )
@@ -92,8 +93,8 @@ func ImportUserTo(ctx context.Context, store UserStore, in ImportedUser) (User, 
 	if store == nil {
 		return User{}, ErrNilStorage
 	}
-	email := strings.TrimSpace(in.Email)
-	if email == "" || len(email) > 320 || !strings.Contains(email, "@") {
+	email, ok := emailnorm.Canonical(in.Email, emailnorm.Normalizer{}.Normalize)
+	if !ok {
 		return User{}, importInvalid("user email")
 	}
 	var flagger MustChangeStore

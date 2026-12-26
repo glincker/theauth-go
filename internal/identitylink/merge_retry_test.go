@@ -59,6 +59,7 @@ type mergeFixture struct {
 	primaryID    models.ULID
 	secondaryID  models.ULID
 	sessionToken string
+	proofToken   string
 }
 
 func newMergeFixture(t *testing.T) *mergeFixture {
@@ -107,7 +108,15 @@ func newMergeFixture(t *testing.T) *mergeFixture {
 		t.Fatalf("seed totp secret: %v", err)
 	}
 
-	return &mergeFixture{store: store, primaryID: primaryID, secondaryID: secondaryID, sessionToken: token}
+	proof := "proof-token-" + secondaryID.String()
+	if _, err := store.CreateSessionWithAuthLevel(ctx, models.Session{
+		ID: ulid.New(), UserID: secondaryID, TokenHash: crypto.HashToken(proof),
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour), AuthLevel: models.AuthLevelFull,
+	}); err != nil {
+		t.Fatalf("create proof session: %v", err)
+	}
+
+	return &mergeFixture{store: store, primaryID: primaryID, secondaryID: secondaryID, sessionToken: token, proofToken: proof}
 }
 
 // assertFullyMerged confirms
@@ -159,16 +168,35 @@ func TestMergeAccountsRetriesToCompletionAfterEachStepFails(t *testing.T) {
 			svc := identitylink.New(fx.store, make([]byte, 32), nil)
 			tc.inject(fx.store)
 
-			if err := svc.MergeAccounts(context.Background(), fx.sessionToken, fx.secondaryID, identitylink.MergeInput{}); err == nil {
+			if err := svc.MergeAccounts(context.Background(), fx.sessionToken, fx.secondaryID, identitylink.MergeInput{SecondarySessionToken: fx.proofToken}); err == nil {
 				t.Fatal("expected the injected failure to surface as an error")
 			}
 
 			// Retry with the same IDs: whatever already moved stays moved,
 			// whatever didn't gets picked up now that the fault is gone.
-			if err := svc.MergeAccounts(context.Background(), fx.sessionToken, fx.secondaryID, identitylink.MergeInput{}); err != nil {
+			if err := svc.MergeAccounts(context.Background(), fx.sessionToken, fx.secondaryID, identitylink.MergeInput{SecondarySessionToken: fx.proofToken}); err != nil {
 				t.Fatalf("retry after %s should succeed, got: %v", tc.name, err)
 			}
 			fx.assertFullyMerged(t)
 		})
+	}
+}
+
+// A session minted from an upstream credential with no sign-in time is not a recent sign-in.
+func TestMergeRefusesACredentialBoundSessionWithoutAuthTime(t *testing.T) {
+	ctx := context.Background()
+	fx := newMergeFixture(t)
+	now := time.Now()
+	tok := "linked-" + fx.secondaryID.String()
+	if _, err := fx.store.CreateSessionWithAuthLevel(ctx, models.Session{
+		ID: ulid.New(), UserID: fx.secondaryID, TokenHash: crypto.HashToken(tok), CredentialID: "cred",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour), AuthLevel: models.AuthLevelFull,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := identitylink.New(fx.store, make([]byte, 32), nil)
+	err := svc.MergeAccounts(ctx, fx.sessionToken, fx.secondaryID, identitylink.MergeInput{SecondarySessionToken: tok})
+	if !errors.Is(err, models.ErrStepUpRequired) {
+		t.Fatalf("err = %v, want step-up required", err)
 	}
 }

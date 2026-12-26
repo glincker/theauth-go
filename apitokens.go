@@ -125,6 +125,10 @@ func (h tokenHost) ClientIP(r *http.Request) string {
 	return extractClientIPTrusting(r, h.a.trustedProxies)
 }
 func (h tokenHost) RequireAuth() func(http.Handler) http.Handler { return h.a.RequireAuth() }
+func (h tokenHost) MayAddCredentials(ctx context.Context) bool {
+	sess, ok := SessionFromContext(ctx)
+	return !ok || h.a.mayChangeCredentials(sess)
+}
 func (h tokenHost) RateLimitByIP(n int) func(http.Handler) http.Handler {
 	return h.a.RateLimitByIP(n)
 }
@@ -970,7 +974,7 @@ func (a *TheAuth) Admission(opts AdmissionOptions) func(http.Handler) http.Handl
 					key = opts.Key(r)
 				}
 				if key == "" {
-					key = admissionKey(r, ratelimit.ClientIP(r, a.trustedProxies))
+					key = admissionKey(r, ratelimit.Key(ratelimit.ClientIP(r, a.trustedProxies)))
 				}
 				lim := limits[tier]
 				d, err := getLimiter().Allow(r.Context(), "admit:"+tier.String()+":"+key, lim.Max, lim.Window)

@@ -105,6 +105,8 @@ var (
 
 	// ErrOAuthUnsupportedGrantType maps to "unsupported_grant_type".
 	ErrOAuthUnsupportedGrantType = errors.New("theauth: unsupported_grant_type")
+	// ErrDeviceClientRefused is a self-registered client asking for the device grant.
+	ErrDeviceClientRefused = errors.New("theauth: unauthorized_client")
 
 	// ErrOAuthUnsupportedResponseType maps to "unsupported_response_type".
 	ErrOAuthUnsupportedResponseType = errors.New("theauth: unsupported_response_type")
@@ -198,6 +200,8 @@ var (
 	// IdentityConflictError so consumer UIs can present a merge confirmation.
 	ErrIdentityConflict = errors.New("theauth: oauth account already linked to another user")
 
+	// ErrPasswordAlreadySet is linking a password to an account that has one.
+	ErrPasswordAlreadySet = errors.New("theauth: the account already has a password")
 	// ErrStepUpRequired is returned when a link or merge operation is
 	// called with a session that is not fully authenticated (AuthLevel is
 	// pending_2fa or the session is otherwise incomplete). Consumer

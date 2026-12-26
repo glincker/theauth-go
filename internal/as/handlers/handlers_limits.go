@@ -50,7 +50,7 @@ func (h *Handler) limitedByIP(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := h.ipOf(r)
-		d, err := h.svc.Limiter.Allow(r.Context(), "as:ip:"+ip, cfg.PerIPPerMinute, limitWindow)
+		d, err := h.svc.Limiter.Allow(r.Context(), "as:ip:"+ratelimit.Key(ip), cfg.PerIPPerMinute, limitWindow)
 		switch {
 		case err != nil:
 			slog.Warn("theauth: AS rate limiter unavailable, failing open", "rule", "ip", "err", err.Error())

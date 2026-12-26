@@ -81,7 +81,25 @@ jobs:
           echo "ACCESS_TOKEN=$ACCESS" >> "$GITHUB_ENV"
 ```
 
-`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` exist only when the job has `id-token: write`. Add `client_id=<agent client id>` to the exchange if the token should mint as an agent.
+`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` exist only when the job has `id-token: write`.
+
+### Sending a client
+
+The exchange above sends no client, so it stores no secret. You need a client when the token should mint as an agent, when `ConnectedApps` is on (the token endpoint then requires `client_id`), or when the issuer sets `RequireClient`. A `client_id` is always authenticated: sending it alone works only for a public client, and a confidential client such as an agent also sends its secret. Keep the secret in a repository or environment secret and add it to the exchange with HTTP Basic:
+
+```sh
+curl -sS https://auth.example.com/oauth/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d client_id="$CLIENT_ID" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+  --data-urlencode "assertion=$GH_TOKEN" \
+  -d resource=https://api.example.com/mcp \
+  -d scope=api.read
+```
+
+The requested scopes must be within the scopes the client registered, when it registered any.
+
+`RequireClient` is off by default and experimental. Set it on the issuer (`iss.RequireClient = true`) to refuse exchanges without an authenticated confidential client. A client that is not an agent must then also have `urn:ietf:params:oauth:grant-type:jwt-bearer` in its registered grant types.
 
 ## What a denial looks like
 

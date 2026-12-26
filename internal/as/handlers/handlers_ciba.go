@@ -59,6 +59,10 @@ func writeBCAuthorizeError(w http.ResponseWriter, err error) {
 		http.NotFound(w, nil)
 	case errors.Is(err, models.ErrOAuthInvalidClient):
 		writeOAuthError(w, http.StatusUnauthorized, oauthErrInvalidClient, "client authentication failed")
+	case errors.Is(err, models.ErrOAuthUnsupportedGrantType):
+		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", "client is not registered for this grant")
+	case errors.Is(err, models.ErrOAuthInvalidScope):
+		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "scope is not allowed")
 	case errors.Is(err, models.ErrCIBAInvalidRequest),
 		errors.Is(err, models.ErrOAuthInvalidRequest):
 		writeOAuthError(w, http.StatusBadRequest, oauthErrInvalidRequest, err.Error())

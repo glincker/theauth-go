@@ -31,6 +31,7 @@ Both are served, along with the plain forms. A suffix that does not equal the is
 
 ```go
 v := mcpresource.New("https://mcp.example.com/api/mcp",
+	mcpresource.WithIssuer("https://auth.example.com"),
 	mcpresource.WithJWKS("https://auth.example.com/oauth/jwks"),
 	mcpresource.WithClockSkew(2*time.Minute),
 )

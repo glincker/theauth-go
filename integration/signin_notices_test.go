@@ -441,6 +441,9 @@ func TestSigninNoticeMagicLinkAndOAuth(t *testing.T) {
 	f.expectKinds(t, "magic link signup")
 	magic("sn-magic-new@example.test", r.cookies[snCookie])
 	f.expectKinds(t, "magic link known device")
+	if err := f.store.MarkEmailVerified(context.Background(), f.user.ID); err != nil {
+		t.Fatal(err)
+	}
 	magic(f.user.Email)
 	n := f.expectKinds(t, "magic link new device", newDevice)[0]
 	if n.IPPrefix != "127.0.0.0/24" || n.UserAgent != snUA {

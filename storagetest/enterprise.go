@@ -549,6 +549,10 @@ func testSCIM(t *testing.T, s EnterpriseSuiteStorage) {
 		if total != 1 || len(filtered) != 1 {
 			t.Fatalf("group filter = %d/%d", len(filtered), total)
 		}
+		filtered, total, _ = s.ListGroupsByOrganization(ctx, orgA.ID, 0, 10, theauth.SCIMGroupFilter{ExternalID: "g-1"})
+		if total != 1 || len(filtered) != 1 || filtered[0].ID != g.ID {
+			t.Fatalf("group external id filter = %d/%d", len(filtered), total)
+		}
 
 		m1 := mustUser(t, s, "grp-1@storagetest.example")
 		m2 := mustUser(t, s, "grp-2@storagetest.example")

@@ -10,6 +10,8 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 )
 
 // Server side TPM2_MakeCredential, the first half of the credential activation handshake (TCG TPM 2.0
@@ -106,6 +108,9 @@ func checkEK(pub *tpmPublic) (crypto.Hash, error) {
 	}
 	if pub.isRSA && (pub.rsaBit < 2048 || bigOf(pub.rsaN).BitLen() < 2048) {
 		return 0, reasonErr("RSA endorsement key is too small")
+	}
+	if pub.isRSA && bigOf(pub.rsaN).BitLen() > rsakey.MaxBits() {
+		return 0, reasonErr("RSA endorsement key is too large")
 	}
 	return cryptoHashByName[name], nil
 }

@@ -123,6 +123,8 @@ func (s *Service) ExchangeAuthorizationCode(ctx context.Context, req TokenReques
 	if err != nil {
 		return TokenResponse{}, err
 	}
+	// client_id is optional with a client assertion, and the DPoP requirement is keyed on it.
+	req.ClientID = client.ClientID
 	jkt, err := s.dpopThumbprintForRequest(req)
 	if err != nil {
 		return TokenResponse{}, err
@@ -197,6 +199,7 @@ func (s *Service) RefreshAccessToken(ctx context.Context, req TokenRequest) (res
 	// RFC 9449 section 8: a refresh token of a DPoP-bound grant stays bound to its key. The proof is
 	// verified before the token is consumed, so a bad proof does not burn it, and the token is never
 	// downgraded to Bearer.
+	req.ClientID = client.ClientID
 	jkt, err := s.dpopThumbprintForRequest(req)
 	if err != nil {
 		return TokenResponse{}, err
@@ -213,17 +216,23 @@ func (s *Service) RefreshAccessToken(ctx context.Context, req TokenRequest) (res
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	// The old refresh token is revoked before the new pair is issued, so a crash mid-mint cannot leave
-	// both alive. A lost race on the revoke counts as reuse.
-	if err := s.Storage.RevokeRefreshToken(ctx, hash, "rotated"); err != nil {
+	// The old token is revoked after the new row exists (the new token is not returned unless that
+	// succeeds), so a family revoke by a concurrent reuse always sees the new row. A lost race on the
+	// revoke counts as reuse.
+	claim := func() error {
+		err := s.Storage.RevokeRefreshToken(ctx, hash, "rotated")
 		if errors.Is(err, models.ErrStorageNotFound) {
-			_ = s.Storage.RevokeRefreshTokenFamily(ctx, rt.FamilyID, "reuse detected")
-			return TokenResponse{}, models.ErrOAuthInvalidGrant
+			_ = s.Storage.RevokeRefreshTokenFamily(context.WithoutCancel(ctx), rt.FamilyID, "reuse detected")
+			return models.ErrOAuthInvalidGrant
 		}
-		return TokenResponse{}, fmt.Errorf("revoke prior refresh: %w", err)
+		if err != nil {
+			return fmt.Errorf("revoke prior refresh: %w", err)
+		}
+		return nil
 	}
 	return s.mintAccessAndRefresh(ctx, mintInput{
 		Evidence:             rt.IssuedAt,
+		ClaimParent:          claim,
 		ClientID:             client.ClientID,
 		UserID:               rt.UserID,
 		Scope:                scope,
@@ -266,11 +275,18 @@ type mintInput struct {
 	// Evidence is when the authorization behind a user grant was given, compared with the
 	// connected apps watermark.
 	Evidence time.Time
+	// ClaimParent, when set, retires the rotated refresh token once the new one is stored. An error
+	// discards the new pair.
+	ClaimParent func() error
 }
 
 // mintAccessAndRefresh signs a fresh access token and stores a hashed refresh token in the same
 // rotation family.
 func (s *Service) mintAccessAndRefresh(ctx context.Context, in mintInput) (TokenResponse, error) {
+	// Before the parent token is claimed, so a refusal does not burn it.
+	if err := s.checkUserEnabled(ctx, in.UserID); err != nil {
+		return TokenResponse{}, err
+	}
 	now := time.Now().UTC()
 	accessExp := now.Add(s.Cfg.AccessTokenTTL)
 	if !in.GrantExpiry.IsZero() && in.GrantExpiry.Before(accessExp) {
@@ -358,6 +374,12 @@ func (s *Service) mintAccessAndRefresh(ctx context.Context, in mintInput) (Token
 	}
 	if err := s.Storage.InsertRefreshToken(ctx, rt); err != nil {
 		return TokenResponse{}, fmt.Errorf("insert refresh token: %w", err)
+	}
+	if in.ClaimParent != nil {
+		if err := in.ClaimParent(); err != nil {
+			s.discardAccessToken(ctx, access, jti, accessExp)
+			return TokenResponse{}, err
+		}
 	}
 	// Rechecked after the rows exist: a revocation racing this mint either sees them or is seen here.
 	if err := s.checkGrant(ctx, in.UserID, in.ClientID, in.Evidence, models.ErrOAuthInvalidGrant); err != nil {

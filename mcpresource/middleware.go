@@ -81,6 +81,9 @@ func (v *Validator) authenticate(r *http.Request, token, scheme string) (*Princi
 	if err != nil {
 		return nil, err
 	}
+	if v.issuerSet && claims.Iss != v.issuer {
+		return nil, fmt.Errorf("mcpresource: iss mismatch (got %q, want %q)", claims.Iss, v.issuer)
+	}
 	principal := principalFromClaims(claims)
 	if v.resourceURI != "" {
 		// verifyJWT confirmed aud contains the resource URI.

@@ -93,14 +93,18 @@ func TestSCIMEmailChangeDoesNotCarryVerification(t *testing.T) {
 	for _, step := range []struct {
 		email    string
 		verified bool
-	}{{"staff2@samltest.local", true}, {"someone@unproven.example", false}, {"back@samltest.local", true}} {
+	}{{"staff2@samltest.local", true}, {"someone@unproven.example", false}} {
 		if got := scimDo(t, fx.adminFixture, token, http.MethodPatch, path, rename(step.email)); got != http.StatusOK {
 			t.Fatalf("rename to %s: status %d", step.email, got)
 		}
 		wantVerified(t, fx.store, step.email, step.verified)
 	}
+	// From an address the organization has not proven, it cannot move the account again.
+	if got := scimDo(t, fx.adminFixture, token, http.MethodPatch, path, rename("back@samltest.local")); got != http.StatusForbidden {
+		t.Errorf("rename from an unproven address: status %d, want 403", got)
+	}
 
-	// A store that cannot clear the flag refuses the move.
+	// A store that cannot hold domain proofs refuses the move.
 	var store *memory.Store
 	plain := newAdminFixtureWithStorage(t, func(s *memory.Store) theauth.Storage { store = s; return plainStorage{s} }, func(c *theauth.Config) { c.SCIM = &theauth.SCIMConfig{} })
 	plainToken, _, err := plain.auth.CreateSCIMToken(t.Context(), plain.orgID, "idp")
@@ -114,8 +118,8 @@ func TestSCIMEmailChangeDoesNotCarryVerification(t *testing.T) {
 	if err := store.UpsertOrganizationMember(t.Context(), theauth.OrganizationMember{OrganizationID: plain.orgID, UserID: held.ID, Role: theauth.OrgRoleMember}); err != nil {
 		t.Fatal(err)
 	}
-	if got := scimDo(t, plain, plainToken, http.MethodPatch, "/scim/v2/Users/"+held.ID.String(), rename("moved@unproven.example")); got != http.StatusNotImplemented {
-		t.Errorf("plain store: status %d, want 501", got)
+	if got := scimDo(t, plain, plainToken, http.MethodPatch, "/scim/v2/Users/"+held.ID.String(), rename("moved@unproven.example")); got != http.StatusForbidden {
+		t.Errorf("plain store: status %d, want 403", got)
 	}
 	if u, err := store.UserByID(t.Context(), held.ID); err != nil || u.Email != "held@samltest.local" {
 		t.Errorf("plain store user: %+v, %v", u, err)

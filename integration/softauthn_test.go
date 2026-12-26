@@ -2,9 +2,11 @@ package integration
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -24,6 +26,8 @@ type softAuthenticator struct {
 	signCount    uint32
 	// noUserPresence answers creation with UP and UV clear, as a conditional create does.
 	noUserPresence bool
+	// rsaPriv makes this an RS256 authenticator.
+	rsaPriv *rsa.PrivateKey
 }
 
 func newSoftAuthenticator(t *testing.T, rpID, origin string) *softAuthenticator {
@@ -55,11 +59,15 @@ func (sa *softAuthenticator) authData(t *testing.T, flags byte, attested bool) [
 		buf.Write(sa.aaguid[:])
 		_ = binary.Write(&buf, binary.BigEndian, uint16(len(sa.credID)))
 		buf.Write(sa.credID)
-		key, err := cbor.Marshal(map[int]any{
+		cose := map[int]any{
 			1: 2, 3: -7, -1: 1,
 			-2: sa.priv.X.FillBytes(make([]byte, 32)),
 			-3: sa.priv.Y.FillBytes(make([]byte, 32)),
-		})
+		}
+		if sa.rsaPriv != nil {
+			cose = map[int]any{1: 3, 3: -257, -1: sa.rsaPriv.N.Bytes(), -2: []byte{1, 0, 1}}
+		}
+		key, err := cbor.Marshal(cose)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,6 +113,9 @@ func (sa *softAuthenticator) assert(t *testing.T, challenge string, userHandle [
 	cdh := sha256.Sum256(cd)
 	digest := sha256.Sum256(append(append([]byte{}, ad...), cdh[:]...))
 	sig, err := ecdsa.SignASN1(rand.Reader, sa.priv, digest[:])
+	if sa.rsaPriv != nil {
+		sig, err = rsa.SignPKCS1v15(rand.Reader, sa.rsaPriv, crypto.SHA256, digest[:])
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -81,6 +81,8 @@ type RoleLister interface {
 
 // Service is the API token service.
 type Service struct {
+	accountDisabled func(context.Context, ULID) (bool, error)
+
 	host  Host
 	cfg   Config
 	store APITokenStorage
@@ -233,6 +235,12 @@ func (s *Service) UserAbilities(ctx context.Context, u *User) ([]string, error) 
 	return []string{AbilityRoot}, nil
 }
 
+// SetAccountDisabled installs the library's own disabled-user check, consulted before
+// Config.OwnerActive. Call it before serving.
+func (s *Service) SetAccountDisabled(fn func(context.Context, ULID) (bool, error)) {
+	s.accountDisabled = fn
+}
+
 func (s *Service) ownerActive(ctx context.Context, kind string, ownerID ULID) (*User, bool, error) {
 	var user *User
 	if kind == OwnerKindUser {
@@ -244,6 +252,15 @@ func (s *Service) ownerActive(ctx context.Context, kind string, ownerID ULID) (*
 			return nil, false, fmt.Errorf("theauth: load token owner: %w", err)
 		}
 		user = u
+	}
+	if kind == OwnerKindUser && s.accountDisabled != nil {
+		disabled, err := s.accountDisabled(ctx, ownerID)
+		if err != nil {
+			return nil, false, fmt.Errorf("theauth: owner account state: %w", err)
+		}
+		if disabled {
+			return nil, false, nil
+		}
 	}
 	if s.cfg.OwnerActive != nil {
 		ok, err := s.cfg.OwnerActive(ctx, ownerID)

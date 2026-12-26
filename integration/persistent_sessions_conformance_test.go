@@ -559,6 +559,10 @@ func (h *psHarness) mkUser(name string) *psUser {
 	if err := h.store.SetUserPassword(context.Background(), u.id, hash); err != nil {
 		h.t.Fatal(err)
 	}
+	// Magic link sign-in to a never verified password account asks first, so these start verified.
+	if err := h.store.MarkEmailVerified(context.Background(), u.id); err != nil {
+		h.t.Fatal(err)
+	}
 	h.users[name] = u
 	return u
 }

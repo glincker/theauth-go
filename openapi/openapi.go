@@ -37,6 +37,7 @@ type op struct {
 var known = map[string]op{
 	"POST /magic-link":                            {"Request a magic link", "magic-link", false, true},
 	"GET /magic-link/verify":                      {"Consume a magic link", "magic-link", false, false},
+	"POST /magic-link/verify":                     {"Confirm a magic link", "magic-link", false, true},
 	"POST /email-password/signup":                 {"Create an account with email and password", "password", false, true},
 	"POST /email-password/signin":                 {"Sign in with email and password", "password", false, true},
 	"POST /email-password/forgot":                 {"Request a password reset", "password", false, true},

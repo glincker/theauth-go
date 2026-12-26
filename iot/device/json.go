@@ -122,7 +122,7 @@ func (r *jsonReader) hex4() (rune, error) {
 	if len(r.b)-r.i < 4 {
 		return 0, errJSON
 	}
-	n, err := strconv.ParseUint(string(r.b[r.i:r.i+4]), 16, 32)
+	n, err := strconv.ParseUint(string(r.b[r.i:r.i+4]), 16, 16)
 	if err != nil {
 		return 0, errJSON
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/glincker/theauth-go/v2/email"
 	"github.com/glincker/theauth-go/v2/internal/audit"
 	"github.com/glincker/theauth-go/v2/internal/emailnorm"
+	"github.com/glincker/theauth-go/v2/internal/mailboxclaim"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/pathprefix"
 	"github.com/glincker/theauth-go/v2/internal/throttle"
@@ -92,6 +93,8 @@ type PendingTOTPIssuer interface {
 
 // Config bundles the runtime knobs Service needs. All fields are required.
 type Config struct {
+	// MailboxProof, when set, runs after a reset token is accepted.
+	MailboxProof func(ctx context.Context, userID models.ULID, token string) error
 	// BaseURL prefixes the reset link in outbound email. Required.
 	BaseURL string
 	// PathPrefix is the route prefix of the reset link. Empty means "/auth".
@@ -446,6 +449,7 @@ func (s *Service) mintAndSendReset(ctx context.Context, user *models.User, email
 	if err != nil {
 		return "", err
 	}
+	token += mailboxclaim.AddressTag(emailAddr)
 	now := time.Now()
 	rt := models.PasswordResetToken{
 		ID:        ulid.New(),
@@ -510,6 +514,12 @@ func (s *Service) Reset(ctx context.Context, token, newPassword string) (models.
 	hash, err := crypto.HashPassword(newPassword)
 	if err != nil {
 		return models.ULID{}, err
+	}
+	// Runs before the write, since it clears the stored password.
+	if s.cfg.MailboxProof != nil {
+		if err := s.cfg.MailboxProof(ctx, rt.UserID, token); err != nil {
+			return models.ULID{}, err
+		}
 	}
 	if err := s.storage.SetUserPassword(ctx, rt.UserID, hash); err != nil {
 		return models.ULID{}, err

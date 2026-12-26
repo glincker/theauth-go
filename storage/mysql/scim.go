@@ -221,6 +221,10 @@ func (s *Store) ListGroupsByOrganization(ctx context.Context, orgID theauth.ULID
 		wheres = append(wheres, "display_name = ?")
 		args = append(args, filter.DisplayName)
 	}
+	if filter.ExternalID != "" {
+		wheres = append(wheres, "external_id = ?")
+		args = append(args, filter.ExternalID)
+	}
 	where := strings.Join(wheres, " AND ")
 	var total int
 	if err := s.db.QueryRowContext(ctx,
@@ -230,7 +234,7 @@ func (s *Store) ListGroupsByOrganization(ctx context.Context, orgID theauth.ULID
 	}
 	listArgs := append(args, limit, offset)
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT id, organization_id, display_name, external_id, created_at, updated_at FROM `groups` WHERE "+where+" ORDER BY created_at ASC LIMIT ? OFFSET ?",
+		"SELECT id, organization_id, display_name, external_id, created_at, updated_at FROM `groups` WHERE "+where+" ORDER BY created_at, id LIMIT ? OFFSET ?",
 		listArgs...,
 	)
 	if err != nil {

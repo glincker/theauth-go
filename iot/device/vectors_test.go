@@ -133,6 +133,19 @@ func TestVectorsVerifyBundle(t *testing.T) {
 	}
 }
 
+// goExpectEvaluate lists evaluate cases where Go is stricter than the TS build that generated the
+// vectors, like the goExpect field of the verify cases. Drop an entry once a regeneration matches.
+var goExpectEvaluate = map[string]struct {
+	allowed bool
+	code    string
+}{
+	"args omitted skips the check":             {false, CodeArgumentRejected},
+	"cidr garbage suffix parsed like parseInt": {false, CodeIPNotAllowed},
+	// The vector policy has "0.0.0.0/0x", which the generating build read as every address.
+	"ip not allowed":            {false, CodeIPNotAllowed},
+	"ip just outside 172.16/12": {false, CodeIPNotAllowed},
+}
+
 func TestVectorsEvaluate(t *testing.T) {
 	v, keys := loadVectors(t)
 	claims, err := VerifyBundle(v.Bundle.Token, VerifyOptions{
@@ -151,8 +164,12 @@ func TestVectorsEvaluate(t *testing.T) {
 				opts = append(opts, WithCallsInLastHour(*c.Calls))
 			}
 			got := Evaluate(claims, c.Action, c.Resource, opts...)
-			if got.Allowed != c.Expect.Allowed || got.Code != c.Expect.Code {
-				t.Fatalf("got %v/%s (%s), want %v/%s", got.Allowed, got.Code, got.Reason, c.Expect.Allowed, c.Expect.Code)
+			wantAllowed, wantCode := c.Expect.Allowed, c.Expect.Code
+			if o, ok := goExpectEvaluate[c.Name]; ok {
+				wantAllowed, wantCode = o.allowed, o.code
+			}
+			if got.Allowed != wantAllowed || got.Code != wantCode {
+				t.Fatalf("got %v/%s (%s), want %v/%s", got.Allowed, got.Code, got.Reason, wantAllowed, wantCode)
 			}
 		})
 	}

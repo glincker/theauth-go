@@ -67,6 +67,7 @@ func (cs *cimdServer) trustingClient() *http.Client {
 func TestCIMDAuthCodeFlowE2E(t *testing.T) {
 	cs := newCIMDServer(t)
 	a, store := newASInstance(t, func(c *theauth.AuthorizationServerConfig) {
+		c.AllowUnconsentedClients = true
 		c.CIMD = &theauth.CIMDConfig{
 			TrustPolicy: theauth.AllowAnyHTTPS(),
 			HTTPClient:  cs.trustingClient(),
@@ -127,6 +128,7 @@ func TestCIMDPolicyDeniedReturnsInvalidClient(t *testing.T) {
 	a, _ := newASInstance(t, func(c *theauth.AuthorizationServerConfig) {
 		// Trust a host that does not match the test server: every CIMD
 		// resolution must fail closed.
+		c.AllowUnconsentedClients = true
 		c.CIMD = &theauth.CIMDConfig{
 			TrustPolicy: theauth.AllowHTTPSHost("trusted.example"),
 			HTTPClient:  cs.trustingClient(),
@@ -181,6 +183,7 @@ func TestCIMDDefaultPolicyIsDenyAll(t *testing.T) {
 	a, _ := newASInstance(t, func(c *theauth.AuthorizationServerConfig) {
 		// CIMD configured but TrustPolicy not specified: must default
 		// to DenyAll (fail-closed).
+		c.AllowUnconsentedClients = true
 		c.CIMD = &theauth.CIMDConfig{HTTPClient: cs.trustingClient()}
 	})
 	verifier, _ := crypto.NewCodeVerifier()

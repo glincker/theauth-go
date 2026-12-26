@@ -63,7 +63,7 @@ func applyUserSet(u *models.User, activeOut *bool, path string, value json.RawMe
 		if err := json.Unmarshal(value, &s); err != nil {
 			return err
 		}
-		u.Email = strings.ToLower(s)
+		u.Email = strings.ToLower(strings.TrimSpace(s))
 	case "displayName":
 		var s string
 		if err := json.Unmarshal(value, &s); err != nil {

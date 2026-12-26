@@ -11,8 +11,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/glincker/theauth-go/v2/internal/rsakey"
 )
 
 // This file ports the TypeScript X.509 reader and its reduced RFC 5280 chain check. It does not
@@ -445,7 +448,7 @@ func verifyCertSignature(cert *certificate, issuerSPKI []byte) bool {
 	digest := hashBytes(alg.hash, cert.tbs)
 	if alg.rsa {
 		key, ok := pub.(*rsa.PublicKey)
-		if !ok || info.alg != oidRSAEncryption {
+		if !ok || info.alg != oidRSAEncryption || rsakey.Check(key) != nil {
 			return false
 		}
 		return rsa.VerifyPKCS1v15(key, alg.hash, digest, cert.signature) == nil
@@ -565,15 +568,22 @@ func verifyChain(chain, anchors []*certificate, opts chainOptions) (chainResult,
 		}
 	}
 	for i := 0; i < len(chain)-1; i++ {
-		cert, issuer := chain[i], chain[i+1]
-		if !bytes.Equal(cert.issuer, issuer.subject) {
+		if !bytes.Equal(chain[i].issuer, chain[i+1].subject) {
 			return fail("Certificate chain is not ordered leaf first")
 		}
-		if !verifyCertSignature(cert, issuer.spki) {
+	}
+	// The end of the chain is matched against the pinned roots before any signature work.
+	last := chain[len(chain)-1]
+	if !slices.ContainsFunc(anchors, func(a *certificate) bool {
+		return bytes.Equal(a.der, last.der) || bytes.Equal(a.subject, last.issuer)
+	}) {
+		return fail("Chain does not end at a trusted root")
+	}
+	for i := 0; i < len(chain)-1; i++ {
+		if !verifyCertSignature(chain[i], chain[i+1].spki) {
 			return fail("A certificate signature in the chain is invalid")
 		}
 	}
-	last := chain[len(chain)-1]
 	for _, anchor := range anchors {
 		if bytes.Equal(anchor.der, last.der) {
 			return chainResult{ok: true, anchor: anchor}, nil
