@@ -158,6 +158,13 @@ type Config struct {
 	// closed. EncryptionKey is required with it.
 	ProviderResolver      ProviderResolver
 	ProviderResolverFirst bool
+	// ProviderResolverEmailTrust decides whether a ProviderResolver provider may vouch for an email
+	// address, for example by checking the SSO domains the host verified for it. True lets the sign-in
+	// link to an existing account, satisfy the signup policy and mark the address verified. False
+	// does none of these and creates no new account. Nil does none of these either, but a new account
+	// is still created, unverified. An error fails the sign-in. OnOAuthConflict is still called on an
+	// email match. Experimental.
+	ProviderResolverEmailTrust func(ctx context.Context, provider, email string) (bool, error)
 	// ProviderResolverTTL caches resolver answers, including "not found". Zero disables caching; use
 	// InvalidateProvider to drop an entry early.
 	ProviderResolverTTL time.Duration
@@ -277,6 +284,13 @@ type Config struct {
 	//
 	// Experimental: may change before it is declared stable.
 	RequireRecentAuthForFactorChanges time.Duration
+	// AllowLinkSessionCredentialChanges lets a session link's session, or one bound to a
+	// CredentialID, create API tokens, agents and delegations, approve device logins and OAuth
+	// authorization requests, change identities, email, passkeys and TOTP, delete the account,
+	// create organizations, add or remove members, and write SAML connections, SCIM tokens and the
+	// admin API. Merging accounts still needs a recent sign-in.
+	// Experimental: may change in a minor release.
+	AllowLinkSessionCredentialChanges bool
 
 	// AccountDeletion mounts DELETE /account when non-nil. The session must have authenticated recently.
 	AccountDeletion *AccountDeletionConfig
@@ -405,6 +419,8 @@ type TheAuth struct {
 	accountUX bool
 	// factorRecentAuth mirrors Config.RequireRecentAuthForFactorChanges.
 	factorRecentAuth time.Duration
+	// allowLinkCredentials mirrors Config.AllowLinkSessionCredentialChanges.
+	allowLinkCredentials bool
 
 	// lifecycle is never nil after New; it is substituted with an empty LifecycleHooks so forwarders
 	// need no nil check.
@@ -549,6 +565,7 @@ func New(cfg Config) (*TheAuth, error) {
 		lifecycle:                  coalesceLifecycleHooks(cfg.LifecycleHooks),
 		tenancyCfg:                 cfg.Tenancy,
 		factorRecentAuth:           cfg.RequireRecentAuthForFactorChanges,
+		allowLinkCredentials:       cfg.AllowLinkSessionCredentialChanges,
 	}
 	a.doctorCfg = cfg
 	if a.revocations == nil {

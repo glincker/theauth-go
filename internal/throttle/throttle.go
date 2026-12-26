@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/glincker/theauth-go/v2/internal/ratelimit"
 )
 
 // Entry is one throttle record. ExpiresAt is when the record may be dropped.
@@ -128,7 +130,7 @@ func New(store Store, cfg Config) *Limiter {
 // SetClock replaces the time source; tests only.
 func (l *Limiter) SetClock(now func() time.Time) { l.now = now }
 
-func loginKey(ip, ident string) string { return LoginKeyPrefix + ip + "|" + ident }
+func loginKey(ip, ident string) string { return LoginKeyPrefix + ratelimit.Key(ip) + "|" + ident }
 func userKey(ident string) string      { return "user:" + ident }
 func mfaKey(userID string) string      { return "mfa:" + userID }
 

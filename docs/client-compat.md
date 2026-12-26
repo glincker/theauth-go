@@ -202,6 +202,10 @@ mount at `LoginURL` must create a fresh session or step the existing one up
 doing so the user is redirected again. A step-up with TOTP does not by itself
 change `amr` unless `SessionAMR` reports it.
 
+`reauth=1` asks for a new proof of identity, so the login page must not send an already signed-in
+browser straight back. A session bound to a `CredentialID`, or from a session link and not stepped
+up, is always asked: a new sign-in serves both, and a step-up serves only the link session.
+
 ## Test vectors
 
 `internal/as/compat_test.go` holds table-driven vectors for resource

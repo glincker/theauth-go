@@ -147,6 +147,9 @@ func (s *Service) GrantDelegation(ctx context.Context, in models.GrantDelegation
 		return models.DelegationGrant{}, models.ErrAgentExpired
 	}
 	now := time.Now().UTC()
+	if in.ExpiresAt != nil && !in.ExpiresAt.After(now) {
+		return models.DelegationGrant{}, errors.New("theauth: GrantDelegation ExpiresAt must be in the future")
+	}
 	row := models.DelegationGrant{
 		ID:                 ulid.New(),
 		UserID:             in.UserID,

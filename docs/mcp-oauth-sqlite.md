@@ -204,7 +204,7 @@ Your page finishes with `TheAuth.CompleteConsent`. Tickets are single use and ar
 
 ## 6. Step up with session auth methods
 
-The `amr`, `acr` and `auth_time` claims come from the session's recorded sign-in methods, which SQLite stores in migration 0034. An MCP server that needs a stronger factor asks for it with `acr_values` (for example `urn:theauth:acr:mfa`) or `max_age` on the authorize request. A session that used just a password is sent back to the login URL with `reauth=1` and the hints, completes `POST /auth/step-up`, and returns with the stronger record. See [session-auth-methods.md](session-auth-methods.md).
+The `amr`, `acr` and `auth_time` claims come from the session's recorded sign-in methods, which SQLite stores in migration 0034. An MCP server that needs a stronger factor asks for it with `acr_values` (for example `urn:theauth:acr:mfa`) or `max_age` on the authorize request. A session that used just a password is sent back to the login URL with `reauth=1` and the hints, completes `POST /auth/step-up`, and returns with the stronger record. A session bound to a `CredentialID` needs a new sign-in instead; returning the same session loops. See [session-auth-methods.md](session-auth-methods.md).
 
 If a database has not run 0034 yet, sessions still read and write without an auth record, and recording one reports `ErrStorageMissingCapability`. The tokens then fall back to `amr: ["pwd"]`. Apply the migration to turn the full behavior on.
 

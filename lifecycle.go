@@ -328,7 +328,13 @@ func (a *TheAuth) withSelfDelete(h *accounthandlers.Handler) {
 	if a.deletion == nil {
 		return
 	}
-	h.WithSelfDelete(a.handleAccountDelete, a.RequireRecentAuth(a.deletion.RecentAuthMaxAge))
+	h.WithSelfDelete(a.handleAccountDelete, a.selfDeleteGate())
+}
+
+// selfDeleteGate needs a recent sign-in by the account holder. It follows RequireAuth.
+func (a *TheAuth) selfDeleteGate() func(http.Handler) http.Handler {
+	recent := a.RequireRecentAuth(a.deletion.RecentAuthMaxAge)
+	return func(next http.Handler) http.Handler { return recent(a.ownSignInForWrites(next)) }
 }
 
 // mountAccountDelete registers DELETE /account when AccountDeletion is set and AccountUX is not
@@ -337,7 +343,7 @@ func (a *TheAuth) mountAccountDelete(r chi.Router) {
 	if a.deletion == nil || a.accountUX {
 		return
 	}
-	r.With(a.RequireRecentAuth(a.deletion.RecentAuthMaxAge)).Delete("/account", a.handleAccountDelete)
+	r.With(a.selfDeleteGate()).Delete("/account", a.handleAccountDelete)
 }
 
 // ListTrustedDevices returns the user's live trusted devices, newest first.

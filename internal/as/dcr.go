@@ -203,6 +203,11 @@ func validateRegistrationRequest(req *ClientRegistrationRequest, anonymous bool)
 			return err
 		}
 	}
+	for _, u := range [][2]string{{"logo_uri", req.LogoURI}, {"policy_uri", req.PolicyURI}, {"tos_uri", req.TosURI}} {
+		if u[1] != "" && webURI(u[1]) == "" {
+			return wrapInvalidReg(u[0] + " must be an http or https URL")
+		}
+	}
 	if len(req.GrantTypes) == 0 {
 		req.GrantTypes = []string{models.GrantTypeAuthorizationCode, models.GrantTypeRefreshToken}
 	}

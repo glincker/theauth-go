@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,6 +155,36 @@ func (k *Keyed) evictStale(cutoffNanos int64) {
 // Stop terminates the GC goroutine. Safe to call multiple times.
 func (k *Keyed) Stop() {
 	k.stopOnce.Do(func() { close(k.stop) })
+}
+
+// defaultIPv6KeyBits is the IPv6 prefix one rate limit bucket covers, the size usually given to one
+// subscriber. THEAUTH_IPV6_KEY_BITS overrides it; 128 keys on the full address.
+const defaultIPv6KeyBits = 64
+
+var ipv6KeyBits = sync.OnceValue(func() int {
+	if n, err := strconv.Atoi(os.Getenv("THEAUTH_IPV6_KEY_BITS")); err == nil && n > 0 && n <= 128 {
+		return n
+	}
+	return defaultIPv6KeyBits
+})
+
+// Key returns the rate limit key for a client address. Use it for counters only; audit and session
+// records keep the full address. Anything that is not an IP is returned unchanged.
+func Key(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	bits := ipv6KeyBits()
+	if addr.Is4() || bits == 128 {
+		return addr.WithZone("").String()
+	}
+	p, err := addr.WithZone("").Prefix(bits)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // ClientIP returns the best-effort client IP for the request.

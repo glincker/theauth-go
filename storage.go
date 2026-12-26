@@ -677,6 +677,7 @@ func ImportWebAuthnCredentialTo(ctx context.Context, store WebAuthnStorage, in I
 
 // ImportUser inserts an existing user through the configured storage; see ImportUserTo.
 func (a *TheAuth) ImportUser(ctx context.Context, in ImportedUser) (User, error) {
+	in.Email = a.normalizeEmail(in.Email)
 	return ImportUserTo(ctx, a.storage, in)
 }
 

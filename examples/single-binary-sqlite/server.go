@@ -117,8 +117,13 @@ const devicePage = `<!doctype html>
 </form>
 <form id="approve" hidden>
   <input name="user_code" placeholder="ABCD-EFGH" required>
-  <button name="action" value="approve">Approve</button>
-  <button name="action" value="deny" type="button" id="deny">Deny</button>
+  <button>Review</button>
+  <div id="review" hidden>
+    <p>Only approve a request you started, with the code your device shows.</p>
+    <p id="details" style="white-space:pre-line"></p>
+    <button type="button" id="allow">Approve</button>
+    <button type="button" id="deny">Deny</button>
+  </div>
 </form>
 <p id="msg"></p>
 <script>
@@ -141,7 +146,22 @@ document.getElementById("login").onsubmit = async (e) => {
   msg.textContent = r.ok ? "" : "Sign in failed: " + r.status;
   refresh();
 };
-document.getElementById("approve").onsubmit = (e) => { e.preventDefault(); decide("approve"); };
+const review = document.getElementById("review");
+async function info() {
+  const code = document.querySelector("#approve [name=user_code]").value;
+  const r = await post("/auth/device/approve", {user_code: code, action: "info"});
+  review.hidden = !r.ok;
+  msg.textContent = r.ok ? "" : "Failed: " + r.status;
+  if (!r.ok) return;
+  const d = await r.json();
+  // The name is chosen by the device, so it is shown as text and labelled as such.
+  document.getElementById("details").textContent =
+    "Name given by the device: " + d.client_name + "\nAccess: " + (d.abilities || []).join(", ") +
+    "\nRequested from: " + d.requester_ip + " " + d.requester_user_agent;
+}
+document.querySelector("#approve [name=user_code]").oninput = () => { review.hidden = true; };
+document.getElementById("approve").onsubmit = (e) => { e.preventDefault(); info(); };
+document.getElementById("allow").onclick = () => decide("approve");
 document.getElementById("deny").onclick = () => decide("deny");
 const q = new URLSearchParams(location.search).get("user_code");
 if (q) document.querySelector("#approve [name=user_code]").value = q;

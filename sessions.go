@@ -234,7 +234,8 @@ func (a *TheAuth) RevokeSessionsByCredential(ctx context.Context, credentialID s
 }
 
 // RotateSession issues a fresh token for the same user, UA and IP and revokes the old one. Use it
-// after a privilege change.
+// after a privilege change. A session bound to a credential, or from a link and not stepped up,
+// keeps its CredentialID and expires no later than before; an expired one gets ErrSessionExpired.
 func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Session, error) {
 	user, err := a.storage.UserByID(ctx, old.UserID)
 	if err != nil {
@@ -254,7 +255,15 @@ func (a *TheAuth) RotateSession(ctx context.Context, old Session) (string, Sessi
 			remembered, rctx = true, withoutRemember(rctx)
 		}
 	}
-	tok, ns, err := a.issueSession(rctx, *user, old.UserAgent, old.IP)
+	opts := session.IssueOptions{UserAgent: old.UserAgent, IP: old.IP}
+	if old.CredentialID != "" || linkIssued(&old) {
+		opts.CredentialID, opts.TTL = old.CredentialID, old.ExpiresAt.Sub(a.sessionSvc.Now())
+		if opts.TTL <= 0 {
+			return "", Session{}, fmt.Errorf("theauth: rotate session: %w", ErrSessionExpired)
+		}
+		rctx = withoutRemember(rctx)
+	}
+	tok, ns, err := a.sessionSvc.IssueWith(rctx, *user, opts)
 	if err != nil {
 		return "", Session{}, fmt.Errorf("theauth: rotate session: issue: %w", err)
 	}
@@ -451,6 +460,35 @@ func (a *TheAuth) verifyStepUp(ctx context.Context, sess *Session, in StepUpInpu
 // linkIssued reports a session link's session that has not stepped up since.
 func linkIssued(s *Session) bool {
 	return s.ElevatedUntil != nil && s.ElevatedUntil.Equal(models.NoInteractiveAuth)
+}
+
+// mayChangeCredentials is false for a session bound to an upstream credential, or issued from a
+// link and not stepped up since, unless the host opted in.
+func (a *TheAuth) mayChangeCredentials(s *Session) bool {
+	return a.allowLinkCredentials || s == nil || (s.CredentialID == "" && !linkIssued(s))
+}
+
+// requestMayChangeCredentials is mayChangeCredentials for the session RequireAuth attached.
+func (a *TheAuth) requestMayChangeCredentials(r *http.Request) bool {
+	sess, ok := SessionFromContext(r.Context())
+	return !ok || a.mayChangeCredentials(sess)
+}
+
+// ownSignInForWrites refuses a delegated session on anything but a read. Mount it after RequireAuth.
+func (a *TheAuth) ownSignInForWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !a.requestMayChangeCredentials(r) {
+			a.problem(w, r, http.StatusForbidden, "auth.interactive_session_required", "Sign in directly to make this change", "")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireAuthForWrites is RequireAuth followed by ownSignInForWrites.
+func (a *TheAuth) requireAuthForWrites() func(http.Handler) http.Handler {
+	auth := a.RequireAuth()
+	return func(next http.Handler) http.Handler { return auth(a.ownSignInForWrites(next)) }
 }
 
 // markLinkIssued persists the linkIssued marker and revokes the session if it cannot.

@@ -171,7 +171,11 @@ func (h *Handler) handleCallback(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, conflictRedirect.URL, http.StatusFound)
 			return
 		}
-		http.Error(w, "oauth callback failed", http.StatusBadRequest)
+		msg := "oauth callback failed"
+		if errors.Is(err, oauth.ErrEmailRequired) {
+			msg = "the provider returned no email address"
+		}
+		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
 	h.setSessionCookie(w, res.SessionToken)

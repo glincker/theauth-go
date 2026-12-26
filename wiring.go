@@ -533,6 +533,9 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	if samlCfg != nil && a.ssoDomains != nil && a.ssoDomains.Settings.RequireVerified {
 		samlCfg.EmailGate = a.ssoDomains.Svc.RequireVerifiedEmail
 	}
+	if samlCfg != nil && (a.ssoDomains == nil || !a.ssoDomains.Settings.RequireVerified) {
+		slog.Warn("SAML is on without Config.SSODomains.RequireVerified: asserted email addresses are not limited to verified domains.")
+	}
 	a.samlSvc = internalsaml.NewService(cfg.Storage, a.sessionSvc, a, samlCfg)
 	a.samlSvc.SetEmailProof(a.assertedEmailVerified)
 	if d, ok := cfg.storageRaw.(SAMLConnectionOrgStorage); ok {
@@ -566,6 +569,11 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 		// An organization can create accounts for addresses it never proved, so linking needs a
 		// verified account.
 		oauthCfg.RequireVerifiedLink = (cfg.SAML != nil || cfg.SCIM != nil) && !cfg.TrustAssertedEmails
+		oauthCfg.Email = a.emailNorm
+		oauthCfg.ResolverEmailTrust = cfg.ProviderResolverEmailTrust
+		if cfg.ProviderResolver != nil && cfg.ProviderResolverEmailTrust == nil {
+			slog.Warn("ProviderResolver is set without Config.ProviderResolverEmailTrust: new accounts from resolver providers are left unverified and their addresses do not sign in to existing accounts.")
+		}
 		a.oauthSvc = internaloauth.New(
 			providers,
 			a.storage,
@@ -589,6 +597,7 @@ func wireServices(a *TheAuth, cfg Config, providers map[string]Provider, sp saml
 	// Identity linking is always constructed; mountAccount decides whether its HTTP endpoints are exposed.
 	a.identityLinkSvc = identitylink.New(a.storage, a.encryptionKey, a)
 	a.identityLinkSvc.SetRecentAuthWindow(a.sx.stepUpTTL)
+	a.identityLinkSvc.SetMayChange(a.mayChangeCredentials)
 
 	// Every background goroutine started here has a matching stop in Close.
 	if a.auditSvc != nil {

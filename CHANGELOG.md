@@ -8,6 +8,23 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ### Changed behavior (read before upgrading)
 
+- `RotateSession` keeps the `CredentialID` of a credential-bound session, and a rotated credential-bound or session link session expires no later than the old one. Rotating an expired one returns `ErrSessionExpired`.
+- Linking, unlinking and merging identities refuse an expired session with `ErrStepUpRequired`.
+- `POST /account/identities/password` only adds a first password, and needs a recent sign-in: an account that has one gets `409 identity.password_already_set` (`ErrPasswordAlreadySet`, use `/auth/password/change`), and an older session gets `403`.
+- A provider returned by `Config.ProviderResolver` is not trusted for email unless `Config.ProviderResolverEmailTrust` answers true for that provider and address. Without it the provider does not sign in to an existing account by email, its accounts are left unverified, and its addresses do not satisfy the `allowed_domains` or `invite` signup policy. When the function is set and answers false, no new account is created either. When it is not set, a startup warning is logged. `OnOAuthConflict` is still called on an email match.
+  - An invited or imported user cannot make their first sign-in through such a provider.
+  - A magic link for an account such a provider created verifies the address and removes the provider link and existing sessions. Later sign-ins through that provider are refused.
+- A social or OIDC sign-in that would create an account without an email address is refused with `the provider returned no email address`.
+- The OAuth device grant answers `unauthorized_client` to anonymously registered and CIMD clients, including for device codes issued before the upgrade. `DeviceAuthorizationConfig.AllowSelfRegisteredClients` allows them. `ConsentMaxGrantTTL` now caps device grants too.
+- `POST /auth/device/approve` accepts `approve`, `deny` or `info` as `action`, and an empty or missing action still approves. Anything else is a `400`.
+- A session bound to a `CredentialID`, or from a session link and not stepped up since, gets `403 auth.interactive_session_required` when creating an API token, approving an API token device login, adding or removing TOTP, recovery codes or passkeys, calling `POST /account/agents` and `POST /account/delegations`, using any `/account/identities` mutation or its OAuth callback, writing SAML connections or SCIM tokens, using any admin API write (users, sessions, roles, SSO domains, agents, delegations, registration and device join tokens, revocations included), creating an organization, adding or removing a member, requesting an email change or cancelling its undo, or deleting the account. The Go methods `LinkOAuthProviderBySession` and `UnlinkOAuthProvider` return `ErrStepUpRequired`, and `RequestEmailChange` and `CancelEmailChangeUndo` return `CodeReauthRequired`, for the same sessions. Unlike a session link, a credential-bound session stays refused after a step-up. It cannot approve an OAuth device code (`403 login_required`), and `/oauth/authorize` asks it to sign in (`login_required` with `prompt=none`). A login page reached with `reauth=1` must make the user sign in again. `Config.AllowLinkSessionCredentialChanges` restores the previous behavior.
+- Client registration refuses `logo_uri`, `policy_uri` and `tos_uri` values that are not `http` or `https` URLs, and `ConsentHandler` receives an empty string for any stored one.
+- Per IP limits and login backoff count an IPv6 `/64` as one client (`THEAUTH_IPV6_KEY_BITS`, default 64, 128 for the full address). Existing IPv6 counters start again on upgrade.
+- The admin invite and `ImportUser` store the normalized address and refuse values that are not an email address, so some rows accepted before now fail to import. `ImportUser` applies `Config.EmailNFKC` and `ImportUserTo` does not. Stored addresses are not rewritten. SCIM PATCH trims `userName`.
+- `GrantDelegation` and the delegation routes refuse an `expiresAt` that is not in the future, including the zero time. Omit the field for no expiry.
+- A startup warning is logged when SAML is on without `Config.SSODomains.RequireVerified`.
+- The `single-binary-sqlite` approval page shows the requesting device and abilities before Approve.
+
 - SCIM answers `403` to a profile change (name or external id) for a user shared between organizations.
 - SAML login and the ACS each have their own per IP limit (`SAMLConfig.LoginRateLimitPerMinute`, default 120 for each). Neither they nor the metadata route use `Config.RateLimitPerIP`.
 - A full in-memory SAML request tracker evicts an older pending request and accepts the new one.

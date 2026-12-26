@@ -453,6 +453,9 @@ func (h *Handler) handleUserPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if user.Email != before {
+		user.Email = h.cfg.Email.Normalize(user.Email)
+	}
+	if user.Email != before {
 		refusal, ok := h.emailChangeRefusal(w, r, orgID, user.ID, before)
 		if !ok {
 			return

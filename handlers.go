@@ -466,10 +466,19 @@ func (a *TheAuth) mountTOTP(r chi.Router, ipLimit func(http.Handler) http.Handle
 // factorChangeAuth gates routes that add or remove a sign-in factor. Without
 // Config.RequireRecentAuthForFactorChanges a full session is enough.
 func (a *TheAuth) factorChangeAuth() func(http.Handler) http.Handler {
+	auth := a.RequireAuth()
 	if a.factorRecentAuth > 0 {
-		return a.RequireRecentAuth(a.factorRecentAuth)
+		auth = a.RequireRecentAuth(a.factorRecentAuth)
 	}
-	return a.RequireAuth()
+	return func(next http.Handler) http.Handler {
+		return auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if sess, ok := SessionFromContext(r.Context()); ok && !a.mayChangeCredentials(sess) {
+				a.problem(w, r, http.StatusForbidden, "auth.interactive_session_required", "Sign in directly to change credentials", "")
+				return
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
 }
 
 // mountWebAuthn mounts /auth/webauthn/* via internal/webauthn/handlers. The adapter routes
@@ -590,7 +599,8 @@ func (a *TheAuth) asAuthContext(r *http.Request) (internalas.AuthContext, bool) 
 			amr = got
 		}
 	}
-	return internalas.AuthContext{AuthTime: a.lastAuthAt(sess), AMR: amr, SessionID: sess.ID.String()}, true
+	return internalas.AuthContext{AuthTime: a.lastAuthAt(sess), AMR: amr, SessionID: sess.ID.String(),
+		NeedsSignIn: !a.mayChangeCredentials(sess)}, true
 }
 
 // asEndSession revokes the request's session and clears its cookie. It is the logout half of OIDC

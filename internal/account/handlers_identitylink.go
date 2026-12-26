@@ -50,7 +50,8 @@ func (h *Handler) mountIdentityLink(r chi.Router, requireAuth func(http.Handler)
 		return
 	}
 	r.Route("/account/identities", func(r chi.Router) {
-		r.Use(requireAuth)
+		// Every route here changes how the account signs in, the OAuth callback included.
+		r.Use(requireAuth, h.credentialGate)
 		r.Post("/oauth", h.handleLinkOAuthBegin)
 		r.Get("/oauth/callback", h.handleLinkOAuthCallback)
 		r.Post("/password", h.handleLinkPassword)
@@ -155,6 +156,10 @@ func (h *Handler) handleLinkPassword(w http.ResponseWriter, r *http.Request) {
 	if err := h.identityLink.LinkPasswordToCurrentUser(r.Context(), sessToken, body.Password); err != nil {
 		if errors.Is(err, models.ErrStepUpRequired) {
 			admin.Write(w, http.StatusForbidden, models.CodeStepUpRequired, err.Error(), "")
+			return
+		}
+		if errors.Is(err, models.ErrPasswordAlreadySet) {
+			admin.Write(w, http.StatusConflict, "identity.password_already_set", err.Error(), "")
 			return
 		}
 		var te *models.TheAuthError

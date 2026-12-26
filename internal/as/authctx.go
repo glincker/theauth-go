@@ -32,11 +32,14 @@ type AuthContext struct {
 	ACR string
 	// SessionID is the browser session behind the request, used for the sid claim and back-channel logout.
 	SessionID string
+	// NeedsSignIn marks a session that may not grant access to a client until the user signs in.
+	NeedsSignIn bool
 }
 
 type authContextKey struct{}
 
-// WithAuthContext returns a context carrying ac for StartAuthorize.
+// WithAuthContext returns a context carrying ac for StartAuthorize. Set ac.NeedsSignIn when the
+// session may not grant access to a client, and the request asks for a new sign-in.
 func WithAuthContext(ctx context.Context, ac AuthContext) context.Context {
 	return context.WithValue(ctx, authContextKey{}, ac)
 }
@@ -118,6 +121,9 @@ func (s *Service) acrValuesSupported() []string {
 
 // reauthNeeded reports whether prompt=login, max_age or acr_values is unmet. A missing context fails closed.
 func (s *Service) reauthNeeded(req AuthorizeRequest, ac AuthContext, have bool, now time.Time) bool {
+	if have && ac.NeedsSignIn {
+		return true
+	}
 	fresh := signedInSince(req, ac, have)
 	if wantsPromptLogin(req.Prompt) && !fresh {
 		return true

@@ -12,11 +12,13 @@ import (
 	"github.com/glincker/theauth-go/v2/crypto"
 	"github.com/glincker/theauth-go/v2/internal/cimd"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
+	"github.com/glincker/theauth-go/v2/storage/memory"
 )
 
 const consentCB = "https://app.example.com/cb"
 
 type consentEnv struct {
+	store    *memory.Store
 	a        *theauth.TheAuth
 	user     theauth.User
 	client   theauth.RegisteredClient
@@ -35,6 +37,7 @@ func newConsentEnv(t *testing.T, dec *theauth.ConsentDecision, mut ...func(*thea
 		}
 	}}, mut...)
 	a, store := newASInstance(t, mut...)
+	env.store = store
 	env.a = a
 	env.user = theauth.User{ID: ulid.New(), Email: "alice@example.com"}
 	if _, err := store.CreateUser(context.Background(), env.user); err != nil {

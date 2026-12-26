@@ -99,6 +99,7 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 		sessionFromRequest,
 	)
 	h.WithLifecycle(adminLifecycleAdapter{a: a})
+	h.WithEmailNormalizer(a.normalizeEmail)
 	h.WithAttachGate(a.mayAttachMember)
 	h.WithMemberRemover(a.RemoveOrganizationMember)
 	h.WithPermissionCatalog(func(name string) bool {
@@ -107,7 +108,8 @@ func (a *TheAuth) mountAdmin(r chi.Router) {
 	})
 	h.Mount(
 		r,
-		a.RequireAuth(),
+		// Every admin write needs the caller's own sign-in.
+		a.requireAuthForWrites(),
 		func(permission string) func(http.Handler) http.Handler {
 			return a.RequirePermission(permission)
 		},
@@ -301,12 +303,12 @@ func (a *TheAuth) sessionTokenFromRequest(r *http.Request) (string, bool) {
 	return cookie.Value, true
 }
 
-// mountAccount wires the /account routes. It mounts only when AccountUX, AgentIdentity and the AS
-// are all configured. Identity-linking routes mount whenever identityLinkSvc is set.
+// mountAccount wires the /account routes and runs only with Config.AccountUX. Without AgentIdentity
+// and the AS it would serve identity linking alone, which New currently rules out.
 func (a *TheAuth) mountAccount(r chi.Router) {
 	if !a.accountUX || a.agentCfg == nil || a.as == nil {
 		if a.identityLinkSvc != nil {
-			h := accounthandlers.New(nil, nil, userFromRequest)
+			h := accounthandlers.New(nil, nil, userFromRequest).WithCredentialGate(a.requestMayChangeCredentials)
 			a.withSelfDelete(h)
 			h.WithIdentityLink(
 				accountIdentityLinkAdapter{a: a},
@@ -321,7 +323,7 @@ func (a *TheAuth) mountAccount(r chi.Router) {
 		accountAgentAdapter{a: a},
 		accountDelegationAdapter{a: a},
 		userFromRequest,
-	)
+	).WithCredentialGate(a.requestMayChangeCredentials)
 	a.withSelfDelete(h)
 	if a.identityLinkSvc != nil {
 		h.WithIdentityLink(
@@ -402,18 +404,18 @@ func (a *TheAuth) mountOrganizations(r chi.Router) {
 	mountSub := func(r chi.Router) {
 		if a.samlCfg != nil {
 			r.Route("/{orgId}/saml/connections", func(r chi.Router) {
-				r.Use(requireAuth)
+				r.Use(requireAuth, a.ownSignInForWrites)
 				a.mountSAMLConnectionCRUD(r)
 			})
 		}
 		if a.scimCfg != nil {
 			r.Route("/{orgId}/scim/tokens", func(r chi.Router) {
-				r.Use(requireAuth)
+				r.Use(requireAuth, a.ownSignInForWrites)
 				a.mountSCIMTokenCRUD(r)
 			})
 		}
 	}
-	h.Mount(r, requireAuth, mountSub)
+	h.WithWriteGate(a.ownSignInForWrites).Mount(r, requireAuth, mountSub)
 }
 
 // requireOrgRoleHTTP adapts the root requireOrgRole helper to the signature the extracted handler

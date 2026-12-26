@@ -54,7 +54,20 @@ func writeTokenJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// refuseDelegatedSession stops a session that came from a link or an upstream credential from
+// creating a credential that would outlive it.
+func (s *Service) refuseDelegatedSession(w http.ResponseWriter, r *http.Request) bool {
+	if s.host.MayAddCredentials(r.Context()) {
+		return false
+	}
+	httpx.WriteProblemJSON(w, http.StatusForbidden, "auth.interactive_session_required", "Sign in directly to add a credential", "")
+	return true
+}
+
 func (s *Service) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
+	if s.refuseDelegatedSession(w, r) {
+		return
+	}
 	user, _ := s.host.UserFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<14)
 	var body tokenCreateBody

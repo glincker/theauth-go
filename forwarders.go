@@ -189,7 +189,8 @@ func (a *TheAuth) IssueSessionByUserID(ctx context.Context, userID ULID, userAge
 }
 
 // LinkOAuthProviderBySession links an OAuth provider to the user behind sessionToken, for the post-OTP
-// account-linking flow.
+// account-linking flow. A session bound to a credential, or from a link and not stepped up, gets
+// ErrStepUpRequired unless Config.AllowLinkSessionCredentialChanges is set.
 func (a *TheAuth) LinkOAuthProviderBySession(
 	ctx context.Context,
 	sessionToken, providerName, providerUserID string,
@@ -204,7 +205,8 @@ func (a *TheAuth) LinkOAuthProviderBySession(
 }
 
 // UnlinkOAuthProvider removes a provider from the current user's linked accounts. It returns
-// ErrLastAuthMethod when that provider is the only sign-in method.
+// ErrLastAuthMethod when that provider is the only sign-in method, and ErrStepUpRequired for a
+// session that LinkOAuthProviderBySession refuses.
 func (a *TheAuth) UnlinkOAuthProvider(ctx context.Context, sessionToken, provider string) error {
 	return a.identityLinkSvc.UnlinkOAuthProvider(ctx, sessionToken, provider)
 }
@@ -675,7 +677,8 @@ func (a *TheAuth) CompleteConsent(ctx context.Context, ticket string, dec Consen
 // bypass the handler attach it with WithAuthContext so tokens carry auth_time, acr and amr.
 type AuthContext = internalas.AuthContext
 
-// WithAuthContext returns a context carrying ac for StartAuthorize.
+// WithAuthContext returns a context carrying ac for StartAuthorize. Set ac.NeedsSignIn when the
+// session may not grant access to a client, and the request asks for a new sign-in.
 func WithAuthContext(ctx context.Context, ac AuthContext) context.Context {
 	return internalas.WithAuthContext(ctx, ac)
 }

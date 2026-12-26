@@ -336,7 +336,7 @@ func (a *TheAuth) RateLimitByIP(perMinute int) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := extractClientIPTrusting(r, trusted)
-			if !allow(r.Context(), ip) {
+			if !allow(r.Context(), ratelimit.Key(ip)) {
 				blocked.Inc()
 				w.Header().Set("Retry-After", "60")
 				a.jsonError(w, r, http.StatusTooManyRequests, CodeRateLimited, "rate_limited")
