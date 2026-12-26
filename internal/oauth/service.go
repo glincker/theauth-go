@@ -23,6 +23,7 @@ import (
 
 	"github.com/glincker/theauth-go/v2/crypto"
 	"github.com/glincker/theauth-go/v2/internal/audit"
+	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/pathprefix"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
@@ -154,6 +155,7 @@ var (
 	ErrStateInvalid        = errors.New("theauth: oauth state invalid")
 	ErrSignupNotAllowed    = errors.New("theauth: oauth signup not allowed")
 	ErrUnverifiedEmailLink = errors.New("theauth: oauth email unverified for existing account")
+	ErrEmailRequired       = errors.New("theauth: oauth provider returned no email address")
 )
 
 // Config is the optional hardening configuration for a Service.
@@ -166,6 +168,10 @@ type Config struct {
 	InviteCheck         func(ctx context.Context, email string) (bool, error)
 	// RequireVerifiedLink refuses an email match on an account that never verified the address.
 	RequireVerifiedLink bool
+	// ResolverEmailTrust decides whether a resolver provider may vouch for an address. Nil means no.
+	ResolverEmailTrust func(ctx context.Context, provider, email string) (bool, error)
+	// Email canonicalizes provider addresses. The zero value trims and lowercases.
+	Email emailnorm.Normalizer
 	// PathPrefix is the route prefix of the callback URI. Empty means "/auth".
 	PathPrefix string
 	// RedirectURI overrides the redirect URI built at Start. r is the
@@ -192,6 +198,8 @@ type StartResult struct {
 type CallbackResult struct {
 	SessionToken string
 	ReturnTo     string
+	// SecondFactorRequired is set when SessionToken is pending_2fa and TOTP must be verified.
+	SecondFactorRequired bool
 }
 
 // Service owns the OAuth start/callback state machine.
@@ -209,6 +217,7 @@ type Service struct {
 	onOAuthConflict func(ctx context.Context, p ConflictPayload) (string, error) // may be nil
 	flight          flightGroup                                                  // single-flight for ProviderToken refreshes
 	reserved        func(ctx context.Context, email string) (bool, error)
+	proof           func(ctx context.Context, userID models.ULID) error
 }
 
 // SetReserved refuses to create an account for an address held back for a pending email change undo.
@@ -287,6 +296,48 @@ func (s *Service) provider(ctx context.Context, name string) (Provider, error) {
 		return nil, fmt.Errorf("theauth: unknown provider %q", name)
 	}
 	return p, nil
+}
+
+// providerSource is provider plus whether the resolver supplied it, from one lookup so both answers
+// describe the same provider.
+func (s *Service) providerSource(ctx context.Context, name string) (Provider, bool, error) {
+	r, ok := s.lookup.(*Registry)
+	if !ok {
+		p, err := s.provider(ctx, name)
+		return p, false, err
+	}
+	p, resolved, found, err := r.lookupSource(ctx, name)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found {
+		return nil, false, fmt.Errorf("theauth: unknown provider %q", name)
+	}
+	return p, resolved, nil
+}
+
+// emailTrust reports whether the provider may vouch for the address. It asks the host at most once.
+type emailTrust func(ctx context.Context) (bool, error)
+
+func (s *Service) emailTrustFor(provider, email string, resolved bool) emailTrust {
+	var done, ok bool
+	var err error
+	return func(ctx context.Context) (bool, error) {
+		if !resolved {
+			return true, nil
+		}
+		if done {
+			return ok, err
+		}
+		done = true
+		if s.cfg.ResolverEmailTrust == nil || email == "" {
+			return false, nil
+		}
+		if ok, err = s.cfg.ResolverEmailTrust(ctx, provider, email); err != nil {
+			ok, err = false, fmt.Errorf("theauth: resolver email trust: %w", err)
+		}
+		return ok, err
+	}
 }
 
 // Start generates state, a PKCE verifier, a browser-binding secret and (for
@@ -454,7 +505,7 @@ func sameKind(candidate, prefix string) bool {
 // session. created reports whether the user row was newly created during
 // this call (lets the root forwarder distinguish OnSignup from OnSignin).
 func (s *Service) Callback(ctx context.Context, providerName, code, state, binding, userAgent, ip string) (res CallbackResult, user *models.User, created bool, err error) {
-	p, err := s.provider(ctx, providerName)
+	p, fromResolver, err := s.providerSource(ctx, providerName)
 	if err != nil {
 		return CallbackResult{}, nil, false, err
 	}
@@ -488,7 +539,7 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 	}
 	pu, err := p.UserInfo(ctx, tok)
 	if err == nil && pu != nil {
-		pu.Email = strings.ToLower(strings.TrimSpace(pu.Email))
+		pu.Email = s.cfg.Email.Normalize(pu.Email)
 	}
 	if err != nil {
 		return CallbackResult{}, nil, false, fmt.Errorf("theauth: UserInfo: %w", err)
@@ -497,9 +548,10 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 		return CallbackResult{}, nil, false, errors.New("theauth: provider returned empty user id")
 	}
 
-	resolved, branch, err := s.findOrCreateUser(ctx, providerName, pu)
+	trust := s.emailTrustFor(providerName, pu.Email, fromResolver)
+	resolved, branch, err := s.findOrCreateUser(ctx, providerName, pu, trust)
 	if err != nil {
-		if errors.Is(err, ErrSignupNotAllowed) || errors.Is(err, ErrUnverifiedEmailLink) {
+		if errors.Is(err, ErrSignupNotAllowed) || errors.Is(err, ErrUnverifiedEmailLink) || errors.Is(err, ErrEmailRequired) {
 			s.emitFailure(ctx, providerName, "signup_refused")
 		}
 		return CallbackResult{}, nil, false, err
@@ -520,6 +572,28 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 	if !tok.ExpiresAt.IsZero() {
 		e := tok.ExpiresAt
 		expiresAt = &e
+	}
+
+	// Read before the mailbox proof, which may unlink the provider.
+	var prevRefreshEnc []byte
+	if prev, perr := s.storage.OAuthAccountByProviderUserID(ctx, providerName, pu.ID); perr == nil && prev != nil && prev.UserID == resolved.ID {
+		prevRefreshEnc = prev.RefreshTokenEnc
+	}
+	// Before the conflict hook: the provider has proven the address, so nothing set
+	// earlier on a never verified account may survive a link made by the host.
+	proven := s.proof != nil && branch != brandNewUser && resolved.EmailVerifiedAt == nil &&
+		pu.EmailVerified && strings.EqualFold(pu.Email, resolved.Email)
+	if proven {
+		if proven, err = trust(ctx); err != nil {
+			return CallbackResult{}, nil, false, err
+		}
+	}
+	if proven {
+		if err := s.proof(ctx, resolved.ID); err != nil {
+			return CallbackResult{}, nil, false, err
+		}
+		verifiedAt := time.Now()
+		resolved.EmailVerifiedAt = &verifiedAt
 	}
 
 	// When the user was found by email match (not by provider ID), the incoming
@@ -548,9 +622,7 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 	// Providers such as Google send the refresh token only on the first
 	// consent. Keep the stored one when this login did not bring a new one.
 	if len(refreshEnc) == 0 {
-		if prev, perr := s.storage.OAuthAccountByProviderUserID(ctx, providerName, pu.ID); perr == nil && prev != nil && prev.UserID == resolved.ID {
-			refreshEnc = prev.RefreshTokenEnc
-		}
+		refreshEnc = prevRefreshEnc
 	}
 
 	now := time.Now()
@@ -584,10 +656,16 @@ func (s *Service) Callback(ctx context.Context, providerName, code, state, bindi
 	return CallbackResult{SessionToken: sessToken, ReturnTo: st.ReturnTo}, resolved, branch == brandNewUser, nil
 }
 
+// SetMailboxProof runs when a verified provider address matches an unverified account. Call before
+// the service handles requests.
+func (s *Service) SetMailboxProof(fn func(ctx context.Context, userID models.ULID) error) {
+	s.proof = fn
+}
+
 // findOrCreateUser implements the three-branch resolution: (1) existing
 // oauth_accounts row -> load that user (foundByProvider), (2) email match ->
 // reuse that user (foundByEmail), (3) brand new user (brandNewUser).
-func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu *ProviderUser) (*models.User, findBranch, error) {
+func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu *ProviderUser, trust emailTrust) (*models.User, findBranch, error) {
 	acct, err := s.storage.OAuthAccountByProviderUserID(ctx, providerName, pu.ID)
 	if err == nil && acct != nil {
 		u, err := s.storage.UserByID(ctx, acct.UserID)
@@ -609,6 +687,16 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 			if s.cfg.RequireVerifiedLink && u.EmailVerifiedAt == nil {
 				return nil, 0, fmt.Errorf("%w: the account has not verified the address", ErrUnverifiedEmailLink)
 			}
+			// A conflict hook proves ownership itself, so it still gets the match.
+			if s.onOAuthConflict == nil {
+				trusted, err := trust(ctx)
+				if err != nil {
+					return nil, 0, err
+				}
+				if !trusted {
+					return nil, 0, fmt.Errorf("%w: the provider is not trusted for this address", ErrUnverifiedEmailLink)
+				}
+			}
 			return u, foundByEmail, nil
 		}
 		if err != nil && !errors.Is(err, models.ErrStorageNotFound) {
@@ -616,7 +704,18 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 		}
 	}
 
-	if err := s.checkSignup(ctx, pu); err != nil {
+	// A host that set the trust decision gets no account for an address it refuses.
+	trusted := true
+	if pu.Email != "" && (pu.EmailVerified || s.cfg.ResolverEmailTrust != nil) {
+		if trusted, err = trust(ctx); err != nil {
+			return nil, 0, err
+		}
+		if !trusted && s.cfg.ResolverEmailTrust != nil {
+			return nil, 0, ErrSignupNotAllowed
+		}
+	}
+	verified := pu.EmailVerified && trusted
+	if err := s.checkSignup(ctx, pu.Email, verified); err != nil {
 		return nil, 0, err
 	}
 	if s.reserved != nil && pu.Email != "" {
@@ -628,6 +727,9 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 			return nil, 0, ErrSignupNotAllowed
 		}
 	}
+	if pu.Email == "" {
+		return nil, 0, ErrEmailRequired
+	}
 	now := time.Now()
 	newUser := models.User{
 		ID:        ulid.New(),
@@ -637,7 +739,7 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if pu.EmailVerified {
+	if verified {
 		newUser.EmailVerifiedAt = &now
 	}
 	created, err := s.storage.CreateUser(ctx, newUser)
@@ -648,16 +750,16 @@ func (s *Service) findOrCreateUser(ctx context.Context, providerName string, pu 
 }
 
 // checkSignup applies the configured new-user policy to a verified identity.
-func (s *Service) checkSignup(ctx context.Context, pu *ProviderUser) error {
+func (s *Service) checkSignup(ctx context.Context, email string, verified bool) error {
 	switch s.cfg.Signup {
 	case SignupClosed:
 		return ErrSignupNotAllowed
 	case SignupAllowedDomains:
-		at := strings.LastIndex(pu.Email, "@")
-		if !pu.EmailVerified || at < 0 {
+		at := strings.LastIndex(email, "@")
+		if !verified || at < 0 {
 			return ErrSignupNotAllowed
 		}
-		domain := pu.Email[at+1:]
+		domain := email[at+1:]
 		for _, d := range s.cfg.AllowedEmailDomains {
 			if strings.EqualFold(strings.TrimSpace(d), domain) {
 				return nil
@@ -665,10 +767,10 @@ func (s *Service) checkSignup(ctx context.Context, pu *ProviderUser) error {
 		}
 		return ErrSignupNotAllowed
 	case SignupInvite:
-		if !pu.EmailVerified || s.cfg.InviteCheck == nil {
+		if !verified || s.cfg.InviteCheck == nil {
 			return ErrSignupNotAllowed
 		}
-		ok, err := s.cfg.InviteCheck(ctx, pu.Email)
+		ok, err := s.cfg.InviteCheck(ctx, email)
 		if err != nil {
 			return fmt.Errorf("theauth: invite check: %w", err)
 		}

@@ -26,3 +26,17 @@ Counters live in `Config.Stores.RateLimiter` (see [pluggable-stores.md](pluggabl
 The client address comes from the connection unless the peer is in `Config.TrustedProxies`. For a trusted peer, `X-Forwarded-For` is read from the right: entries that are themselves trusted proxies are skipped, and the first other address is the client. Anything to the left of it was supplied by the client and is ignored. An unparseable entry stops the walk and falls back to the peer address. Multiple header lines count as one list.
 
 This changes behavior for deployments that list a proxy in `TrustedProxies`: previously the leftmost entry was used, which a client could forge to dodge per-IP limits. If your proxy chain has more than one hop, list every hop's CIDR in `TrustedProxies`.
+
+## Size limits
+
+These environment variables bound the size of untrusted input. An unset or invalid value takes the default.
+
+| Variable | Default | Limits |
+| --- | --- | --- |
+| `THEAUTH_RSA_MAX_BITS` | 8192 (2048 to 16384) | RSA modulus size |
+| `THEAUTH_JWKS_MAX_KEYS` | 20 | Keys in one JWKS |
+| `THEAUTH_DPOP_MAX_PROOF_BYTES` | 8192 | DPoP proof length |
+| `THEAUTH_CIMD_MAX_CACHE_ENTRIES` | 1000 | Cached client metadata documents |
+| `THEAUTH_SAML_MAX_ACS_BYTES` | 1048576 | SAML ACS request body |
+| `THEAUTH_SAML_MAX_PENDING` | 10000 | Pending SAML logins, in-memory tracker |
+| `THEAUTH_SAML_MAX_PENDING_PER_CONNECTION` | 2500 | Pending SAML logins for one connection |

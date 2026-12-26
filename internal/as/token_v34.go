@@ -2,6 +2,7 @@ package as
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,12 +56,16 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, req TokenRequest) 
 	if err != nil {
 		return TokenResponse{}, err
 	}
+	jkt, err := s.requiredDPoPThumbprint(client.ClientID, req)
+	if err != nil {
+		return TokenResponse{}, err
+	}
 	agent, err := s.Storage.AgentByClientID(ctx, client.ClientID)
 	if err != nil {
 		return TokenResponse{}, models.ErrOAuthInvalidClient
 	}
-	if aerr := agentLiveErr(agent, s.now()); aerr != nil {
-		return TokenResponse{}, aerr
+	if err := s.checkAgentUsable(ctx, agent, s.now()); err != nil {
+		return TokenResponse{}, err
 	}
 	// OptionalResource and PathAudience apply here as on the authorization code grant. audience is the
 	// canonical identifier.
@@ -120,6 +125,11 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, req TokenRequest) 
 		"grant":     models.GrantTypeClientCredentials,
 	}
 	addAgentPolicy(claims.Extra, auditMeta, gated)
+	tokenType := "Bearer"
+	if jkt != "" {
+		claims.Extra["cnf"] = map[string]string{"jkt": jkt}
+		tokenType = "DPoP"
+	}
 	if err := s.applyOnTokenIssued(ctx, &claims); err != nil {
 		return TokenResponse{}, err
 	}
@@ -131,7 +141,7 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, req TokenRequest) 
 	s.Audit.EmitAudit(ctx, "agent.token_minted", models.TargetRef{Type: "agent", ID: agent.ID.String()}, auditMeta)
 	return TokenResponse{
 		AccessToken: access,
-		TokenType:   "Bearer",
+		TokenType:   tokenType,
 		ExpiresIn:   int(accessExp.Sub(now).Seconds()),
 		Scope:       scopeJoin(requested),
 	}, nil
@@ -197,6 +207,10 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	if err := subjectGrant(); err != nil {
 		return TokenResponse{}, err
 	}
+	// Checked after the subject, so an owner acting for themselves still gets the subject token error.
+	if err := s.checkAgentUsable(ctx, requestingAgent, s.now()); err != nil {
+		return TokenResponse{}, err
+	}
 	// RFC 9449: a DPoP-bound subject token may only be exchanged by the key holder. The new token
 	// keeps the binding, so an exchange can never turn a sender-constrained token into a bearer token.
 	subjectJKT := cnfJKT(subjectClaims.Extra)
@@ -211,6 +225,10 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	}
 	if subjectJKT != "" && (proofJKT == "" || !jktEqual(proofJKT, subjectJKT)) {
 		return TokenResponse{}, fmt.Errorf("%w: subject token is DPoP-bound, matching proof required", ErrDPoPInvalid)
+	}
+	// No certificate reaches this grant, so a certificate-bound or unknown binding cannot be kept.
+	if cnf, known := confirmationOf(subjectClaims.Extra); !known || (cnf != nil && cnf.X5tS256 != "") {
+		return TokenResponse{}, models.ErrSubjectTokenInvalid
 	}
 	// Step 4: an actor_token must name this agent. This blocks a stolen client credential from being
 	// used in another agent's context.
@@ -329,6 +347,17 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 		"chain_depth":  newDepth,
 		"jti":          jti,
 	}
+	// RFC 9396 details limit the subject token, so the exchanged token carries the same ones.
+	if details, ok := subjectClaims.Extra["authorization_details"]; ok {
+		raw, err := json.Marshal(details)
+		if err != nil {
+			return TokenResponse{}, fmt.Errorf("encode authorization_details: %w", err)
+		}
+		if _, _, err := s.parseAuthorizationDetails(client, string(raw)); err != nil {
+			return TokenResponse{}, err
+		}
+		claims.Extra["authorization_details"] = details
+	}
 	addAgentPolicy(claims.Extra, exchangeMeta, gated)
 	exchangedType := "Bearer"
 	if proofJKT != "" {
@@ -354,6 +383,8 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 		ExpiresIn:       int(policyExp.Sub(now).Seconds()),
 		Scope:           scopeJoin(finalScope),
 		IssuedTokenType: models.TokenTypeAccessToken,
+
+		AuthorizationDetails: authorizationDetailsRaw(claims.Extra),
 	}, nil
 }
 
@@ -447,7 +478,7 @@ func (s *Service) resolveSubjectPrincipal(ctx context.Context, subjectClaims jwt
 			// Only "agent:<id>" actors are emitted by this AS. Anything else means a forged or foreign token.
 			return models.ULID{}, nil, time.Time{}, models.ErrSubjectTokenInvalid
 		}
-		if aerr := agentLiveErr(ag, now); aerr != nil {
+		if aerr := s.checkAgentUsable(ctx, ag, now); aerr != nil {
 			return models.ULID{}, nil, time.Time{}, aerr
 		}
 		chainExp = capExpiry(chainExp, agentExpiryBound(ag))

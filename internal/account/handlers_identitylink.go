@@ -50,7 +50,8 @@ func (h *Handler) mountIdentityLink(r chi.Router, requireAuth func(http.Handler)
 		return
 	}
 	r.Route("/account/identities", func(r chi.Router) {
-		r.Use(requireAuth)
+		// Every route here changes how the account signs in, the OAuth callback included.
+		r.Use(requireAuth, h.credentialGate)
 		r.Post("/oauth", h.handleLinkOAuthBegin)
 		r.Get("/oauth/callback", h.handleLinkOAuthCallback)
 		r.Post("/password", h.handleLinkPassword)
@@ -157,6 +158,10 @@ func (h *Handler) handleLinkPassword(w http.ResponseWriter, r *http.Request) {
 			admin.Write(w, http.StatusForbidden, models.CodeStepUpRequired, err.Error(), "")
 			return
 		}
+		if errors.Is(err, models.ErrPasswordAlreadySet) {
+			admin.Write(w, http.StatusConflict, "identity.password_already_set", err.Error(), "")
+			return
+		}
 		var te *models.TheAuthError
 		if errors.As(err, &te) {
 			httpx.ErrToHTTP(w, err)
@@ -174,6 +179,8 @@ func (h *Handler) handleMerge(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SecondaryUserID string `json:"secondaryUserId"`
 		Reason          string `json:"reason,omitempty"`
+		// SecondarySessionToken proves the caller controls the account being merged.
+		SecondarySessionToken string `json:"secondarySessionToken,omitempty"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil || body.SecondaryUserID == "" {
 		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "secondaryUserId required", "")
@@ -196,7 +203,7 @@ func (h *Handler) handleMerge(w http.ResponseWriter, r *http.Request) {
 		r.Context(),
 		sessToken,
 		secondaryID,
-		identitylink.MergeInput{AuditReason: body.Reason},
+		identitylink.MergeInput{AuditReason: body.Reason, SecondarySessionToken: body.SecondarySessionToken},
 	); err != nil {
 		if errors.Is(err, models.ErrStepUpRequired) {
 			admin.Write(w, http.StatusForbidden, models.CodeStepUpRequired, err.Error(), "")

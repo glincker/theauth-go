@@ -650,3 +650,17 @@ func (s *Store) SetUserEmailVerifiedAt(_ context.Context, userID theauth.ULID, a
 }
 
 var _ theauth.UserEmailVerificationStorage = (*Store)(nil)
+
+// MagicLinkByTokenHash reads an unused, unexpired link without spending it.
+func (s *Store) MagicLinkByTokenHash(_ context.Context, hash []byte) (*theauth.MagicLink, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := time.Now()
+	for _, ml := range s.magicLinks {
+		if bytes.Equal(ml.TokenHash, hash) && ml.UsedAt == nil && !ml.ExpiresAt.Before(now) {
+			cp := ml
+			return &cp, nil
+		}
+	}
+	return nil, storage.ErrNotFound
+}

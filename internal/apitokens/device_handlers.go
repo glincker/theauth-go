@@ -150,7 +150,19 @@ func (s *Service) handleDeviceApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := s.host.ClientIP(r)
 	code := str(p, "user_code")
-	if str(p, "action") == "info" {
+	action, isText := p["action"].(string)
+	if _, present := p["action"]; present && !isText {
+		writeDeviceError(w, http.StatusBadRequest, "invalid_request", "action must be approve, deny or info")
+		return
+	}
+	// An empty or missing action approves, as it always has.
+	switch action {
+	case "", "approve", "deny", "info":
+	default:
+		writeDeviceError(w, http.StatusBadRequest, "invalid_request", "action must be approve, deny or info")
+		return
+	}
+	if action == "info" {
 		info, err := s.LookupDeviceRequest(r.Context(), user, ip, code)
 		if s.writeDeviceDecideError(w, err) {
 			return
@@ -161,7 +173,10 @@ func (s *Service) handleDeviceApprove(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	approve := str(p, "action") != "deny"
+	approve := action != "deny"
+	if approve && s.refuseDelegatedSession(w, r) {
+		return
+	}
 	err := s.DecideDeviceRequest(r.Context(), user, ip, code, approve, abilitiesParam(p))
 	if s.writeDeviceDecideError(w, err) {
 		return
@@ -221,6 +236,9 @@ func (s *Service) handleDeviceRequestDecide(approve bool) http.HandlerFunc {
 			return
 		}
 		user, _ := s.host.UserFromContext(r.Context())
+		if approve && s.refuseDelegatedSession(w, r) {
+			return
+		}
 		var abilities []string
 		if approve && r.ContentLength != 0 {
 			p, ok := readParams(w, r)

@@ -23,6 +23,7 @@ cfg.AuthorizationServer.ClientCompat = theauth.ClientCompatConfig{
 | `LoopbackAnyPort` | Exact-string redirect URI match for loopback URIs | false |
 | `LoopbackAllowLocalhost` | Adds the host name `localhost` to `LoopbackAnyPort` | false |
 | `PathAudience` | Exact match of the `resource` value | false |
+| `AllowScopesOutsideRegistration` | The registered scope list at `/authorize` and PAR | false |
 
 ### OptionalResource
 
@@ -56,6 +57,21 @@ Tradeoff: medium. A client can no longer learn it asked for something wrong
 from an error, and it may receive fewer scopes than it expected. It can never
 receive more than the catalog and its registration allow. Clients must read
 the returned `scope` rather than assume what they asked for.
+
+### AllowScopesOutsideRegistration (experimental)
+
+By default `/authorize` and PAR return `invalid_scope` for a scope the client
+did not register. A client registered without a `scope` is not restricted, and
+the OIDC scopes `openid`, `profile` and `email` are exempt. Turn this on only
+while you update stored client scopes. It does not affect the device or CIBA
+requests, which always enforce the list.
+
+A CIMD client takes its scope from its metadata document. There is no stored
+record to edit, so change the document; otherwise only this global opt-out
+applies. Clients that request scopes incrementally (step-up) must have every
+scope they may later ask for in their registration.
+
+Tradeoff: high. A client can receive any scope in the resource catalog.
 
 ### LoopbackAnyPort
 
@@ -185,6 +201,10 @@ mount at `LoginURL` must create a fresh session or step the existing one up
 (`POST /auth/step-up`) and send the user back to `next`; if it returns without
 doing so the user is redirected again. A step-up with TOTP does not by itself
 change `amr` unless `SessionAMR` reports it.
+
+`reauth=1` asks for a new proof of identity, so the login page must not send an already signed-in
+browser straight back. A session bound to a `CredentialID`, or from a session link and not stepped
+up, is always asked: a new sign-in serves both, and a step-up serves only the link session.
 
 ## Test vectors
 

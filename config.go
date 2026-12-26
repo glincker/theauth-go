@@ -168,7 +168,20 @@ type SAMLConfig struct {
 	// AllowedRelayStates lists extra post-login destinations accepted as RelayState (exact URLs or "/" prefixes
 	// ending in "*"); any other value falls back to PostLoginRedirect.
 	AllowedRelayStates []string
+
+	// DisableBrowserBinding drops the cookie that ties an SP-initiated login to the browser that
+	// started it. Needed when the login is started with BeginSAMLLogin instead of the mounted login
+	// route. Experimental: may change in a minor release.
+	DisableBrowserBinding bool
+
+	// LoginRateLimitPerMinute caps SP-initiated login starts and, counted separately, ACS posts per source
+	// IP (default 120 each). Neither uses Config.RateLimitPerIP; the metadata route is not rate limited.
+	// Experimental: may change in a minor release.
+	LoginRateLimitPerMinute int
 }
+
+// defaultSAMLLoginPerMinute leaves room for many users behind one address.
+const defaultSAMLLoginPerMinute = 120
 
 // SCIMConfig wires the SCIM 2.0 endpoint behavior.
 type SCIMConfig struct {
@@ -286,6 +299,8 @@ type LifecycleHooks struct {
 	OnAccountDeleted func(ctx context.Context, user *User) error
 	// OnOAuthConflict fires when a sign-in email matches a user registered via another provider. It must return
 	// a redirect URL for a short-lived verification challenge; nil silently links the providers.
+	// On a never verified account, earlier credentials are removed before the hook runs, so do not
+	// ask for the existing password there.
 	OnOAuthConflict func(ctx context.Context, p OAuthConflictPayload) (redirectURL string, err error)
 
 	// OnHookError, when set, receives the hook name and error whenever an observe-only hook fails or panics. It
@@ -494,6 +509,13 @@ type AuthorizationServerConfig struct {
 	// auto-approve. See docs/oauth-consent.md.
 	ConsentHandler ConsentHandler
 
+	// AllowUnconsentedClients issues codes to anonymously registered and CIMD clients when
+	// ConsentHandler is nil. By default they are answered access_denied, because anyone can create
+	// such a client. Set it only when every user may safely grant any client.
+	//
+	// Experimental: may change in a minor release.
+	AllowUnconsentedClients bool
+
 	// ConsentMaxGrantTTL caps the lifetime of a grant approved through ConsentHandler. Zero means no extra cap.
 	ConsentMaxGrantTTL time.Duration
 
@@ -633,6 +655,12 @@ type TrustedJWTIssuer struct {
 	// Audience, when non-empty, is the aud value assertions from this issuer must carry instead of the
 	// AS issuer URL.
 	Audience string
+
+	// RequireClient refuses an exchange unless the request authenticates a confidential client. A
+	// client that is not an agent must also have registered the jwt-bearer grant type.
+	//
+	// Experimental: may change in a minor release.
+	RequireClient bool
 }
 
 // ClaimMatcher requires one claim of a verified jwt-bearer assertion to satisfy exactly one operator (Equals,
@@ -764,6 +792,7 @@ func jwtBearerConfigFromRoot(c *JWTBearerConfig) *internalas.JWTBearerConfig {
 			mapper = sm.Resolve
 		}
 		issuers[i] = internalas.TrustedJWTIssuer{
+			RequireClient:     t.RequireClient,
 			Issuer:            t.Issuer,
 			JWKSURL:           t.JWKSURL,
 			AllowedAlgorithms: algs,
@@ -830,6 +859,7 @@ func validateASConfig(cfg *AuthorizationServerConfig, encryptionKey []byte) erro
 		DeviceTokens:                   cfg.DeviceTokens,
 		OIDC:                           cfg.OIDC,
 		ConsentHandler:                 cfg.ConsentHandler,
+		AllowUnconsentedClients:        cfg.AllowUnconsentedClients,
 		ConsentMaxGrantTTL:             cfg.ConsentMaxGrantTTL,
 		ConsentTicketTTL:               cfg.ConsentTicketTTL,
 		CORS:                           cfg.CORS,

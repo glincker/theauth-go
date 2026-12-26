@@ -44,7 +44,7 @@ func TestNarrowScopeEdges(t *testing.T) {
 		wantOK    bool
 	}{
 		{"empty request uses subject intersect grant", nil, []string{"a", "b"}, []string{"b", "c"}, []string{"b"}, true},
-		{"empty subject falls back to grant", nil, nil, []string{"b", "c"}, []string{"b", "c"}, true},
+		{"empty subject scope yields nothing", nil, nil, []string{"b", "c"}, []string{}, true},
 		{"empty everything yields empty allowed", nil, nil, nil, []string{}, true},
 		{"requested within both", []string{"a"}, []string{"a", "b"}, []string{"a"}, []string{"a"}, true},
 		{"requested beyond subject denied", []string{"c"}, []string{"a"}, []string{"c"}, nil, false},

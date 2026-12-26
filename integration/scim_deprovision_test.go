@@ -128,6 +128,7 @@ func TestSCIMDeprovisionLeavesNoGroupMembership(t *testing.T) {
 func TestSCIMDeprovisionBlocksSignInWithoutAccountState(t *testing.T) {
 	const password = "correct horse battery staple 42"
 	fx, token := newSCIMFixture(t, func(c *theauth.Config) {
+		c.TrustAssertedEmails = true
 		c.EncryptionKey = bytes.Repeat([]byte{3}, 32)
 		c.TOTP = &theauth.TOTPConfig{Issuer: "T"}
 		c.TrustedDevices = &theauth.TrustedDevicesConfig{}

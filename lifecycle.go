@@ -184,8 +184,9 @@ func (a *TheAuth) SetMustChangePassword(ctx context.Context, userID ULID, requir
 	return nil
 }
 
-// DisableUser blocks sign-in and revokes the user's sessions and API tokens. Needs
-// Config.AccountState or Config.SCIM. EnableUser lifts the block but not the revocations.
+// DisableUser blocks sign-in and revokes the user's sessions, API tokens and, with
+// Config.ConnectedApps, OAuth grants. Needs Config.AccountState or Config.SCIM. EnableUser lifts the
+// block but not the revocations. Without ConnectedApps, OAuth refresh tokens work again after it.
 func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 	if a.acct == nil || a.acct.state == nil {
 		return ErrAccountStateDisabled
@@ -209,9 +210,14 @@ func (a *TheAuth) DisableUser(ctx context.Context, userID ULID) error {
 			return fmt.Errorf("theauth: disable user: revoke trusted devices: %w", err)
 		}
 	}
+	if a.connected != nil {
+		if _, err := a.RevokeAllConnectedApps(ctx, userID); err != nil {
+			ferr = errors.Join(ferr, fmt.Errorf("revoke connected apps: %w", err))
+		}
+	}
 	a.EmitAudit(ctx, "account.disabled", TargetRef{Type: "user", ID: userID.String()}, nil)
 	if ferr != nil {
-		return fmt.Errorf("theauth: disable user: end remembered devices and pending changes: %w", ferr)
+		return fmt.Errorf("theauth: disable user: %w", ferr)
 	}
 	return nil
 }
@@ -322,7 +328,13 @@ func (a *TheAuth) withSelfDelete(h *accounthandlers.Handler) {
 	if a.deletion == nil {
 		return
 	}
-	h.WithSelfDelete(a.handleAccountDelete, a.RequireRecentAuth(a.deletion.RecentAuthMaxAge))
+	h.WithSelfDelete(a.handleAccountDelete, a.selfDeleteGate())
+}
+
+// selfDeleteGate needs a recent sign-in by the account holder. It follows RequireAuth.
+func (a *TheAuth) selfDeleteGate() func(http.Handler) http.Handler {
+	recent := a.RequireRecentAuth(a.deletion.RecentAuthMaxAge)
+	return func(next http.Handler) http.Handler { return recent(a.ownSignInForWrites(next)) }
 }
 
 // mountAccountDelete registers DELETE /account when AccountDeletion is set and AccountUX is not
@@ -331,7 +343,7 @@ func (a *TheAuth) mountAccountDelete(r chi.Router) {
 	if a.deletion == nil || a.accountUX {
 		return
 	}
-	r.With(a.RequireRecentAuth(a.deletion.RecentAuthMaxAge)).Delete("/account", a.handleAccountDelete)
+	r.With(a.selfDeleteGate()).Delete("/account", a.handleAccountDelete)
 }
 
 // ListTrustedDevices returns the user's live trusted devices, newest first.

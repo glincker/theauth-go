@@ -34,7 +34,7 @@ func TestHandleACS_RelayStateValidation(t *testing.T) {
 			h := handlers.New(&stubService{finishToken: "tok"}, handlers.SessionCookieConfig{Name: "s", TTL: time.Hour}, "/dashboard")
 			h.SetAllowedRelayStates([]string{"https://app.example.com/home", "https://app.example.com/deep/*"})
 			r := chi.NewRouter()
-			h.Mount(r)
+			h.Mount(r, nil, nil)
 			srv := httptest.NewServer(r)
 			defer srv.Close()
 			resp := postACS(t, srv, validConnID(), "dGVzdA==", tc.relay)

@@ -28,6 +28,9 @@ var blockedPrefixes = mustPrefixes(
 	"2002::/16",         // 6to4, can embed private IPv4
 	"100::/64",          // discard-only
 	"2001:db8::/32",     // documentation
+	"fec0::/10",         // deprecated site-local
+	"64:ff9b:1::/48",    // local-use NAT64, can embed private IPv4
+	"2001::/32",         // Teredo, can embed private IPv4
 	"169.254.0.0/16",    // link-local incl. cloud metadata
 	"fd00:ec2::254/128", // AWS IMDS over IPv6
 )

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/glincker/theauth-go/mcpresource"
 	"github.com/glincker/theauth-go/v2"
@@ -92,7 +93,7 @@ func newResourceServer(o options) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := []mcpresource.Option{mcpresource.WithJWKS(o.issuer + "/oauth/jwks")}
+	opts := []mcpresource.Option{mcpresource.WithJWKS(o.issuer + "/oauth/jwks"), mcpresource.WithIssuer(strings.TrimRight(o.issuer, "/"))}
 	if o.client != nil {
 		opts = append(opts, mcpresource.WithHTTPClient(o.client))
 	}

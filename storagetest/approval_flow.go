@@ -92,8 +92,13 @@ func testApprovalFlow(t *testing.T, store theauth.ToolApprovalAdminStorage) {
 		if got := spend(t, id, other); got != policy.CodeApprovalArgumentsMismatch {
 			t.Fatalf("other arguments: %q", got)
 		}
+		added := call
+		added.Args = map[string]any{"to": "bob", "amount": 5, "theauthTrace": "x"}
+		if got := spend(t, id, added); got != policy.CodeApprovalArgumentsMismatch {
+			t.Fatalf("added key: %q", got)
+		}
 		reordered := call
-		reordered.Args = map[string]any{"amount": 5, "to": "bob", "theauthTrace": "ignored"}
+		reordered.Args = map[string]any{"amount": 5, "to": "bob"}
 		if got := spend(t, id, reordered); got != policy.CodeApprovalConsumed {
 			t.Fatalf("same arguments in another order: %q", got)
 		}

@@ -51,6 +51,13 @@ type Service struct {
 	norm     emailnorm.Normalizer
 	gate     SignupGate
 	reserved func(ctx context.Context, email string) (bool, error)
+	proof    func(ctx context.Context, userID models.ULID) error
+}
+
+// SetMailboxProof replaces the plain verified mark for an existing unverified account. Call before
+// the service handles requests.
+func (s *Service) SetMailboxProof(fn func(ctx context.Context, userID models.ULID) error) {
+	s.proof = fn
 }
 
 // SignupGate decides whether a magic link may create a new user.
@@ -175,6 +182,12 @@ func (s *Service) Consume(ctx context.Context, token string) (sessionToken strin
 		created = true
 	} else if err != nil {
 		return "", nil, false, err
+	} else if u.EmailVerifiedAt == nil && s.proof != nil {
+		if err := s.proof(ctx, u.ID); err != nil {
+			return "", nil, false, err
+		}
+		now := time.Now()
+		u.EmailVerifiedAt = &now
 	} else if u.EmailVerifiedAt == nil {
 		// Existing user, mark verified now
 		if err := s.storage.MarkEmailVerified(ctx, u.ID); err != nil {

@@ -84,3 +84,19 @@ func cnfJKT(extra map[string]any) string {
 	j, _ := m["jkt"].(string)
 	return j
 }
+
+// confirmationOf reads the cnf claim. ok is false when cnf is present but names no method this
+// server knows, so a bound token is never treated as a bearer token.
+func confirmationOf(extra map[string]any) (c *ConfirmationClaim, ok bool) {
+	raw, present := extra["cnf"]
+	if !present {
+		return nil, true
+	}
+	m, _ := raw.(map[string]any)
+	jkt, _ := m["jkt"].(string)
+	x5t, _ := m["x5t#S256"].(string)
+	if jkt == "" && x5t == "" {
+		return nil, false
+	}
+	return &ConfirmationClaim{JKT: jkt, X5tS256: x5t}, true
+}

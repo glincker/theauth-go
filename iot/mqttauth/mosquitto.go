@@ -50,6 +50,10 @@ func (h *Handler) mosquittoUser(w http.ResponseWriter, r *http.Request) {
 	p, reason := h.authenticate(r.Context(), r, brokerRequest{
 		Username: req.Username, Password: req.Password, ClientID: req.ClientID,
 	})
+	// The ACL route identifies the device by username, so it must name the device that logged in.
+	if p != nil && req.Username != p.dev.ID {
+		p, reason = nil, "username does not match device"
+	}
 	ev := AuditEvent{Kind: "authn", ClientID: req.ClientID, Reason: reason, Code: authnCode(reason)}
 	if p == nil {
 		h.record(r.Context(), ev)
@@ -82,6 +86,7 @@ func (h *Handler) mosquittoACL(w http.ResponseWriter, r *http.Request) {
 		action = ActionSubscribe
 	}
 	req.DeviceID = "" // never trust a client supplied attribute on this contract
+	req.usernameBound = true
 	dec, d, cached := h.authorize(r.Context(), req, action, req.Topic)
 	h.recordAuthz(r, req, string(action), dec, d, cached)
 	if !dec.Allowed {

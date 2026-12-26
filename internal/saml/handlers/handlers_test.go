@@ -67,7 +67,7 @@ func buildRouter(svc handlers.Service) *httptest.Server {
 		TTL:        time.Hour,
 	}, "/dashboard")
 	r := chi.NewRouter()
-	h.Mount(r)
+	h.Mount(r, nil, nil)
 	return httptest.NewServer(r)
 }
 
@@ -449,7 +449,7 @@ func TestHandleACS_SignedResponseIntegration(t *testing.T) {
 		TTL:        time.Hour,
 	}, "/dashboard")
 	r := chi.NewRouter()
-	h.Mount(r)
+	h.Mount(r, nil, nil)
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 
@@ -520,7 +520,7 @@ func TestHandleACS_UnsignedResponseIntegration(t *testing.T) {
 		Name: "theauth_sess", TTL: time.Hour,
 	}, "/dashboard")
 	r := chi.NewRouter()
-	h.Mount(r)
+	h.Mount(r, nil, nil)
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 
@@ -578,7 +578,7 @@ func TestHandleACS_ExpiredNotOnOrAfterIntegration(t *testing.T) {
 		Name: "theauth_sess", TTL: time.Hour,
 	}, "/dashboard")
 	r := chi.NewRouter()
-	h.Mount(r)
+	h.Mount(r, nil, nil)
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 
@@ -638,7 +638,7 @@ func TestHandleACS_WrongAudienceIntegration(t *testing.T) {
 		Name: "theauth_sess", TTL: time.Hour,
 	}, "/dashboard")
 	r := chi.NewRouter()
-	h.Mount(r)
+	h.Mount(r, nil, nil)
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 

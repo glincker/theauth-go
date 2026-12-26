@@ -69,6 +69,7 @@ func boot(t *testing.T) *env {
 			Resources:                      []theauth.ProtectedResource{{Identifier: e.resource, Scopes: []string{scopeRead}}},
 			DisableRotation:                true,
 			AllowAnonymousRegistration:     true,
+			AllowUnconsentedClients:        true,
 			RegistrationRateLimitPerMinute: -1,
 			RateLimits:                     &theauth.ASRateLimits{PerIPPerMinute: -1, PerClientPerMinute: -1},
 		},

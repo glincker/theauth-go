@@ -240,6 +240,9 @@ func (s *Store) DeviceBySPIFFEID(ctx context.Context, spiffeID string) (*theauth
 	if err != nil {
 		return nil, notFoundOr("device by spiffe id", err)
 	}
+	if d.SPIFFEID != spiffeID {
+		return nil, theauth.ErrStorageNotFound
+	}
 	return &d, nil
 }
 

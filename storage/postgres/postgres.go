@@ -640,3 +640,18 @@ func (s *Store) ConsumeRecoveryCode(ctx context.Context, userID theauth.ULID, co
 	}
 	return storage.ErrNotFound
 }
+
+// MagicLinkByTokenHash reads an unused, unexpired link without spending it.
+func (s *Store) MagicLinkByTokenHash(ctx context.Context, tokenHash []byte) (*theauth.MagicLink, error) {
+	ml := theauth.MagicLink{TokenHash: tokenHash}
+	err := s.pool.QueryRow(ctx,
+		`SELECT email FROM magic_links WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`,
+		tokenHash).Scan(&ml.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, storage.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ml, nil
+}

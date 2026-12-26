@@ -90,6 +90,11 @@ type SessionCap interface {
 // SetSessionCap installs the concurrent session cap enforced at promotion.
 func (s *Service) SetSessionCap(c SessionCap) { s.sessionCap = c }
 
+// SetAccountGate refuses promotion for an account that may not sign in. Call before use.
+func (s *Service) SetAccountGate(fn func(ctx context.Context, userID models.ULID) error) {
+	s.accountGate = fn
+}
+
 // SessionValidator abstracts the session.Validate call so this package can
 // upgrade a pending session without importing internal/session. The
 // concrete *session.Service satisfies this interface naturally.
@@ -123,8 +128,9 @@ type Service struct {
 	// limiter caps TOTP and recovery-code guesses per user. Nil disables it.
 	limiter *throttle.Limiter
 	// replay persists the last used time-step; nil falls back to lastSteps.
-	replay    ReplayStore
-	lastSteps sync.Map // models.ULID -> int64, process-local fallback
+	replay      ReplayStore
+	lastSteps   sync.Map // models.ULID -> int64, process-local fallback
+	accountGate func(ctx context.Context, userID models.ULID) error
 	// pendingFailures tracks per-session failure counts for the verify
 	// and recovery-code paths.
 	pendingFailures sync.Map
@@ -474,6 +480,9 @@ func (s *Service) Verify(ctx context.Context, pendingSessionToken, code string) 
 	if err := s.checkMFA(ctx, sess.UserID); err != nil {
 		return "", models.Session{}, err
 	}
+	if err := s.checkAccount(ctx, sess.UserID); err != nil {
+		return "", models.Session{}, err
+	}
 	if err := s.capRoom(ctx, sess); err != nil {
 		return "", models.Session{}, err
 	}
@@ -523,6 +532,9 @@ func (s *Service) ConsumeRecoveryCode(ctx context.Context, pendingSessionToken, 
 	if err := s.checkMFA(ctx, sess.UserID); err != nil {
 		return "", models.Session{}, err
 	}
+	if err := s.checkAccount(ctx, sess.UserID); err != nil {
+		return "", models.Session{}, err
+	}
 	if err := s.capRoom(ctx, sess); err != nil {
 		return "", models.Session{}, err
 	}
@@ -559,6 +571,13 @@ func (s *Service) Delete(ctx context.Context, userID models.ULID) error {
 	}
 	s.auditEm.EmitAudit(ctx, "totp.disabled", models.TargetRef{Type: "user", ID: userID.String()}, nil)
 	return nil
+}
+
+func (s *Service) checkAccount(ctx context.Context, userID models.ULID) error {
+	if s.accountGate == nil {
+		return nil
+	}
+	return s.accountGate(ctx, userID)
 }
 
 // capRoom refuses early, before a one-time credential is spent, when the

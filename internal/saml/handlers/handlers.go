@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +55,7 @@ type Handler struct {
 	connSvc     ConnectionService
 	roleCheck   RoleChecker
 	userFromCtx UserFromCtx
+	unbound     bool
 }
 
 // New constructs a Handler. postLoginRedirect is the URL the browser
@@ -83,11 +86,24 @@ func (h *Handler) safeRelay(relay string) string {
 	return h.postLoginRedirect
 }
 
-// Mount registers /saml/{connectionId}/* under r.
-func (h *Handler) Mount(r chi.Router) {
+const (
+	// defaultMaxACSBytes is far above a signed assertion with many group attributes.
+	defaultMaxACSBytes = 1 << 20
+	maxACSBytesEnv     = "THEAUTH_SAML_MAX_ACS_BYTES"
+)
+
+func maxACSBytes() int64 {
+	if n, err := strconv.ParseInt(os.Getenv(maxACSBytesEnv), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return defaultMaxACSBytes
+}
+
+// Mount registers /saml/{connectionId}/* under r. The metadata route takes no middleware.
+func (h *Handler) Mount(r chi.Router, loginMiddleware, acsMiddleware []func(http.Handler) http.Handler) {
 	r.Route("/saml", func(r chi.Router) {
-		r.Get("/{connectionId}/login", h.handleLogin)
-		r.Post("/{connectionId}/acs", h.handleACS)
+		r.With(loginMiddleware...).Get("/{connectionId}/login", h.handleLogin)
+		r.With(acsMiddleware...).Post("/{connectionId}/acs", h.handleACS)
 		r.Get("/{connectionId}/metadata", h.handleMetadata)
 	})
 }
@@ -98,7 +114,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relay := h.safeRelay(r.URL.Query().Get("RelayState"))
-	redirect, err := h.svc.BeginLogin(r.Context(), id, relay)
+	redirect, err := h.svc.BeginLogin(h.bindBrowser(w, r), id, relay)
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, "saml login failed")
 		return
@@ -111,7 +127,13 @@ func (h *Handler) handleACS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxACSBytes())
 	if err := r.ParseForm(); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpx.Error(w, http.StatusRequestEntityTooLarge, "response too large")
+			return
+		}
 		httpx.Error(w, http.StatusBadRequest, "invalid form")
 		return
 	}
@@ -121,7 +143,7 @@ func (h *Handler) handleACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relayState := r.FormValue("RelayState")
-	token, err := h.svc.FinishLogin(r.Context(), id, samlResponse, r.UserAgent(), clientIP(r))
+	token, err := h.svc.FinishLogin(h.bindBrowser(w, r), id, samlResponse, r.UserAgent(), clientIP(r))
 	if err != nil {
 		switch {
 		case errors.Is(err, saml.ErrSAMLUnsignedAssertion), errors.Is(err, saml.ErrSAMLMissingEmail),

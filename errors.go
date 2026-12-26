@@ -234,8 +234,12 @@ var (
 	// *models.IdentityConflictError to read ConflictingUserID.
 	ErrIdentityConflict = models.ErrIdentityConflict
 
+	// ErrPasswordAlreadySet means a password link targeted an account that has one. Experimental.
+	ErrPasswordAlreadySet = models.ErrPasswordAlreadySet
+
 	// ErrStepUpRequired is returned by identity-linking methods when the session's AuthLevel is not
-	// AuthLevelFull.
+	// AuthLevelFull, when a sign-in is too old, or when the session is bound to a credential or came
+	// from a link (see Config.AllowLinkSessionCredentialChanges).
 	ErrStepUpRequired = models.ErrStepUpRequired
 
 	ErrLastAuthMethod = models.ErrLastAuthMethod

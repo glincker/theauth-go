@@ -21,6 +21,7 @@ import (
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	"github.com/glincker/theauth-go/v2/internal/persist"
+	"github.com/glincker/theauth-go/v2/internal/saml"
 	"github.com/glincker/theauth-go/v2/internal/session"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 	"github.com/go-chi/chi/v5"
@@ -263,6 +264,10 @@ func (x *Service) carryPolicy() httpsec.CookiePolicy {
 // "" otherwise. The escaped path is matched so an encoded slash cannot forge a segment.
 func samlFlowRoute(r *http.Request, pathPrefix string) string {
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), pathPrefix+"/saml/")
+	// Under a chi sub-router the URL keeps the outer prefix, and RoutePath is what is left to match.
+	if rc := chi.RouteContext(r.Context()); !ok && rc != nil {
+		rest, ok = strings.CutPrefix(rc.RoutePath, pathPrefix+"/saml/")
+	}
 	if !ok {
 		return ""
 	}
@@ -276,23 +281,33 @@ func samlFlowRoute(r *http.Request, pathPrefix string) string {
 	return leaf
 }
 
-// OnlyCarryCookie reports whether r is a SAML ACS post whose only cookie is the carry cookie. That
-// cookie authenticates nothing, so it must not turn the IdP's post into a CSRF checked request.
+// OnlyCarryCookie is OnlyLoginCookies with this service's carry cookie allowed.
 func (x *Service) OnlyCarryCookie(r *http.Request) bool {
 	if x == nil {
 		return false
 	}
-	if _, saml := x.host.SAML(); !saml || r.Method != http.MethodPost || samlFlowRoute(r, x.host.PathPrefix()) != "acs" {
+	if _, ok := x.host.SAML(); !ok {
 		return false
 	}
 	name, _ := x.carryCookie()
+	return OnlyLoginCookies(r, x.host.PathPrefix(), name)
+}
+
+// OnlyLoginCookies reports whether r is a SAML ACS post whose only cookies are login cookies: the
+// browser bindings and, when set, the carry cookie. They authenticate nothing, so they must not turn
+// the IdP's post into a CSRF checked request.
+func OnlyLoginCookies(r *http.Request, pathPrefix, carry string) bool {
+	if r.Method != http.MethodPost || samlFlowRoute(r, pathPrefix) != "acs" {
+		return false
+	}
 	found := false
 	for _, line := range r.Header.Values("Cookie") {
 		for _, pair := range strings.Split(line, ";") {
 			if pair = strings.TrimSpace(pair); pair == "" {
 				continue
 			}
-			if n, _, _ := strings.Cut(pair, "="); strings.TrimSpace(n) != name {
+			n, _, _ := strings.Cut(pair, "=")
+			if n = strings.TrimSpace(n); (carry == "" || n != carry) && !strings.HasPrefix(n, saml.BindingCookiePrefix) {
 				return false
 			}
 			found = true

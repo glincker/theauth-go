@@ -564,12 +564,12 @@
    "resource": "bank:transfer",
    "argumentsJson": "{\"amount\":1,\"approvalId\":\"x\",\"inputProvenance\":{\"s\":1},\"theauthHook\":\"v\",\"THEAUTH_x\":1,\"TheAuth\":2}",
    "float64": {
-    "canonical": "{\"action\":\"execute\",\"arguments\":{\"amount\":1},\"resource\":\"bank:transfer\"}",
-    "hash": "4776282e13b637b3c150c57706bc8b2924557568c78edae8015ec21e30c073c6"
+    "canonical": "{\"action\":\"execute\",\"arguments\":{\"THEAUTH_x\":1,\"TheAuth\":2,\"amount\":1,\"approvalId\":\"x\",\"inputProvenance\":{\"s\":1},\"theauthHook\":\"v\"},\"resource\":\"bank:transfer\"}",
+    "hash": "45293d36f15471e90cae67109a14f1d5ce36785f62076e89902671707dab1f26"
    },
    "useNumber": {
-    "canonical": "{\"action\":\"execute\",\"arguments\":{\"amount\":1},\"resource\":\"bank:transfer\"}",
-    "hash": "4776282e13b637b3c150c57706bc8b2924557568c78edae8015ec21e30c073c6"
+    "canonical": "{\"action\":\"execute\",\"arguments\":{\"THEAUTH_x\":1,\"TheAuth\":2,\"amount\":1,\"approvalId\":\"x\",\"inputProvenance\":{\"s\":1},\"theauthHook\":\"v\"},\"resource\":\"bank:transfer\"}",
+    "hash": "45293d36f15471e90cae67109a14f1d5ce36785f62076e89902671707dab1f26"
    }
   },
   {
@@ -592,12 +592,12 @@
    "resource": "bank:transfer",
    "argumentsJson": "{\"theAuthx\":0,\"the_auth\":1,\"approval\":2,\"approvalid\":3,\"inputprovenance\":4}",
    "float64": {
-    "canonical": "{\"action\":\"execute\",\"arguments\":{\"approval\":2,\"approvalid\":3,\"inputprovenance\":4,\"the_auth\":1},\"resource\":\"bank:transfer\"}",
-    "hash": "ecdf840f3f6e60581a6670e450154b18824e8dc4c66cdddefeaad6ef1178df06"
+    "canonical": "{\"action\":\"execute\",\"arguments\":{\"approval\":2,\"approvalid\":3,\"inputprovenance\":4,\"theAuthx\":0,\"the_auth\":1},\"resource\":\"bank:transfer\"}",
+    "hash": "b8437aeb8c5adc6ce9c8ab1a28438261d7f73acd7d68eff52291f88fc8ae3a0c"
    },
    "useNumber": {
-    "canonical": "{\"action\":\"execute\",\"arguments\":{\"approval\":2,\"approvalid\":3,\"inputprovenance\":4,\"the_auth\":1},\"resource\":\"bank:transfer\"}",
-    "hash": "ecdf840f3f6e60581a6670e450154b18824e8dc4c66cdddefeaad6ef1178df06"
+    "canonical": "{\"action\":\"execute\",\"arguments\":{\"approval\":2,\"approvalid\":3,\"inputprovenance\":4,\"theAuthx\":0,\"the_auth\":1},\"resource\":\"bank:transfer\"}",
+    "hash": "b8437aeb8c5adc6ce9c8ab1a28438261d7f73acd7d68eff52291f88fc8ae3a0c"
    }
   },
   {

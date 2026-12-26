@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/glincker/theauth-go/v2/admin"
+	"github.com/glincker/theauth-go/v2/internal/emailnorm"
 	"github.com/glincker/theauth-go/v2/internal/httpx"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	internalulid "github.com/glincker/theauth-go/v2/internal/ulid"
@@ -132,6 +133,23 @@ type Handler struct {
 
 	knownPermission func(name string) bool
 	remover         MemberRemover
+	normalizeEmail  func(raw string) string
+}
+
+// WithEmailNormalizer sets the canonical form of invited addresses. The default trims and
+// lowercases. It returns h.
+func (h *Handler) WithEmailNormalizer(fn func(raw string) string) *Handler {
+	h.normalizeEmail = fn
+	return h
+}
+
+// inviteEmail returns the canonical address, or false when raw is not a bare email address.
+func (h *Handler) inviteEmail(raw string) (string, bool) {
+	norm := emailnorm.Normalizer{}.Normalize
+	if h.normalizeEmail != nil {
+		norm = h.normalizeEmail
+	}
+	return emailnorm.Canonical(raw, norm)
 }
 
 // New constructs a Handler. pathPrefix is the operator-supplied
@@ -331,6 +349,12 @@ func (h *Handler) inviteUser(w http.ResponseWriter, r *http.Request) {
 		}
 		roleID = parsed
 	}
+	email, ok := h.inviteEmail(body.Email)
+	if !ok {
+		admin.Write(w, http.StatusBadRequest, admin.CodeValidationInvalid, "email is not a valid address", "")
+		return
+	}
+	body.Email = email
 	now := time.Now()
 	u, err := h.storage.UserByEmail(r.Context(), body.Email)
 	if err == nil && !h.isSuperAdmin(r) && !h.attachAllowed(w, r, orgID, actorID, u.ID) {

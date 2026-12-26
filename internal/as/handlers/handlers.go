@@ -74,7 +74,7 @@ func (h *Handler) Mount(r chi.Router, authn func(http.Handler) http.Handler, reg
 	r.With(disc).Get("/.well-known/oauth-protected-resource", h.handleProtectedResourceMetadata)
 	r.With(disc).Get("/.well-known/oauth-protected-resource/*", h.handleProtectedResourceMetadata)
 	r.With(h.cors.Middleware(internalas.CORSJWKS)).Get("/oauth/jwks", h.handleJWKS)
-	r.With(authn).Get("/oauth/authorize", h.handleAuthorize)
+	r.With(h.limitedByIP, authn).Get("/oauth/authorize", h.handleAuthorize)
 	r.With(h.limited).Post("/oauth/authorize", h.handleAuthorizePost)
 	r.With(h.cors.Middleware(internalas.CORSToken), h.limited).Post("/oauth/token", h.handleToken)
 	r.With(h.cors.Middleware(internalas.CORSRevoke), h.limited).Post("/oauth/revoke", h.handleRevoke)
@@ -566,10 +566,13 @@ func (h *Handler) handleToken(w http.ResponseWriter, r *http.Request) {
 			Scope:               scopeSplit(r.PostFormValue("scope")),
 			ClientAssertionType: clientAssertionType,
 			ClientAssertion:     clientAssertion,
+			DPoPProof:           dpopHeader,
+			HTTPMethod:          r.Method,
+			HTTPURL:             httpURL,
 		}
 		resp, err := h.svc.ClientCredentialsToken(r.Context(), req)
 		if err != nil {
-			writeTokenError(w, err)
+			h.writeTokenErrorDPoP(w, err)
 			return
 		}
 		writeTokenJSON(w, resp)
@@ -770,6 +773,10 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case terr == nil:
 				spent = t
+				// A client stored without a scope list is unrestricted, so it inherits the token's.
+				if strings.TrimSpace(req.Scope) == "" {
+					req.Scope = strings.Join(t.Scopes, " ")
+				}
 			case errors.Is(terr, models.ErrRegistrationTokenScope):
 				writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "registration request exceeds the scope of the initial access token")
 				return

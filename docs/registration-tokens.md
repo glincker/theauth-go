@@ -22,6 +22,8 @@ Authorization: Bearer rt_...
 ```
 
 - A request that asks for more scope or grant types than the token allows gets `400 invalid_client_metadata` and does not use up the token.
+- A request with no `scope` gets the token's scopes.
+- The OIDC scopes `openid`, `profile` and `email` are not capped: with the OpenID Provider on, a client may request them at `/oauth/authorize` even if its token did not list them.
 - If registration then fails validation, the use is given back.
 - Unknown, expired, revoked and used-up tokens all return `401 access_denied`, so the response does not say which.
 - Only a SHA-256 digest is stored, plus a short prefix (`rt_ab12`) for recognizing tokens in lists.

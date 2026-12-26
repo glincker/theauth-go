@@ -123,6 +123,10 @@ func (v *Validator) authenticateOpaque(r *http.Request, token, scheme string, no
 	if v.resourceURI != "" && !res.Aud.contains(v.resourceURI) {
 		return nil, fmt.Errorf("mcpresource: aud mismatch (got %q, want %q)", []string(res.Aud), v.resourceURI)
 	}
+	// RFC 7662 makes iss optional: refuse only a value that names another issuer.
+	if v.issuerSet && res.Iss != "" && res.Iss != v.issuer {
+		return nil, fmt.Errorf("mcpresource: iss mismatch (got %q, want %q)", res.Iss, v.issuer)
+	}
 	c := &claims{
 		Iss: res.Iss, Sub: res.Sub, Aud: res.Aud, Exp: res.Exp, Iat: res.Iat,
 		Jti: res.Jti, ClientID: res.ClientID, Scope: res.Scope,

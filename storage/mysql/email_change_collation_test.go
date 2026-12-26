@@ -10,7 +10,7 @@ import (
 )
 
 // TestMigration0044PinsAddressCollation migrates a database whose default collation is not the
-// MySQL 8 one: the address columns must still compare like users.email does on a default server.
+// MySQL 8 one: the address columns must still compare byte for byte.
 func TestMigration0044PinsAddressCollation(t *testing.T) {
 	dsn := os.Getenv("THEAUTH_TEST_MYSQL_DSN")
 	if os.Getenv("THEAUTH_MYSQL_CONTRACT") != "1" || dsn == "" {
@@ -39,12 +39,16 @@ func TestMigration0044PinsAddressCollation(t *testing.T) {
 	if err := migrateBefore(ctx, db, ""); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	for _, col := range []string{"old_email", "new_email"} {
+	for _, c := range [][2]string{
+		{"email_changes", "old_email"}, {"email_changes", "new_email"}, {"users", "email"},
+		{"magic_links", "email"}, {"oauth_accounts", "provider_user_id"}, {"iot_devices", "spiffe_id"},
+	} {
+		table, col := c[0], c[1]
 		var coll string
 		err := db.QueryRowContext(ctx, `SELECT collation_name FROM information_schema.columns
-			WHERE table_schema = DATABASE() AND table_name = 'email_changes' AND column_name = ?`, col).Scan(&coll)
-		if err != nil || coll != "utf8mb4_0900_ai_ci" {
-			t.Fatalf("%s collation = %q (%v), want utf8mb4_0900_ai_ci", col, coll, err)
+			WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`, table, col).Scan(&coll)
+		if err != nil || coll != "utf8mb4_0900_bin" {
+			t.Fatalf("%s collation = %q (%v), want utf8mb4_0900_bin", col, coll, err)
 		}
 	}
 }

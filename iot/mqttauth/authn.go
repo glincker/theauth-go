@@ -29,7 +29,7 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request, req brokerR
 		if err != nil {
 			return nil, h.lookupReason(err, "unknown certificate")
 		}
-		return h.finish(d, "cert", time.Time{}, req, now)
+		return h.finish(ctx, d, "cert", time.Time{}, req, now)
 	case h.cfg.JWT != nil && looksLikeJWT(req.Password):
 		sub, exp, err := h.cfg.JWT.verify(req.Password, h.now)
 		if err != nil {
@@ -39,7 +39,7 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request, req brokerR
 		if err != nil {
 			return nil, h.lookupReason(err, "unknown subject")
 		}
-		return h.finish(d, "jwt", exp, req, now)
+		return h.finish(ctx, d, "jwt", exp, req, now)
 	case req.Username != "" && req.Password != "":
 		d, err := h.cfg.Store.DeviceByID(ctx, req.Username)
 		if err != nil && !errors.Is(err, ErrDeviceNotFound) {
@@ -48,7 +48,7 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request, req brokerR
 		if !tokenMatches(d, req.Password) {
 			return nil, "bad token"
 		}
-		return h.finish(d, "token", time.Time{}, req, now)
+		return h.finish(ctx, d, "token", time.Time{}, req, now)
 	}
 	return nil, "no credential"
 }
@@ -89,12 +89,17 @@ func (h *Handler) lookupReason(err error, notFound string) string {
 	return "store error"
 }
 
-func (h *Handler) finish(d *Device, method string, exp time.Time, req brokerRequest, now time.Time) (*principal, string) {
+func (h *Handler) finish(ctx context.Context, d *Device, method string, exp time.Time, req brokerRequest, now time.Time) (*principal, string) {
 	if code := d.InactiveCode(now); code != "" {
 		return nil, "device not active: " + code
 	}
 	if !h.cfg.AllowAnyClientID && !clientIDBound(req.ClientID, d.ID) {
 		return nil, "client id not bound to device"
+	}
+	if !h.cfg.AllowAnyClientID {
+		if reason := h.suffixOwner(ctx, req.ClientID, d.ID); reason != "" {
+			return nil, reason
+		}
 	}
 	return &principal{dev: d, method: method, exp: exp}, ""
 }
@@ -106,6 +111,34 @@ func clientIDBound(clientID, deviceID string) bool {
 	}
 	rest, ok := strings.CutPrefix(clientID, deviceID+"-")
 	return ok && rest != ""
+}
+
+// maxClientIDSuffixParts bounds the store lookups a suffixed client ID can cost.
+const maxClientIDSuffixParts = 8
+
+// suffixOwner refuses a suffixed client ID that is also a longer device ID, or a suffix of one:
+// both devices would share an MQTT session name. An empty result means the ID is free.
+func (h *Handler) suffixOwner(ctx context.Context, clientID, deviceID string) string {
+	rest, ok := strings.CutPrefix(clientID, deviceID+"-")
+	if !ok {
+		return ""
+	}
+	parts := strings.Split(rest, "-")
+	if len(parts) > maxClientIDSuffixParts {
+		return "client id not bound to device"
+	}
+	id := deviceID
+	for _, part := range parts {
+		id += "-" + part
+		_, err := h.cfg.Store.DeviceByID(ctx, id)
+		if err == nil {
+			return "client id belongs to another device"
+		}
+		if !errors.Is(err, ErrDeviceNotFound) {
+			return h.lookupReason(err, "")
+		}
+	}
+	return ""
 }
 
 // certFingerprint reads the broker supplied fingerprint from the header and the body field. A

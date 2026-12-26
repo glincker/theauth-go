@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glincker/theauth-go/v2/internal/ratelimit"
 	"github.com/glincker/theauth-go/v2/internal/ulid"
 )
 
@@ -186,7 +187,7 @@ func (s *Service) LookupDeviceRequest(ctx context.Context, approver *User, ip, u
 
 func (s *Service) lookupPending(ctx context.Context, approver *User, ip, userCode string) (*DeviceCode, error) {
 	now := s.now()
-	keys := []string{"u:" + approver.ID.String(), "ip:" + ip}
+	keys := []string{"u:" + approver.ID.String(), "ip:" + ratelimit.Key(ip)}
 	for _, k := range keys {
 		if s.fails.blocked(k, now) {
 			return nil, ErrDeviceAttemptsExceeded
