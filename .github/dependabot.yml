@@ -4,6 +4,8 @@ version: 2
 # one lands as its own PR. "chore(deps)" keeps titles valid for lint-pr.
 updates:
   - package-ecosystem: "gomod"
+    cooldown:
+      default-days: 7
     # Globs cover every nested module (adapters, examples) plus the three
     # that were listed before. Cross-directory groups yield a single PR.
     directories:
@@ -32,6 +34,8 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "github-actions"
+    cooldown:
+      default-days: 7
     directory: "/"
     schedule:
       interval: "weekly"
