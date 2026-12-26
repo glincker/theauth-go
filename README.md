@@ -16,6 +16,8 @@ Authentication that runs inside your Go server.
 
 Sign-in, sessions, passkeys, OAuth 2.1 and MCP authorization. Your database, MIT licensed.
 
+[![Context7](https://img.shields.io/badge/Context7-indexed-047857)](https://context7.com/glincker/theauth-go)
+[![Go version](https://img.shields.io/github/go-mod/go-version/glincker/theauth-go)](go.mod)
 [![CI](https://github.com/glincker/theauth-go/actions/workflows/ci.yml/badge.svg)](https://github.com/glincker/theauth-go/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/glincker/theauth-go/v2.svg)](https://pkg.go.dev/github.com/glincker/theauth-go/v2)
 [![Release](https://img.shields.io/github/v/release/glincker/theauth-go?label=release)](https://github.com/glincker/theauth-go/releases)
@@ -98,6 +100,8 @@ the route returns 401 without a session and 200 after signing in.
 
 If it saved you from writing auth by hand, a star helps other Go developers find it.
 
+Agents can read [AGENTS.md](AGENTS.md), [llms.txt](llms.txt) and the [integration skill](skills).
+
 ## Quickstart
 
 Needs Go 1.26.
@@ -105,7 +109,7 @@ Needs Go 1.26.
 ### Start a new app
 
 ```bash
-go run github.com/glincker/theauth-go/v2/cmd/theauth-go@v2.13.0 init --dir myapp
+go run github.com/glincker/theauth-go/v2/cmd/theauth-go@latest init --dir myapp
 cd myapp && go mod init myapp
 go get github.com/glincker/theauth-go/v2@latest && go mod tidy
 cp .env.example .env && set -a && . ./.env && set +a
@@ -174,10 +178,10 @@ This keeps data in memory, so it is gone on restart. `a.Handler()` is a plain `h
 <details>
 <summary>The same app on SQLite</summary>
 
-The SQLite module is [experimental](#status); Postgres and MySQL storage are also available. Use these two versions together:
+The SQLite module is [experimental](#status); Postgres and MySQL storage are also available. Use this SQLite version:
 
 ```bash
-go get github.com/glincker/theauth-go/v2@v2.14.0 github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459
+go get github.com/glincker/theauth-go/v2@latest github.com/glincker/theauth-go/storage/sqlite@v0.3.1-0.20261205234015-dd7c315cc459
 ```
 
 ```go
