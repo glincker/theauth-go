@@ -288,10 +288,17 @@ type OfflineDecision struct {
 }
 
 // DecideOffline verifies the stored bundle again, then evaluates it. An unverifiable bundle is a denial.
+// A permission with argument patterns is denied here; use DecideOfflineWith to supply arguments.
 func (d *Device) DecideOffline(action, resource string, maxSnapshotAge time.Duration) OfflineDecision {
+	return d.DecideOfflineWith(action, resource, maxSnapshotAge)
+}
+
+// DecideOfflineWith is DecideOffline with evaluation options such as device.WithArguments.
+func (d *Device) DecideOfflineWith(action, resource string, maxSnapshotAge time.Duration, opts ...device.Option) OfflineDecision {
 	claims, err := d.VerifyBundle(maxSnapshotAge)
 	if err != nil {
 		return OfflineDecision{Decision: device.Decision{Code: device.CodeDeviceExpired, Reason: err.Error()}}
 	}
-	return OfflineDecision{Decision: device.Evaluate(claims, action, resource, device.WithNow(d.Now())), Verified: true}
+	opts = append([]device.Option{device.WithNow(d.Now())}, opts...)
+	return OfflineDecision{Decision: device.Evaluate(claims, action, resource, opts...), Verified: true}
 }

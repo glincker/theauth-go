@@ -241,6 +241,10 @@ func (s *Service) StartDeviceAuthorization(ctx context.Context, req DeviceAuthRe
 		return DeviceAuthResponse{}, err
 	}
 
+	if !registeredScopesAllow(client, scope) {
+		return DeviceAuthResponse{}, models.ErrOAuthInvalidScope
+	}
+
 	deviceCode, err := newDeviceCode()
 	if err != nil {
 		return DeviceAuthResponse{}, err

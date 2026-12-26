@@ -216,11 +216,29 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	if claims.Nbf != 0 && time.Unix(claims.Nbf, 0).Add(-s.Cfg.ClockSkew).After(now) {
 		return TokenResponse{}, models.ErrOAuthInvalidGrant
 	}
-	// The token and the revocation watermark must spell the client id the same way, even on a store
-	// that looks clients up ignoring case. Resolved before the assertion is spent.
-	if header.Typ != jwt.TypeIDJAG {
-		if req.ClientID, err = s.knownGrantClient(ctx, req.ClientID); err != nil {
+	// A presented client_id is authenticated (RFC 7523 section 3.1), so nobody can mint under
+	// another client's name. The stored spelling keeps the revocation watermark matching. ID-JAG
+	// authenticates below.
+	var presented *models.OAuthClient
+	if header.Typ != jwt.TypeIDJAG && (req.ClientID != "" || req.ClientSecret != "" || req.ClientAssertion != "") {
+		client, err := s.AuthenticateClientFromRequest(ctx, req, s.tokenEndpointURL())
+		if err != nil {
 			return TokenResponse{}, err
+		}
+		if !registeredScopesAllow(client, req.Scope) {
+			return TokenResponse{}, models.ErrOAuthInvalidScope
+		}
+		req.ClientID = client.ClientID
+		presented = client
+	}
+	// ID-JAG always authenticates its client. A public client proves nothing, so it does not count.
+	if issuer.RequireClient && header.Typ != jwt.TypeIDJAG {
+		if presented == nil || presented.TokenEndpointAuthMethod == models.ClientAuthNone {
+			return TokenResponse{}, models.ErrOAuthInvalidClient
+		}
+		// Agent clients carry a grant list the server sets, and their policy gates the mint below.
+		if presented.Owner.AgentID == nil && !containsString(presented.GrantTypes, models.GrantTypeJWTBearer) {
+			return TokenResponse{}, models.ErrOAuthUnsupportedGrantType
 		}
 	}
 	jtiKey := claims.Jti
@@ -281,6 +299,15 @@ func (s *Service) JWTBearerGrant(ctx context.Context, req TokenRequest, assertio
 	if header.Typ == jwt.TypeIDJAG {
 		// Authenticates the client, so the watermark check below uses its stored id.
 		if req.ClientID, grantScope, err = s.vetIDJAGRedemption(ctx, req, claims.raw); err != nil {
+			return TokenResponse{}, err
+		}
+	}
+	if len(grantScope) > 0 {
+		res, _, rerr := s.resolveResource(audience)
+		if rerr != nil {
+			return TokenResponse{}, rerr
+		}
+		if grantScope, err = s.narrowScopes(grantScope, res, nil); err != nil {
 			return TokenResponse{}, err
 		}
 	}

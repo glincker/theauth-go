@@ -156,6 +156,7 @@ Resource servers that verify JWTs offline (`mcpresource` with a JWKS URL) do not
 
 ```go
 v := mcpresource.New("https://iot.example.com/api",
+    mcpresource.WithIssuer("https://auth.example.com"),
     mcpresource.WithJWKS("https://auth.example.com/oauth/jwks"),
     mcpresource.WithIntrospection("https://auth.example.com/oauth/introspect", clientID, clientSecret),
     mcpresource.WithDeviceRevocationIntrospection(), // introspects tokens that carry device_id

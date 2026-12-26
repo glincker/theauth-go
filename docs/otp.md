@@ -82,11 +82,13 @@ sender := otp.SenderFunc(func(ctx context.Context, m otp.Message) error {
 | `Cooldown` | 60 seconds | `Issue` returns `ErrCooldown` inside the window; a failed send releases it |
 | `MaxAttempts` | 5 | Counted per destination and purpose; the next guess locks it |
 | `LockoutDuration` | 15 minutes | `Issue` and `Verify` return `ErrLocked` while it lasts |
+| `MaxTotalAttempts` | 4 times `MaxAttempts` | Experimental. Attempts against pending codes, counted across codes. Going over it locks the destination for `AttemptWindow` |
+| `AttemptWindow` | 1 hour | Experimental. Window and lock length for `MaxTotalAttempts`. A successful `Verify` clears the count |
 
 Security notes:
 
 - Codes are stored as an HMAC under `Secret`, never in clear text. Cache keys are derived from the destination, so addresses and numbers do not appear in the cache.
 - Comparison is constant time, and an unknown code costs the same as a wrong one. Wrong, expired and unknown codes all return `ErrInvalid`.
-- A successful `Verify` consumes the code. Issuing a new code resets the attempt counter.
+- A successful `Verify` consumes the code. Issuing a new code resets the per code attempt counter, not the `MaxTotalAttempts` count.
 - `Purpose` separates flows. A code issued for `login` does not verify for `reset`.
-- Rate limit the HTTP endpoint that calls `Issue` by IP as well (`RateLimitByIP`), since the cooldown is per destination.
+- Rate limit the HTTP endpoints that call `Issue` and `Verify` by IP as well (`RateLimitByIP`). Every limit here is per destination, so it does not slow a caller who works through many destinations, and anyone who can reach these endpoints can use up one destination's attempts.

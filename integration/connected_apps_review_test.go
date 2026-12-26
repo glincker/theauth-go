@@ -182,6 +182,7 @@ func TestConnectedAppsSlowMetadataHost(t *testing.T) {
 	fast, stuck := serve("Fast", nil), serve("Stuck", &slow)
 	t.Cleanup(func() { close(release) })
 	f := newCAFixture(t, func(c *theauth.Config) {
+		c.AuthorizationServer.AllowUnconsentedClients = true
 		c.AuthorizationServer.CIMD = &theauth.CIMDConfig{TrustPolicy: theauth.AllowAnyHTTPS(), HTTPClient: fast.Client(), CacheTTL: time.Nanosecond}
 		c.ConnectedApps.MetadataTimeout = 2 * time.Second
 		c.ConnectedApps.MetadataLookupTimeout = 300 * time.Millisecond
@@ -233,6 +234,7 @@ func TestConnectedAppsListingDeadlineStartsNoMoreFetches(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
 	f := newCAFixture(t, func(c *theauth.Config) {
+		c.AuthorizationServer.AllowUnconsentedClients = true
 		c.AuthorizationServer.CIMD = &theauth.CIMDConfig{TrustPolicy: theauth.AllowAnyHTTPS(), HTTPClient: srv.Client(), CacheTTL: time.Nanosecond}
 		c.ConnectedApps.MetadataTimeout = 300 * time.Millisecond
 		c.ConnectedApps.MetadataLookupTimeout = 2 * time.Second

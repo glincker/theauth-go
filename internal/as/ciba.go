@@ -63,9 +63,12 @@ func (s *Service) BackchannelAuthenticate(ctx context.Context, req BackchannelAu
 		return BackchannelAuthResponse{}, models.ErrCIBADisabled
 	}
 
-	_, err := s.AuthenticateClient(ctx, req.ClientID, req.ClientSecret)
+	client, err := s.AuthenticateClient(ctx, req.ClientID, req.ClientSecret)
 	if err != nil {
 		return BackchannelAuthResponse{}, err
+	}
+	if !containsString(client.GrantTypes, models.GrantTypeCIBA) {
+		return BackchannelAuthResponse{}, models.ErrOAuthUnsupportedGrantType
 	}
 
 	hintCount := 0
@@ -84,6 +87,16 @@ func (s *Service) BackchannelAuthenticate(ctx context.Context, req BackchannelAu
 
 	if len(req.Scope) == 0 {
 		return BackchannelAuthResponse{}, models.ErrCIBAInvalidRequest
+	}
+	// MintCIBATokens audiences the first resource, so its catalog applies.
+	scope := req.Scope
+	if len(s.Cfg.Resources) > 0 {
+		if scope, err = s.narrowScopes(req.Scope, s.Cfg.Resources[0], client); err != nil {
+			return BackchannelAuthResponse{}, err
+		}
+	}
+	if !registeredScopesAllow(client, scope) {
+		return BackchannelAuthResponse{}, models.ErrOAuthInvalidScope
 	}
 
 	cfg := s.Cfg.CIBA
@@ -110,7 +123,7 @@ func (s *Service) BackchannelAuthenticate(ctx context.Context, req BackchannelAu
 		LoginHint:               req.LoginHint,
 		LoginHintToken:          req.LoginHintToken,
 		IDTokenHint:             req.IDTokenHint,
-		Scope:                   append([]string(nil), req.Scope...),
+		Scope:                   append([]string(nil), scope...),
 		BindingMessage:          req.BindingMessage,
 		ClientNotificationToken: req.ClientNotificationToken,
 		Status:                  models.BackchannelStatusPending,
@@ -136,7 +149,7 @@ func (s *Service) BackchannelAuthenticate(ctx context.Context, req BackchannelAu
 		AuthReqID:      authReqID,
 		UserID:         userHint,
 		ClientID:       req.ClientID,
-		Scopes:         append([]string(nil), req.Scope...),
+		Scopes:         append([]string(nil), scope...),
 		BindingMessage: req.BindingMessage,
 		ExpiresAt:      row.ExpiresAt,
 	}

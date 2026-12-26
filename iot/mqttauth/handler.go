@@ -143,6 +143,9 @@ func (h *Handler) PurgeAll() { h.cache.purgeAll() }
 
 // brokerRequest is the union of the fields the supported brokers send.
 type brokerRequest struct {
+	// usernameBound is set by the route, never decoded from the broker.
+	usernameBound bool
+
 	Username        string          `json:"username"`
 	Password        string          `json:"password"`
 	ClientID        string          `json:"clientid"`

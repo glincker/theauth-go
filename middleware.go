@@ -366,7 +366,8 @@ func (a *TheAuth) RateLimitByEmail(perMinute int) func(http.Handler) http.Handle
 			var body struct {
 				Email string `json:"email"`
 			}
-			if err := json.Unmarshal(buf, &body); err != nil || body.Email == "" {
+			// Decode reads the first JSON value only, as the handlers do.
+			if err := json.NewDecoder(bytes.NewReader(buf)).Decode(&body); err != nil || body.Email == "" {
 				next.ServeHTTP(w, r)
 				return
 			}

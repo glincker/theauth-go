@@ -45,8 +45,8 @@ type evalConfig struct {
 // Option adjusts one Evaluate call.
 type Option func(*evalConfig)
 
-// WithArguments supplies the call arguments for allowedArgPatterns. As on the server,
-// a permission with patterns and no arguments passed does not check any.
+// WithArguments supplies the call arguments for allowedArgPatterns. A permission with
+// patterns is rejected when none are supplied; pass an empty map for a call that has none.
 func WithArguments(args map[string]any) Option { return func(c *evalConfig) { c.args = args } }
 
 // WithIP supplies the caller address for ipAllowlist.
@@ -105,7 +105,10 @@ func Evaluate(c *Claims, action, resource string, opts ...Option) Decision {
 	if k.MaxCallsPerHour != nil && float64(cfg.calls) >= *k.MaxCallsPerHour {
 		return Decision{false, CodeRateLimited, "Rate limit exceeded: " + strconv.Itoa(cfg.calls) + "/" + strconv.FormatFloat(*k.MaxCallsPerHour, 'f', -1, 64) + " calls per hour for resource \"" + resource + `"`}
 	}
-	if k.AllowedArgPatterns != nil && cfg.args != nil {
+	if k.AllowedArgPatterns != nil {
+		if cfg.args == nil {
+			return Decision{false, CodeArgumentRejected, "Argument patterns apply and no arguments were supplied"}
+		}
 		if reason, ok := checkArgPatterns(k.AllowedArgPatterns, cfg.args); !ok {
 			return Decision{false, CodeArgumentRejected, reason}
 		}
@@ -180,7 +183,7 @@ func ipMatchesEntry(entry, ip string) bool {
 	if !hasSlash {
 		return entry == ip
 	}
-	n, ok := parseIntPrefix(bits)
+	n, ok := parsePrefixBits(bits)
 	if !ok || n < 0 || n > 32 {
 		return false
 	}
@@ -196,27 +199,14 @@ func ipMatchesEntry(entry, ip string) bool {
 	return a&mask == b&mask
 }
 
-// parseIntPrefix mimics JavaScript parseInt(s, 10): optional leading space and sign,
-// then the longest run of digits, anything after is ignored.
-func parseIntPrefix(s string) (int, bool) {
-	s = strings.TrimLeft(s, " \t\n\r")
-	i, neg := 0, false
-	if i < len(s) && (s[i] == '+' || s[i] == '-') {
-		neg = s[i] == '-'
-		i++
-	}
-	start := i
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	if i == start || i-start > 9 {
+// parsePrefixBits accepts one or two ASCII digits only, matching the TypeScript server, so a
+// malformed entry matches nothing. The caller checks the 32 limit.
+func parsePrefixBits(s string) (int, bool) {
+	if len(s) == 0 || len(s) > 2 || strings.Trim(s, "0123456789") != "" {
 		return 0, false
 	}
-	n, _ := strconv.Atoi(s[start:i])
-	if neg {
-		n = -n
-	}
-	return n, true
+	n, err := strconv.Atoi(s)
+	return n, err == nil
 }
 
 func parseIPv4(s string) (uint32, bool) {

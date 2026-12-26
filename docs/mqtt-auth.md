@@ -92,7 +92,7 @@ Checked in this order, with no fallback between kinds:
 2. **JWT as password.** Enabled by `Config.JWT`. A password with three dot separated parts starting with `eyJ` is verified with your `Keyfunc` (for example the JWKS of your theAuth issuer). The algorithm list, issuer, audience and `exp` are required (RFC 7519, RFC 8725 section 3.1). The `sub` claim maps to `Device.Subject`, then to `Device.ID`.
 3. **Username and opaque token.** Username is the device ID, password a token whose `HashToken` digest is in `Device.TokenHashes`. The comparison is constant time and an unknown device costs the same hash.
 
-Unless `AllowAnyClientID` is set, the MQTT client ID must equal the device ID or start with `<id>-`. Otherwise one authenticated device could connect with another's client ID and take over its session.
+Unless `AllowAnyClientID` is set, the MQTT client ID must equal the device ID or start with `<id>-`. Otherwise one authenticated device could connect with another's client ID and take over its session. With `AllowAnyClientID` set, the EMQX `/authz` route also requires the `device_id` attribute.
 
 Only `active` devices authenticate. `ExpiresAt` is honored on every path.
 

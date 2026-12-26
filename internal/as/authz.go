@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"time"
 
 	"github.com/glincker/theauth-go/v2/crypto"
+	"github.com/glincker/theauth-go/v2/internal/cimd"
 	"github.com/glincker/theauth-go/v2/internal/models"
 	obs "github.com/glincker/theauth-go/v2/internal/observability"
 )
@@ -138,6 +140,12 @@ func (s *Service) startAuthorize(ctx context.Context, req AuthorizeRequest, user
 		return AuthorizeResult{}, err
 	}
 	var grantExpiry time.Time
+	// Anyone can create these clients, so a code for one needs a consent decision.
+	selfDeclared := client.AnonymousRegistered || cimd.LooksLikeCIMD(client.ClientID)
+	if s.Cfg.ConsentHandler == nil && selfDeclared && !s.Cfg.AllowUnconsentedClients {
+		slog.WarnContext(ctx, "theauth: authorization refused, set ConsentHandler to serve self-registered clients", "client_id", client.ClientID)
+		return AuthorizeResult{RedirectURL: buildAuthzErrorRedirect(req.RedirectURI, "access_denied", req.State, s.Cfg.Issuer)}, nil
+	}
 	if s.Cfg.ConsentHandler != nil {
 		out, err := s.consentStep(ctx, req, client, user, scope, resume)
 		if err != nil {

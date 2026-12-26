@@ -51,7 +51,7 @@ func TestConnectedAppsRefusesOlderJWTAssertion(t *testing.T) {
 	}
 	t.Cleanup(a.Close)
 	env := &claimsEnv{a: a, store: store, priv: priv}
-	if _, err := store.InsertOAuthClient(context.Background(), theauth.OAuthClient{ID: ulid.New(), ClientID: "agent-client"}); err != nil {
+	if _, err := store.InsertOAuthClient(context.Background(), theauth.OAuthClient{ID: ulid.New(), ClientID: "agent-client", TokenEndpointAuthMethod: theauth.ClientAuthNone}); err != nil {
 		t.Fatal(err)
 	}
 	grantRefresh(t, store, userID, "agent-client")
@@ -142,7 +142,7 @@ func foldingEnv(t *testing.T, mut ...func(*theauth.Config)) (*claimsEnv, theauth
 	}
 	t.Cleanup(a.Close)
 	grantRefresh(t, store, userID, foldedClient)
-	return &claimsEnv{a: a, store: store, priv: priv}, userID, secret
+	return &claimsEnv{a: a, store: store, priv: priv, secrets: map[string]string{foldedClient: secret}}, userID, secret
 }
 
 // A case variant of client_id must not mint a token the revocation watermark cannot find.
@@ -152,11 +152,10 @@ func TestConnectedAppsJWTBearerMintsTheStoredClientID(t *testing.T) {
 			env, userID, secret := foldingEnv(t)
 			variant := strings.ToLower(foldedClient)
 			req := theauth.TokenRequest{
-				GrantType: models.GrantTypeJWTBearer, ClientID: variant, Resource: "https://api.example.com/mcp", Scope: []string{"api.read"},
+				GrantType: models.GrantTypeJWTBearer, ClientID: variant, ClientSecret: secret, Resource: "https://api.example.com/mcp", Scope: []string{"api.read"},
 			}
 			assertion := env.assertion(t, nil)
 			if typ != "JWT" {
-				req.ClientSecret = secret
 				assertion = jagAssertion(t, env.priv, typ, func(c map[string]any) { c["client_id"] = foldedClient })
 			}
 			resp, err := env.a.JWTBearerGrant(context.Background(), req, assertion)
@@ -241,7 +240,7 @@ func TestConnectedAppsRevokeEndsTokensWithNoStoredRow(t *testing.T) {
 	}
 }
 
-// A plain jwt-bearer client_id is not authenticated, so it must at least name a client that exists.
+// A plain jwt-bearer client_id must name a client that exists.
 func TestConnectedAppsJWTBearerNeedsAKnownClient(t *testing.T) {
 	env, _, _ := foldingEnv(t)
 	assertion := env.assertion(t, nil)

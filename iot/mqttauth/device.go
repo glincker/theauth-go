@@ -166,7 +166,8 @@ func (r Rule) validate() error {
 	return ValidateFilter(probe)
 }
 
-// HashToken returns the hex SHA-256 digest stored for an opaque device token.
+// HashToken returns the hex SHA-256 digest stored for an opaque device token. Generate the token
+// randomly (128 bits or more): a fast hash does not protect a password someone chose.
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])

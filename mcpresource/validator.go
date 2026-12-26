@@ -14,6 +14,10 @@ import (
 type Validator struct {
 	resourceURI string
 
+	// issuer is checked only when issuerSet, so an empty configured value fails closed.
+	issuer    string
+	issuerSet bool
+
 	jwksURI string
 
 	introspectURI    string
@@ -72,6 +76,25 @@ type Option func(*Validator)
 // WithCacheTTL window thereafter.
 func WithJWKS(jwksURI string) Option {
 	return func(v *Validator) { v.jwksURI = jwksURI }
+}
+
+// WithIssuer requires every access token to name issuer as its iss claim,
+// compared exactly (RFC 9068 section 4). Use the issuer identifier from the
+// authorization server metadata. A JWT with a missing or different iss is
+// refused. An introspected opaque token is refused when the response carries
+// a different iss; a response without one is accepted, since RFC 7662 makes
+// it optional. An empty issuer is a configuration error and every request is
+// refused.
+//
+// Without this option iss is not checked, which keeps the earlier v2
+// behavior. Set it whenever the signing keys may also sign for another issuer.
+//
+// Experimental: may change in a minor release.
+func WithIssuer(issuer string) Option {
+	return func(v *Validator) {
+		v.issuer = issuer
+		v.issuerSet = true
+	}
 }
 
 // WithIntrospection wires the AS introspection endpoint and the client
@@ -236,6 +259,9 @@ func (v *Validator) validateConfig() error {
 	if v.resourceURI == "" {
 		return errors.New("mcpresource: resourceURI required")
 	}
+	if v.issuerSet && v.issuer == "" {
+		return errors.New("mcpresource: WithIssuer needs a non-empty issuer")
+	}
 	// An opaque-only deployment has no JWKS; it needs introspection instead.
 	if v.jwksURI == "" && !(v.opaque && v.introspectURI != "") {
 		return errInvalidConfig
@@ -264,6 +290,8 @@ type Diagnostic struct {
 //     URI is configured. Every request is answered 401 invalid_token, which
 //     looks identical to a bad-token bug and is almost certainly a
 //     misconfiguration.
+//   - "warn" / "no-issuer": WithIssuer is not set, so the token iss claim is
+//     not checked.
 //   - "warn" / "revocation-no-introspection": WithDeviceRevocationIntrospection
 //     is set without an introspection URI, so device tokens are refused.
 //   - "warn" / "opaque-no-introspection": WithOpaqueTokens is set without an
@@ -282,6 +310,13 @@ func (v *Validator) Diagnostics() []Diagnostic {
 			Severity: "warn",
 			Code:     "no-verification-source",
 			Message:  "mcpresource: neither JWKS URI nor introspection URI is configured; every request will be answered 401 invalid_token",
+		})
+	}
+	if !v.issuerSet {
+		out = append(out, Diagnostic{
+			Severity: "warn",
+			Code:     "no-issuer",
+			Message:  "mcpresource: WithIssuer is not set, so the token iss claim is not checked",
 		})
 	}
 	if _, ok := v.revocation.(deviceIntrospectionChecker); ok && !hasIntrospect {

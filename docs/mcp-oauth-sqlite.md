@@ -130,6 +130,7 @@ Also see [mcp-metadata-paths.md](mcp-metadata-paths.md) for the URL forms.
 
 ```go
 v := mcpresource.New("https://mcp.example.com/mcp",
+	mcpresource.WithIssuer("https://auth.example.com"),
 	mcpresource.WithJWKS("https://auth.example.com/oauth/jwks"),
 	mcpresource.WithIntrospection("https://auth.example.com/oauth/introspect", rsID, rsSecret),
 	mcpresource.WithCacheTTL(20*time.Millisecond),
@@ -148,6 +149,7 @@ A client registered with `access_token_format: "opaque"` (needs `TokenPolicy` on
 
 ```go
 v := mcpresource.New("https://mcp.example.com/mcp",
+	mcpresource.WithIssuer("https://auth.example.com"),
 	mcpresource.WithJWKS("https://auth.example.com/oauth/jwks"), // optional if you only see opaque tokens
 	mcpresource.WithIntrospection("https://auth.example.com/oauth/introspect", rsID, rsSecret),
 	mcpresource.WithOpaqueTokens(),
@@ -190,7 +192,7 @@ The middleware calls the introspection endpoint for tokens that carry an `act` c
 
 ## 5. Consent
 
-By default the server approves an authenticated authorize request and issues a code for every scope asked for. Set `ConsentHandler` to show your own consent screen, narrow the scopes and set an expiry:
+Without a `ConsentHandler` the server issues a code for every scope asked for, but only to clients registered with a registration token or by the operator. Anonymously registered and CIMD clients are answered `access_denied` unless `AllowUnconsentedClients` is set. Set `ConsentHandler` to show your own consent screen, narrow the scopes and set an expiry:
 
 ```go
 ConsentHandler: func(ctx context.Context, r theauth.ConsentRequest) (theauth.ConsentDecision, error) {

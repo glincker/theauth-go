@@ -132,9 +132,10 @@ func testCIMDFlow(t *testing.T, store CIMDSuiteStorage) {
 	a, err := theauth.New(theauth.Config{
 		Storage: store, BaseURL: "https://auth.example.com", EncryptionKey: key,
 		AuthorizationServer: &theauth.AuthorizationServerConfig{
-			Issuer:          "https://auth.example.com",
-			Resources:       []theauth.ProtectedResource{{Identifier: resource, Scopes: []string{"files.read"}}},
-			DisableRotation: true,
+			Issuer:                  "https://auth.example.com",
+			Resources:               []theauth.ProtectedResource{{Identifier: resource, Scopes: []string{"files.read"}}},
+			DisableRotation:         true,
+			AllowUnconsentedClients: true,
 			CIMD: &theauth.CIMDConfig{
 				TrustPolicy: theauth.AllowAnyHTTPS(),
 				HTTPClient: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{

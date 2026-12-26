@@ -61,6 +61,9 @@ FROM oauth_accounts WHERE provider = ? AND provider_user_id = ?`,
 	if err != nil {
 		return nil, err
 	}
+	if a.ProviderUserID != providerUserID {
+		return nil, storage.ErrNotFound
+	}
 	return &a, nil
 }
 

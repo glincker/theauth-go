@@ -107,6 +107,12 @@ type Config struct {
 	// the user to the host's own consent page. Nil keeps auto-approve. See docs/oauth-consent.md.
 	ConsentHandler ConsentHandler
 
+	// AllowUnconsentedClients keeps auto-approve for anonymously registered and CIMD clients when
+	// ConsentHandler is nil. By default they are refused.
+	//
+	// Experimental: see the root AuthorizationServerConfig.
+	AllowUnconsentedClients bool
+
 	// ConsentMaxGrantTTL caps the lifetime of a grant approved through ConsentHandler. Zero means no
 	// cap beyond token TTLs.
 	ConsentMaxGrantTTL time.Duration
@@ -220,6 +226,8 @@ type TrustedJWTIssuer struct {
 	SubjectMapper  func(claims map[string]any) (models.ULID, error)
 	RequiredClaims []ClaimMatcher
 	Audience       string
+	// Experimental: see the root TrustedJWTIssuer.RequireClient.
+	RequireClient bool
 }
 
 // Validate applies defaults and screens required fields. It mutates cfg in place so the Service

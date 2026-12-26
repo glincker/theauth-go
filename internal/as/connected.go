@@ -378,20 +378,6 @@ func (s *Service) checkTokenGrant(ctx context.Context, sub, clientID, jti string
 	return s.checkGrant(ctx, &uid, clientID, tokenIssuedAt(jti, iat), refusal)
 }
 
-// knownGrantClient returns the stored spelling of the unauthenticated client_id of a plain
-// jwt-bearer request. With connected apps on it must name a client, or anyone could invent apps.
-func (s *Service) knownGrantClient(ctx context.Context, clientID string) (string, error) {
-	if _, ok := s.grants(); !ok {
-		return clientID, nil
-	}
-	// ResolveClient refuses ids over MaxClientIDLength.
-	c, err := s.ResolveClient(ctx, clientID)
-	if err != nil || c == nil {
-		return "", models.ErrOAuthInvalidClient
-	}
-	return c.ClientID, nil
-}
-
 // tokenIssuedAt refines the whole second iat with the millisecond time of our ULID jti, so a token
 // issued right after a revocation is not mistaken for an older one.
 func tokenIssuedAt(jti string, iat int64) time.Time {

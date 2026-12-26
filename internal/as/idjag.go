@@ -180,6 +180,13 @@ func (s *Service) idJAGSubject(ctx context.Context, token string, now time.Time)
 	if claims.Iss != s.Cfg.Issuer {
 		return jwt.Claims{}, models.ErrSubjectTokenInvalid
 	}
+	// Neither restriction survives redemption of the assertion, so refuse rather than drop it.
+	if _, ok := claims.Extra["authorization_details"]; ok {
+		return jwt.Claims{}, models.ErrSubjectTokenInvalid
+	}
+	if cnf, known := confirmationOf(claims.Extra); !known || (cnf != nil && cnf.X5tS256 != "") {
+		return jwt.Claims{}, models.ErrSubjectTokenInvalid
+	}
 	return claims, nil
 }
 

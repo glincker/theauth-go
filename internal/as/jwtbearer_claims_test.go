@@ -34,6 +34,8 @@ type claimsEnv struct {
 	store *memory.Store
 	priv  *ecdsa.PrivateKey
 	audit *policyAudit
+	// secrets holds the secret of each confidential client exchange may name.
+	secrets map[string]string
 }
 
 func newClaimsEnv(t *testing.T, matchers []theauth.ClaimMatcher) *claimsEnv {
@@ -105,7 +107,7 @@ func (e *claimsEnv) assertion(t *testing.T, extra map[string]any) string {
 
 func (e *claimsEnv) exchange(assertion, clientID string) error {
 	_, err := e.a.JWTBearerGrant(context.Background(), theauth.TokenRequest{
-		GrantType: models.GrantTypeJWTBearer, ClientID: clientID,
+		GrantType: models.GrantTypeJWTBearer, ClientID: clientID, ClientSecret: e.secrets[clientID],
 		Resource: "https://api.example.com/mcp", Scope: []string{"api.read"},
 	}, assertion)
 	return err
@@ -290,6 +292,7 @@ func TestJWTBearerClaimsDeniedAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env.secrets = map[string]string{sec.ClientID: sec.Secret}
 	bad := merge(ghClaims(), map[string]any{"repository": "evil/secret-repo", "ref": "refs/heads/leaked-branch"})
 	if err := env.exchange(env.assertion(t, bad), sec.ClientID); !errors.Is(err, models.ErrOAuthInvalidGrant) {
 		t.Fatalf("want invalid_grant, got %v", err)

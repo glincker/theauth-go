@@ -897,6 +897,7 @@ func TestConnectedAppsCIMD(t *testing.T) {
 	})
 	build := func(ttl time.Duration) func(*theauth.Config) {
 		return func(c *theauth.Config) {
+			c.AuthorizationServer.AllowUnconsentedClients = true
 			c.AuthorizationServer.CIMD = &theauth.CIMDConfig{TrustPolicy: theauth.AllowAnyHTTPS(), HTTPClient: meta.Client(), CacheTTL: ttl}
 		}
 	}

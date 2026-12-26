@@ -34,7 +34,7 @@ type IntrospectionResponse struct {
 	// to render the chain.
 	Act               *models.ActorClaim `json:"act,omitempty"`
 	DelegationGrantID string             `json:"delegation_grant_id,omitempty"`
-	// Cnf is the RFC 7800 confirmation claim, set for DPoP-bound tokens (cnf.jkt is the proof key thumbprint).
+	// Cnf is the RFC 7800 confirmation claim, set for DPoP-bound (jkt) and certificate-bound (x5t#S256) tokens.
 	Cnf *ConfirmationClaim `json:"cnf,omitempty"`
 	// AuthorizationDetails carries the RFC 9396 details the token was granted, when it has any.
 	AuthorizationDetails json.RawMessage `json:"authorization_details,omitempty"`
@@ -48,9 +48,11 @@ type IntrospectionResponse struct {
 	DeviceID string `json:"device_id,omitempty"`
 }
 
-// ConfirmationClaim is the JSON shape of the RFC 7800 cnf claim. Only jkt is populated today.
+// ConfirmationClaim is the JSON shape of the RFC 7800 cnf claim.
 type ConfirmationClaim struct {
 	JKT string `json:"jkt,omitempty"`
+	// X5tS256 is the RFC 8705 client certificate thumbprint.
+	X5tS256 string `json:"x5t#S256,omitempty"`
 }
 
 // IntrospectToken validates a token and returns its introspection response. JWTs are recognised by
@@ -200,13 +202,12 @@ func (s *Service) introspectClaims(ctx context.Context, claims jwt.Claims) Intro
 		}
 	}
 	resp.AuthTime, resp.ACR, resp.AMR = authContextFromExtra(claims.Extra)
-	if v, ok := claims.Extra["cnf"]; ok {
-		if m, ok := v.(map[string]any); ok {
-			if jkt, ok := m["jkt"].(string); ok && jkt != "" {
-				resp.Cnf = &ConfirmationClaim{JKT: jkt}
-				resp.TokenType = "DPoP"
-			}
-		}
+	cnf, known := confirmationOf(claims.Extra)
+	if !known {
+		return IntrospectionResponse{Active: false}
+	}
+	if resp.Cnf = cnf; cnf != nil && cnf.JKT != "" {
+		resp.TokenType = "DPoP"
 	}
 	if id, ok := claims.Extra["device_id"].(string); ok && id != "" {
 		resp.DeviceID = id

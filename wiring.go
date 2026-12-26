@@ -114,6 +114,11 @@ func validateConfig(cfg *Config) (providers map[string]Provider, sp samlParsed, 
 		slog.Warn("TrustedProxies is empty: behind a reverse proxy every client shares one per-IP rate-limit bucket. List the proxy CIDRs in Config.TrustedProxies, or set Config.SuppressTrustedProxiesWarning=true if exposed directly.")
 	}
 
+	if as := cfg.AuthorizationServer; as != nil && as.ConsentHandler == nil && !as.AllowUnconsentedClients &&
+		(as.AllowAnonymousRegistration || as.CIMD != nil) {
+		slog.Warn("Anonymous registration or CIMD is on with no AuthorizationServer.ConsentHandler: authorization requests from self-registered clients are refused. Set ConsentHandler to serve them, or AllowUnconsentedClients=true to issue codes without consent.")
+	}
+
 	providers = map[string]Provider{}
 	if len(cfg.Providers) > 0 || cfg.ProviderResolver != nil {
 		if len(cfg.EncryptionKey) != crypto.AESKeyLen {
@@ -707,6 +712,7 @@ func asConfigFromRoot(c *AuthorizationServerConfig) internalas.Config {
 		OIDC:                           c.OIDC,
 		ConsentHandler:                 c.ConsentHandler,
 		ConsentMaxGrantTTL:             c.ConsentMaxGrantTTL,
+		AllowUnconsentedClients:        c.AllowUnconsentedClients,
 		ConsentTicketTTL:               c.ConsentTicketTTL,
 		CORS:                           c.CORS,
 	}

@@ -491,7 +491,7 @@ func TestTokenExchangeMaxChainDepth(t *testing.T) {
 	// Register client and get user token via authz code flow.
 	reg, err := a.RegisterClient(ctx, theauth.ClientRegistrationRequest{
 		RedirectURIs: []string{"https://app.example.com/cb"},
-	}, true)
+	}, false)
 	if err != nil {
 		t.Fatalf("RegisterClient: %v", err)
 	}
@@ -567,7 +567,7 @@ func TestTokenExchangeAudienceWhitelist(t *testing.T) {
 	// Register a client and get a user token.
 	reg, err := a.RegisterClient(ctx, theauth.ClientRegistrationRequest{
 		RedirectURIs: []string{"https://app.example.com/cb"},
-	}, true)
+	}, false)
 	if err != nil {
 		t.Fatalf("RegisterClient: %v", err)
 	}

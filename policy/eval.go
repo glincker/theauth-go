@@ -155,7 +155,7 @@ func (e Evaluator) defaultDenyCode(req Request, policies []*Policy) DecisionCode
 			}
 			for ci := range s.Conditions {
 				c := &s.Conditions[ci]
-				if c.holds(req) {
+				if c.met(req, s.Effect) {
 					continue
 				}
 				switch c.Op {
@@ -210,11 +210,37 @@ func (s *Statement) matches(req Request) bool {
 		return false
 	}
 	for i := range s.Conditions {
-		if !s.Conditions[i].holds(req) {
+		c := &s.Conditions[i]
+		if !c.met(req, s.Effect) {
 			return false
 		}
 	}
 	return true
+}
+
+// met applies an address condition that cannot be decided toward the stricter outcome: deny and
+// escalate statements still apply, allow statements do not.
+func (c *Condition) met(req Request, effect Effect) bool {
+	if c.unknownIP(req) {
+		return effect == Deny || effect == Escalate
+	}
+	return c.holds(req)
+}
+
+// unknownIP reports an address match that cannot be decided.
+func (c *Condition) unknownIP(req Request) bool {
+	switch c.Op {
+	case OpIPCIDR, OpNotIPCIDR:
+		val := req.Attributes[c.Key]
+		if c.Key == "ip" {
+			val = req.IP
+		}
+		_, err := netip.ParseAddr(val)
+		return err != nil
+	case OpEquals, OpIn, OpNotEquals, OpNotIn:
+		return c.Key == "ip" && req.IP == ""
+	}
+	return false
 }
 
 // matchesTarget reports whether the statement covers the request's action and

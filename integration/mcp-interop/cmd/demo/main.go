@@ -124,6 +124,7 @@ func run() error {
 			Resources:                      []theauth.ProtectedResource{{Identifier: resource, Scopes: []string{scopeRead}}},
 			DisableRotation:                true,
 			AllowAnonymousRegistration:     true,
+			AllowUnconsentedClients:        true,
 			RegistrationRateLimitPerMinute: -1,
 			RateLimits:                     &theauth.ASRateLimits{PerIPPerMinute: -1, PerClientPerMinute: -1},
 		},
@@ -148,7 +149,7 @@ func run() error {
 		return err
 	}
 
-	v := mcpresource.New(resource, mcpresource.WithJWKS(as.URL+"/oauth/jwks"), mcpresource.WithHTTPClient(hc))
+	v := mcpresource.New(resource, mcpresource.WithJWKS(as.URL+"/oauth/jwks"), mcpresource.WithIssuer(as.URL), mcpresource.WithHTTPClient(hc))
 	srv := mcp.NewServer(&mcp.Implementation{Name: "demo", Version: "0.0.1"}, nil)
 	type in struct{}
 	type out struct {

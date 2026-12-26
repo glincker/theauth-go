@@ -2,6 +2,7 @@ package as
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -212,6 +213,10 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 	if subjectJKT != "" && (proofJKT == "" || !jktEqual(proofJKT, subjectJKT)) {
 		return TokenResponse{}, fmt.Errorf("%w: subject token is DPoP-bound, matching proof required", ErrDPoPInvalid)
 	}
+	// No certificate reaches this grant, so a certificate-bound or unknown binding cannot be kept.
+	if cnf, known := confirmationOf(subjectClaims.Extra); !known || (cnf != nil && cnf.X5tS256 != "") {
+		return TokenResponse{}, models.ErrSubjectTokenInvalid
+	}
 	// Step 4: an actor_token must name this agent. This blocks a stolen client credential from being
 	// used in another agent's context.
 	if req.ActorToken != "" {
@@ -329,6 +334,17 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 		"chain_depth":  newDepth,
 		"jti":          jti,
 	}
+	// RFC 9396 details limit the subject token, so the exchanged token carries the same ones.
+	if details, ok := subjectClaims.Extra["authorization_details"]; ok {
+		raw, err := json.Marshal(details)
+		if err != nil {
+			return TokenResponse{}, fmt.Errorf("encode authorization_details: %w", err)
+		}
+		if _, _, err := s.parseAuthorizationDetails(client, string(raw)); err != nil {
+			return TokenResponse{}, err
+		}
+		claims.Extra["authorization_details"] = details
+	}
 	addAgentPolicy(claims.Extra, exchangeMeta, gated)
 	exchangedType := "Bearer"
 	if proofJKT != "" {
@@ -354,6 +370,8 @@ func (s *Service) ExchangeToken(ctx context.Context, req TokenExchangeRequest) (
 		ExpiresIn:       int(policyExp.Sub(now).Seconds()),
 		Scope:           scopeJoin(finalScope),
 		IssuedTokenType: models.TokenTypeAccessToken,
+
+		AuthorizationDetails: authorizationDetailsRaw(claims.Extra),
 	}, nil
 }
 

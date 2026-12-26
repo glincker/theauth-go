@@ -16,6 +16,7 @@ through the authorization endpoint again with `acr_values` and `max_age`.
 
 ```go
 v := mcpresource.New("https://mcp.example.com",
+	mcpresource.WithIssuer("https://auth.example.com"),
 	mcpresource.WithJWKS("https://auth.example.com/.well-known/jwks.json"))
 
 r := chi.NewRouter()
@@ -57,6 +58,7 @@ verifier once:
 
 ```go
 v := mcpresource.New("https://mcp.example.com",
+	mcpresource.WithIssuer(issuer),
 	mcpresource.WithJWKS(jwksURL),
 	mcpresource.WithDPoPVerification(nil, 0, 0), // default algs, 60s window, 4096 jtis
 )
