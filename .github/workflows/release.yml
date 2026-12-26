@@ -61,11 +61,22 @@ jobs:
       # supply-chain tools can verify the release was produced by this
       # workflow on this exact commit.
       - name: Attest SLSA provenance for release artifacts
+        id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             dist/theauth-go-*.tar.gz
             dist/theauth-go-*.sbom.json
+
+      # Scorecard and offline verifiers look for the provenance among the release assets.
+      - name: Upload the provenance bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp "$BUNDLE" "$RUNNER_TEMP/theauth-go-$TAG.intoto.jsonl"
+          gh release upload "$TAG" "$RUNNER_TEMP/theauth-go-$TAG.intoto.jsonl" --clobber
 
       # Optional Slack notification. The step is skipped automatically when
       # the SLACK_WEBHOOK_URL secret is not set.

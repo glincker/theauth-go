@@ -32,6 +32,10 @@ chmod +x "$work/bin/cosign"
 
 goreleaser check --config "$config"
 # before hooks (go mod tidy, go test) are covered by ci.yml.
+# Submodule tags (name/vX) are not versions of the root module.
+GORELEASER_CURRENT_TAG="$(git describe --tags --match 'v[0-9]*' --abbrev=0)"
+export GORELEASER_CURRENT_TAG
+
 PATH="$work/bin:$PATH" goreleaser release --config "$config" --snapshot --clean --skip=before
 
 verify() {
