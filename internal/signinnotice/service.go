@@ -264,6 +264,10 @@ func (x *Service) carryPolicy() httpsec.CookiePolicy {
 // "" otherwise. The escaped path is matched so an encoded slash cannot forge a segment.
 func samlFlowRoute(r *http.Request, pathPrefix string) string {
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), pathPrefix+"/saml/")
+	// Under a chi sub-router the URL keeps the outer prefix, and RoutePath is what is left to match.
+	if rc := chi.RouteContext(r.Context()); !ok && rc != nil {
+		rest, ok = strings.CutPrefix(rc.RoutePath, pathPrefix+"/saml/")
+	}
 	if !ok {
 		return ""
 	}

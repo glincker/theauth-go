@@ -274,11 +274,11 @@ var (
 	inputRe  = regexp.MustCompile(`(?is)<input[^>]*?\sname="([^"]+)"[^>]*?\svalue="([^"]*)"`)
 )
 
-// signIn plays the browser: SP login, Keycloak password form, then the auto-submitted response form.
-// It returns the form Keycloak wants posted to the ACS.
 // spCookies are the login cookies the service provider set, which a browser sends back to the ACS.
 var spCookies []*http.Cookie
 
+// signIn plays the browser: SP login, Keycloak password form, then the auto-submitted response form.
+// It returns the form Keycloak wants posted to the ACS.
 func signIn(t *testing.T, sp *serviceProvider, conn theauth.SAMLConnection, email, relay string) url.Values {
 	t.Helper()
 	client := &http.Client{CheckRedirect: noRedirect}
@@ -333,7 +333,12 @@ func postACS(t *testing.T, k *keycloakAdmin, conn theauth.SAMLConnection, form u
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp, read(t, resp)
+	body := read(t, resp)
+	// A refusal by the Origin check would let the negative cases pass for the wrong reason.
+	if strings.Contains(body, "csrf_origin_rejected") {
+		t.Fatalf("acs: origin check refused the post: %s", body)
+	}
+	return resp, body
 }
 
 func sessionUser(t *testing.T, sp *serviceProvider, resp *http.Response) theauth.User {

@@ -6,11 +6,13 @@ import (
 	"encoding/xml"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/glincker/theauth-go/v2/internal/samltest"
+	"github.com/go-chi/chi/v5"
 )
 
 func TestSAMLResponseNeedsTheBrowserThatStartedTheLogin(t *testing.T) {
@@ -72,5 +74,20 @@ func TestSAMLResponseNeedsTheBrowserThatStartedTheLogin(t *testing.T) {
 	}
 	if got := post(cookies); got != http.StatusFound {
 		t.Errorf("same browser: status %d, want 302", got)
+	}
+}
+
+func TestSAMLLoginCookiePassesOriginCheckUnderASubRouter(t *testing.T) {
+	f := newSSOFixture(t, nil)
+	r := chi.NewRouter()
+	r.Route("/api", func(r chi.Router) { f.auth.Mount(r) })
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/saml/"+f.conn.ID.String()+"/acs", strings.NewReader("SAMLResponse=x"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://idp.example.com")
+	req.AddCookie(&http.Cookie{Name: "__Host-theauth_saml_x", Value: "1"})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if strings.Contains(w.Body.String(), "csrf_origin_rejected") {
+		t.Fatalf("origin check refused the identity provider: %d %s", w.Code, w.Body.String())
 	}
 }

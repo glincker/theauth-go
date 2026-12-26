@@ -14,8 +14,9 @@ type Binding struct {
 	Holds func(requestID string) bool
 }
 
-// BindingCookiePrefix starts the name of each per request browser binding cookie.
-const BindingCookiePrefix = "theauth_saml_"
+// BindingCookiePrefix starts the name of each per request browser binding cookie. __Host- keeps a
+// sibling subdomain from planting one.
+const BindingCookiePrefix = "__Host-theauth_saml_"
 
 type bindingKey struct{}
 
