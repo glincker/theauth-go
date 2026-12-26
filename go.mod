@@ -6,7 +6,7 @@ require (
 	github.com/beevik/etree v1.8.1
 	github.com/crewjam/saml v0.6.3
 	github.com/fxamacker/cbor/v2 v2.10.0
-	github.com/glincker/theauth-go/mcpresource v0.2.1-0.20261205234015-dd7c315cc459
+	github.com/glincker/theauth-go/mcpresource v0.3.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-webauthn/webauthn v0.17.4

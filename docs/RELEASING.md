@@ -99,7 +99,7 @@ It is a convenience on top of the flow below, not a replacement for it:
 
 ### Nested modules that carry a `replace`
 
-`storage/sqlite` and the `adapters/*` modules require the root module. While a root release that contains the symbols they use is not tagged yet, each carries `replace github.com/glincker/theauth-go/v2 => ../..` so the module builds and `govulncheck` runs without a workspace, the way the examples do. Before tagging one of these modules:
+The `adapters/*` modules require the root module. While a root release that contains the symbols they use is not tagged yet, each carries `replace github.com/glincker/theauth-go/v2 => ../..` so the module builds and `govulncheck` runs without a workspace, the way the examples do. Before tagging one of these modules:
 
 1. Tag and publish the root module first, and wait for the proxy to serve it.
 2. In the nested module, remove the `replace` line and set the `require` to the new root version.

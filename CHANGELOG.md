@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/) from v1.0 forward.
 
 ## [Unreleased]
 
+### Changed
+
+- `storage/sqlite` requires the tagged `v2.15.1` root module and `mcpresource/v0.3.0`, with no `replace` directive. The root module requires `mcpresource/v0.3.0`.
+- `audit/sinks/otlp`, `examples/echo-app` and `examples/gin-app` require `golang.org/x/net` v0.64.0, which fixes [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051).
+
 ## [2.15.1] - 2026-12-26
 
 Security hardening release. The [release notes](https://github.com/glincker/theauth-go/releases/tag/v2.15.1) group these by area. The v2 Go API changes are additions only.
