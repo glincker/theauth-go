@@ -109,3 +109,10 @@
   color: "008672"
 - name: "discussion"
   color: "d4c5f9"
+
+- name: "automerge"
+  color: "0e8a16"
+  description: "Maintainer approved: merge when required checks pass"
+- name: "no-automerge"
+  color: "d93f0b"
+  description: "Never auto-merge this PR"

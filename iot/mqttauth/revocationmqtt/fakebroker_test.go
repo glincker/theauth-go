@@ -157,12 +157,16 @@ func (b *fakeBroker) serve(fc *fakeConn) {
 			n := int(body[0])<<8 | int(body[1])
 			m := fakeMsg{Topic: string(body[2 : 2+n]), Retain: first&1 == 1, QoS: qos}
 			rest := body[2+n:]
+			var id []byte
 			if qos > 0 {
-				fc.send(4<<4, rest[:2])
-				rest = rest[2:]
+				id, rest = rest[:2], rest[2:]
 			}
 			m.Payload = append([]byte(nil), rest...)
 			b.deliver(m)
+			// Acknowledge only once the message is retained, or Publish can return before it is.
+			if qos > 0 {
+				fc.send(4<<4, id)
+			}
 		case 8: // SUBSCRIBE
 			id := body[:2]
 			n := int(body[2])<<8 | int(body[3])

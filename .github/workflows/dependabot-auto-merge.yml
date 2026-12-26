@@ -1,5 +1,7 @@
 name: Dependabot auto-merge
 
+# Retires when the repository variable AUTOMERGE_DEPENDABOT is "true" and auto-merge.yml takes over.
+
 # Enables GitHub native auto-merge (squash) on Dependabot PRs whose updates are
 # all patch or minor and touch no security-relevant dependency. GitHub then
 # waits for the required checks in branch protection before merging.
@@ -27,6 +29,7 @@ jobs:
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.actor == 'dependabot[bot]' &&
+      vars.AUTOMERGE_DEPENDABOT != 'true' &&
       !github.event.pull_request.draft
     steps:
       - name: Fetch dependency metadata
