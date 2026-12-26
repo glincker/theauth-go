@@ -14,6 +14,9 @@ type Binding struct {
 	Holds func(requestID string) bool
 }
 
+// BindingCookiePrefix starts the name of each per request browser binding cookie.
+const BindingCookiePrefix = "theauth_saml_"
+
 type bindingKey struct{}
 
 // WithBinding returns ctx carrying b.

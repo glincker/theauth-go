@@ -574,8 +574,11 @@ func (h noticeHost) ReportedNotMe(ctx context.Context, user *User, r signinnotic
 	})
 }
 
-// onlyCarryCookie reports whether r is a SAML ACS post whose only cookie is the SAML carry cookie.
-func (a *TheAuth) onlyCarryCookie(r *http.Request) bool { return a.notices.OnlyCarryCookie(r) }
+// onlyCarryCookie reports whether r is a SAML ACS post carrying nothing but SAML login cookies.
+func (a *TheAuth) onlyCarryCookie(r *http.Request) bool {
+	// The login cookies exist without sign-in notices too.
+	return a.notices.OnlyCarryCookie(r) || signinnotice.OnlyLoginCookies(r, a.pathPrefix, "")
+}
 
 // noticeRequests puts the request's device ids in the context for the sign-in routes.
 func (a *TheAuth) noticeRequests(next http.Handler) http.Handler { return a.notices.Requests(next) }

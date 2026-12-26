@@ -49,6 +49,8 @@ func TestSAMLResponseNeedsTheBrowserThatStartedTheLogin(t *testing.T) {
 		t.Helper()
 		r, _ := http.NewRequest(http.MethodPost, base+"/acs", strings.NewReader(url.Values{"SAMLResponse": {enc}}.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		// A browser posts to the ACS from the IdP's origin.
+		r.Header.Set("Origin", "https://idp.example.com")
 		for _, c := range cookies {
 			r.AddCookie(c)
 		}
