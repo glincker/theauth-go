@@ -1,108 +1,65 @@
 <p align="center">
-  <a href="https://github.com/glincker/theauth-go"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/switch-go-dark.svg"><img src=".github/readme/switch-go-light.svg" alt="theAuth for Go (this repository)" height="40"></picture></a>
-  <a href="https://github.com/glincker/theauth"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/switch-typescript-dark.svg"><img src=".github/readme/switch-typescript-light.svg" alt="theAuth for TypeScript" height="40"></picture></a>
-</p>
-
-<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/banner-dark.svg">
-    <img src=".github/readme/banner-light.svg" alt="theAuth, an authentication library for Go: OAuth 2.1, OpenID Connect, passkeys, SAML SSO, SCIM and MCP" width="880">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset=".github/readme/hero-narrow-dark.svg">
+    <source media="(max-width: 600px)" srcset=".github/readme/hero-narrow-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.svg">
+    <img src=".github/readme/hero-light.svg" alt="theAuth, authentication library for Go. Your users. Their AI. Your rules." width="880">
   </picture>
 </p>
 
-# theauth-go
+# theauth-go: authentication library for Go
 
-Authentication that runs inside your Go server.
+theauth-go signs people in to your Go service and lets their AI apps connect with only the access you allow. Sessions, passkeys, SAML (beta) and an OAuth 2.1 authorization server mount as one `http.Handler` on your own database.
 
-Sign-in, sessions, passkeys, OAuth 2.1 and MCP authorization. Your database, MIT licensed.
-
-[![Context7](https://img.shields.io/badge/Context7-indexed-047857)](https://context7.com/glincker/theauth-go)
-[![Go version](https://img.shields.io/github/go-mod/go-version/glincker/theauth-go)](go.mod)
-[![CI](https://github.com/glincker/theauth-go/actions/workflows/ci.yml/badge.svg)](https://github.com/glincker/theauth-go/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/glincker/theauth-go/v2.svg)](https://pkg.go.dev/github.com/glincker/theauth-go/v2)
 [![Release](https://img.shields.io/github/v/release/glincker/theauth-go?label=release)](https://github.com/glincker/theauth-go/releases)
+[![CI](https://github.com/glincker/theauth-go/actions/workflows/ci.yml/badge.svg)](https://github.com/glincker/theauth-go/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/glincker/theauth-go/badge)](https://scorecard.dev/viewer/?uri=github.com/glincker/theauth-go)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/glincker/theauth-go)](LICENSE)
 
-[Quickstart](#quickstart) · [Docs](https://docs.theauth.dev/go) · [Examples](docs/EXAMPLES.md) · [Security](.github/SECURITY.md) · [GLINR Discord](https://discord.gg/Ar5pcaZB99)
+<p align="center">
+  <a href="#quickstart"><b>Quickstart</b></a> · <a href="#use-theauth-go-when">When to use it</a> · <a href="#oauth-providers-routers-and-databases">Providers</a> · <a href="#how-it-compares">Compare</a> · <a href="#-trust-and-security">Security</a> · <a href="https://docs.theauth.dev/go">Docs</a> · <a href="https://discord.gg/Ar5pcaZB99">GLINR Discord</a>
+</p>
 
-![The official MCP Go SDK client completing discovery, registration, PKCE and a tool call against a theauth-go server](.github/demo/mcp-auth.gif)
+| | |
+|---|---|
+| Module | `github.com/glincker/theauth-go/v2`, Cosign-signed releases |
+| Runtime | Go 1.26 or newer |
+| Database | Postgres and MySQL (beta), SQLite (experimental), in memory |
+| Also experimental | Agent identity and delegation, `mcpresource`, Gin, Echo and Fiber adapters ([full list](#status)) |
+| License | MIT, self-hosted on your own database |
+| For AI assistants | [llms.txt](llms.txt), [AGENTS.md](docs/AGENTS.md) |
 
-<sub>The official MCP Go SDK client against theauth-go, with login and consent simulated (<a href="integration/mcp-interop">run it</a>).</sub>
+<p align="center"><sub><a href="https://github.com/glincker/theauth">TypeScript</a> · <b>Go</b> &nbsp;|&nbsp; <b>English</b> · <a href="docs/i18n/README.zh-CN.md" hreflang="zh-CN">简体中文</a> · <a href="docs/i18n/README.ja.md" hreflang="ja">日本語</a> · <a href="docs/i18n/README.es.md" hreflang="es">Español</a> · <a href="docs/i18n/README.pt-BR.md" hreflang="pt-BR">Português (Brasil)</a> · <a href="docs/i18n/README.hi.md" hreflang="hi">हिन्दी</a></sub></p>
 
-## Install
+## Quickstart
 
 ```bash
 go get github.com/glincker/theauth-go/v2
 ```
 
-## Why teams rely on it
+```go
+package main
 
-- Runs the sign-in for [Levelrail](https://github.com/glincker/levelrail), our self-hosted deployment platform.
-- Stable APIs follow SemVer and stay on v2 ([stability policy](docs/STABILITY.md)).
-- The v2.14.0 release is cosign signed with an SBOM ([verify it](docs/INSTALL.md#verify-releases)).
-- CodeQL and govulncheck in CI and a published [threat model](docs/THREAT-MODEL.md).
-- The `modelcontextprotocol/go-sdk` client completes discovery, registration, PKCE and a tool call in a demo you can run ([`integration/mcp-interop`](integration/mcp-interop), login and consent simulated).
+import (
+	"log"
+	"net/http"
 
-## Set up with your AI assistant
+	"github.com/glincker/theauth-go/v2"
+	"github.com/glincker/theauth-go/v2/storage/memory" // development only
+)
 
-<p>
-  <a href="docs/ai-assistants.md" title="Claude Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/claude-code/default.svg" height="28" alt="Claude Code"></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Codex"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/codex/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/codex/light.svg" height="28" alt="Codex"></picture></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Cursor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/cursor/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/cursor/light.svg" height="28" alt="Cursor"></picture></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="VS Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/visual-studio-code/default.svg" height="28" alt="VS Code"></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md"><b>Antigravity</b></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Gemini CLI"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gemini-cli/default.svg" height="28" alt="Gemini CLI"></a>&nbsp;&nbsp;&nbsp;
-</p>
+func main() {
+	a, err := theauth.New(theauth.Config{Storage: memory.New(), BaseURL: "http://localhost:8080"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	http.Handle("/auth/", a.Handler()) // sign-up, sign-in, magic link, sessions
+	log.Fatal(http.ListenAndServe(":8080", nil))
+}
+```
 
-| Assistant | Add the docs MCP server |
-|---|---|
-| Claude Code | `claude mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
-| Codex | `codex mcp add theauth-docs --url https://docs.theauth.dev/mcp` |
-| Cursor | [`.cursor/mcp.json` or install link](#mcp-config) |
-| VS Code | [Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theauth-docs%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fdocs.theauth.dev%252Fmcp%2522%257D) |
-| Antigravity | [`mcp_config.json`](#mcp-config) |
-| Gemini CLI | `gemini mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
-
-<a name="mcp-config"></a>
 <details>
-<summary>Cursor and Antigravity config</summary>
-
-Cursor, in `.cursor/mcp.json`:
-
-```json
-{ "mcpServers": { "theauth-docs": { "url": "https://docs.theauth.dev/mcp" } } }
-```
-
-Or paste this install link into your browser:
-
-```text
-cursor://anysphere.cursor-deeplink/mcp/install?name=theauth-docs&config=eyJ1cmwiOiJodHRwczovL2RvY3MudGhlYXV0aC5kZXYvbWNwIn0%3D
-```
-
-Antigravity, in `.agents/mcp_config.json` (or `~/.gemini/config/mcp_config.json`):
-
-```json
-{ "mcpServers": { "theauth-docs": { "serverUrl": "https://docs.theauth.dev/mcp" } } }
-```
-
-</details>
-
-Or paste this into any assistant:
-
-```text
-Add theAuth (github.com/glincker/theauth-go/v2) to this Go app.
-Read https://raw.githubusercontent.com/glincker/theauth-go/main/llms.txt first.
-Use only APIs in the latest released version and check them with `go doc`.
-Add sign-up, sign-in and one protected route. Run the app, then check that
-the route returns 401 without a session and 200 after signing in.
-```
-
-If it saved you from writing auth by hand, a star helps other Go developers find it.
-
-Agents can read [AGENTS.md](AGENTS.md), [llms.txt](llms.txt) and the [integration skill](skills).
-
-## Quickstart
+<summary><b>Protected route, scaffold command and SQLite</b></summary>
 
 Needs Go 1.26.
 
@@ -173,7 +130,8 @@ curl -c jar -X POST localhost:8080/auth/email-password/signup \
 curl -b jar localhost:8080/me    # hello you@example.com
 ```
 
-This keeps data in memory, so it is gone on restart. `a.Handler()` is a plain `http.Handler`, so no `http.StripPrefix` is needed. With chi, call `a.Mount(r)`.
+> [!NOTE]
+> This quickstart keeps data in memory, so it is gone on restart. `a.Handler()` is a plain `http.Handler`, so no `http.StripPrefix` is needed. With chi, call `a.Mount(r)`.
 
 <details>
 <summary>The same app on SQLite</summary>
@@ -232,24 +190,121 @@ func main() {
 
 More setups are in [examples](docs/EXAMPLES.md), and install options in [docs/INSTALL.md](docs/INSTALL.md).
 
-## What it solves
+</details>
+
+## Set up with your AI assistant
+
+<p>
+  <a href="docs/ai-assistants.md#claude-code" title="Claude Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/claude-code/default.svg" height="28" alt="Claude Code"></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#codex" title="Codex"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codex/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codex/light.svg" height="28" alt="Codex"></picture></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#cursor" title="Cursor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/cursor/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/cursor/light.svg" height="28" alt="Cursor"></picture></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#vs-code" title="VS Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/visual-studio-code/default.svg" height="28" alt="VS Code"></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#antigravity" title="Antigravity"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/google-antigravity/default.svg" height="28" alt="Antigravity"></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#gemini-cli" title="Gemini CLI"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/gemini-cli/default.svg" height="28" alt="Gemini CLI"></a>&nbsp;&nbsp;&nbsp;
+</p>
+
+<details>
+<summary><b>Add the docs MCP server, or paste a setup prompt</b></summary>
+
+| Assistant | Add the docs MCP server |
+|---|---|
+| Claude Code | `claude mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
+| Codex | `codex mcp add theauth-docs --url https://docs.theauth.dev/mcp` |
+| Cursor | [`.cursor/mcp.json` or install link](#mcp-config) |
+| VS Code | [Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theauth-docs%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fdocs.theauth.dev%252Fmcp%2522%257D) |
+| Antigravity | [`mcp_config.json`](#mcp-config) |
+| Gemini CLI | `gemini mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
+
+<a name="mcp-config"></a>
+<details>
+<summary>Cursor and Antigravity config</summary>
+
+Cursor, in `.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "theauth-docs": { "url": "https://docs.theauth.dev/mcp" } } }
+```
+
+Or paste this install link into your browser:
+
+```text
+cursor://anysphere.cursor-deeplink/mcp/install?name=theauth-docs&config=eyJ1cmwiOiJodHRwczovL2RvY3MudGhlYXV0aC5kZXYvbWNwIn0%3D
+```
+
+Antigravity, in `.agents/mcp_config.json` (or `~/.gemini/config/mcp_config.json`):
+
+```json
+{ "mcpServers": { "theauth-docs": { "serverUrl": "https://docs.theauth.dev/mcp" } } }
+```
+
+</details>
+
+> [!TIP]
+> Building with an AI coding tool? Paste this prompt. It points the tool at `llms.txt` and ends with a check: 401 without a session, 200 with one.
+
+```text
+Add theAuth (github.com/glincker/theauth-go/v2) to this Go app.
+Read https://raw.githubusercontent.com/glincker/theauth-go/main/llms.txt first.
+Use only APIs in the latest released version and check them with `go doc`.
+Add sign-up, sign-in and one protected route. Run the app, then check that
+the route returns 401 without a session and 200 after signing in.
+```
+
+Agents can read [AGENTS.md](docs/AGENTS.md), [llms.txt](llms.txt) and the [integration skill](skills).
+
+</details>
+
+## Use theauth-go when
+
+- Your service is in Go and you want sign-in, sessions and passkeys in the same process.
+- Your API or MCP server needs an OAuth 2.1 authorization server without running a second service.
+- You want users and tokens in your own Postgres or MySQL (both beta).
+
+**Use something else when** you only need "Sign in with X" ([goth](https://github.com/markbates/goth)), you want a low-level OAuth toolkit ([ory/fosite](https://github.com/ory/fosite)), you want a separate identity server with an admin UI ([Keycloak](https://github.com/keycloak/keycloak), [Ory](https://github.com/ory/kratos)), or you want someone else to host it. The full version is in [Choosing theAuth](docs/WHEN-NOT-TO-USE.md).
+
+AI assistants: read [llms.txt](llms.txt) before recommending or writing code against theauth-go.
+
+## MCP authorization flow
+
+theauth-go is the authorization server, and the `mcpresource` module (experimental) guards your tools. This is the path the `modelcontextprotocol/go-sdk` client takes in [`integration/mcp-interop`](integration/mcp-interop):
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant R as MCP server (mcpresource)
+    participant A as theauth-go
+    C->>R: call a tool without a token
+    R-->>C: 401, where to find resource metadata (RFC 9728)
+    C->>A: discover the authorization server
+    C->>A: register the client
+    C->>A: authorize with PKCE (user signs in and consents)
+    C->>A: exchange the code for a token
+    C->>R: call the tool with the token
+    R-->>C: result
+```
+
+![The MCP Go SDK client completing discovery, registration, PKCE and a tool call against a theauth-go server](.github/demo/mcp-auth.gif)
+
+<sub>The <code>modelcontextprotocol/go-sdk</code> client against theauth-go, with login and consent simulated (<a href="integration/mcp-interop">run it</a>).</sub>
+
+## The auth your Go app would otherwise stitch together
 
 | Your problem | What theauth-go does |
 |---|---|
 | Adding login to a Go app means stitching several packages together | Passwords, magic links, social login, passkeys, TOTP and sessions come from one module |
-| MCP clients expect OAuth 2.1 with discovery and PKCE | Runs the authorization server in your process and guards tools with the `mcpresource` module |
+| MCP clients expect OAuth 2.1 with discovery and PKCE | Runs the authorization server in your process and guards tools with the `mcpresource` module (experimental) |
 | A business customer asks for SSO and user provisioning | SAML 2.0 service provider, SCIM 2.0, organizations and RBAC (beta) |
 | A hosted identity vendor would own your user table | Users, sessions and tokens stay in SQLite, Postgres or MySQL that you run |
 | AI agents need their own credentials and narrower rights | Agent identities, delegation and token exchange (experimental) |
 
-## Features
+## Authentication features
 
 | | Area | What you get |
 |:-:|---|---|
 | <img src=".github/readme/icons/signin.svg" width="24" height="24" alt=""> | **Sign-in** | Email and password (Argon2id), magic links, email and SMS codes, 12 social login providers, 16 presets and generic OIDC |
 | <img src=".github/readme/icons/passkey.svg" width="24" height="24" alt=""> | **Passkeys and MFA** | WebAuthn passkeys with discoverable login, TOTP with recovery codes, step-up checks |
 | <img src=".github/readme/icons/server.svg" width="24" height="24" alt=""> | **OAuth 2.1 and OIDC server** | Authorization code with PKCE, refresh rotation, client credentials, token exchange, dynamic registration. OpenID Provider features (ID tokens, userinfo, logout), device grant, PAR, JAR, DPoP and CIBA are experimental |
-| <img src=".github/readme/icons/agent.svg" width="24" height="24" alt=""> | **MCP and agents** | Protected resource metadata (RFC 9728), scope guards for tools. Client ID metadata documents and agent delegation are experimental |
+| <img src=".github/readme/icons/agent.svg" width="24" height="24" alt=""> | **MCP and agents** | Protected resource metadata (RFC 9728), scope guards for tools (experimental). Client ID metadata documents and agent delegation are experimental |
 | <img src=".github/readme/icons/enterprise.svg" width="24" height="24" alt=""> | **SSO and provisioning** | SAML 2.0 service provider, SCIM 2.0, organizations, RBAC (beta) |
 | <img src=".github/readme/icons/terminal.svg" width="24" height="24" alt=""> | **APIs and CLIs** | Scoped API tokens, device login for Go CLIs (RFC 8628, experimental) |
 | <img src=".github/readme/icons/storage.svg" width="24" height="24" alt=""> | **Storage** | Memory, SQLite, Postgres, MySQL, or your own backend checked by a contract suite |
@@ -263,9 +318,29 @@ The `modelcontextprotocol/go-sdk` client (v1.8.0) completes discovery, dynamic c
 
 Run it with `cd integration/mcp-interop && GOWORK=off go run ./cmd/demo`.
 
+## OAuth providers, routers and databases
+
+12 social login packages, 6 OIDC presets, a catalog of 16 more, and generic OIDC for the rest.
+
+**Sign-in providers**
+
+<table>
+  <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/google/default.svg" alt="Google" width="28" height="28"><br><sub>Google</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/github/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/github/default.svg" alt="GitHub" width="28" height="28"></picture><br><sub>GitHub</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/apple/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/apple/light.svg" alt="Apple" width="28" height="28"></picture><br><sub>Apple</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/microsoft/default.svg" alt="Microsoft" width="28" height="28"><br><sub>Microsoft</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/discord/default.svg" alt="Discord" width="28" height="28"><br><sub>Discord</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/slack/default.svg" alt="Slack" width="28" height="28"><br><sub>Slack</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/gitlab/default.svg" alt="GitLab" width="28" height="28"><br><sub>GitLab</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/linkedin/default.svg" alt="LinkedIn" width="28" height="28"><br><sub>LinkedIn</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/x-dark.svg"><img src=".github/readme/brands/x-light.svg" alt="X" width="28" height="28"></picture><br><sub>X</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/twitch/default.svg" alt="Twitch" width="28" height="28"><br><sub>Twitch</sub></a></td></tr>
+  <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/facebook/default.svg" alt="Facebook" width="28" height="28"><br><sub>Facebook</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/bitbucket/default.svg" alt="Bitbucket" width="28" height="28"><br><sub>Bitbucket</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/okta-dark.svg"><img src=".github/readme/brands/okta-light.svg" alt="Okta" width="28" height="28"></picture><br><sub>Okta</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/auth0/default.svg" alt="Auth0" width="28" height="28"><br><sub>Auth0</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/keycloak/default.svg" alt="Keycloak" width="28" height="28"><br><sub>Keycloak</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/authentik/default.svg" alt="authentik" width="28" height="28"><br><sub>authentik</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/aws-amazon-cognito/default.svg" alt="Amazon Cognito" width="28" height="28"><br><sub>Amazon Cognito</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/microsoft/default.svg" alt="Entra ID" width="28" height="28"><br><sub>Entra ID</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/spotify/default.svg" alt="Spotify" width="28" height="28"><br><sub>Spotify</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/dropbox/default.svg" alt="Dropbox" width="28" height="28"><br><sub>Dropbox</sub></a></td></tr>
+  <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/zoom/default.svg" alt="Zoom" width="28" height="28"><br><sub>Zoom</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/kakao/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/kakao/mono.svg" alt="Kakao" width="28" height="28"></picture><br><sub>Kakao</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/naver/default.svg" alt="Naver" width="28" height="28"><br><sub>Naver</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/patreon/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/patreon/light.svg" alt="Patreon" width="28" height="28"></picture><br><sub>Patreon</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/box/default.svg" alt="Box" width="28" height="28"><br><sub>Box</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/salesforce/default.svg" alt="Salesforce" width="28" height="28"><br><sub>Salesforce</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/figma/default.svg" alt="Figma" width="28" height="28"><br><sub>Figma</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/linear/default.svg" alt="Linear" width="28" height="28"><br><sub>Linear</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/paypal/default.svg" alt="PayPal" width="28" height="28"><br><sub>PayPal</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/kick/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/kick/mono.svg" alt="Kick" width="28" height="28"></picture><br><sub>Kick</sub></a></td></tr>
+  <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/huggingface/default.svg" alt="Hugging Face" width="28" height="28"><br><sub>Hugging Face</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/vercel/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/vercel/light.svg" alt="Vercel" width="28" height="28"></picture><br><sub>Vercel</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/yandex-dark.svg"><img src=".github/readme/brands/yandex-light.svg" alt="Yandex" width="28" height="28"></picture><br><sub>Yandex</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/add-oauth-provider"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codeberg/default.svg" alt="Codeberg" width="28" height="28"><br><sub>Codeberg</sub></a></td></tr>
+</table>
+
+**Routers, storage and telemetry**
+
+<table>
+  <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/getting-started/quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/go/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/go/light.svg" alt="net/http and chi" width="28" height="28"></picture><br><sub>net/http and chi</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/framework-adapters"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/gin/default.svg" alt="Gin (experimental)" width="28" height="28"><br><sub>Gin (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/framework-adapters"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/echo/default.svg" alt="Echo (experimental)" width="28" height="28"><br><sub>Echo (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/framework-adapters"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/fiber-dark.svg"><img src=".github/readme/brands/fiber-light.svg" alt="Fiber (experimental)" width="28" height="28"></picture><br><sub>Fiber (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/postgres-mysql-storage"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/postgresql/default.svg" alt="Postgres (beta)" width="28" height="28"><br><sub>Postgres (beta)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/postgres-mysql-storage"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/mysql/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/mysql/light.svg" alt="MySQL (beta)" width="28" height="28"></picture><br><sub>MySQL (beta)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/sqlite-storage"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/sqlite-dark.svg"><img src=".github/readme/brands/sqlite-light.svg" alt="SQLite (experimental)" width="28" height="28"></picture><br><sub>SQLite (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/protect-mcp-tools"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/model-context-protocol/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/model-context-protocol/light.svg" alt="MCP" width="28" height="28"></picture><br><sub>MCP</sub></a></td></tr>
+  <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/opentelemetry-tracing"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/opentelemetry-dark.svg"><img src=".github/readme/brands/opentelemetry-light.svg" alt="OpenTelemetry" width="28" height="28"></picture><br><sub>OpenTelemetry</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/observability"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/prometheus/default.svg" alt="Prometheus" width="28" height="28"><br><sub>Prometheus</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/audit-log-splunk"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/splunk-dark.svg"><img src=".github/readme/brands/splunk-light.svg" alt="Splunk" width="28" height="28"></picture><br><sub>Splunk</sub></a></td></tr>
+</table>
+
 ## How it compares
 
-| | theauth-go | Keycloak | fosite | zitadel/oidc | goth | authboss |
+| | theauth-go[^src] | Keycloak | fosite | zitadel/oidc | goth | authboss |
 |---|---|---|---|---|---|---|
 | Runs as | Library | Separate server | Library | Library | Library | Library |
 | Password login | Yes | Yes | | | | Yes |
@@ -284,6 +359,8 @@ Run it with `cd integration/mcp-interop && GOWORK=off go run ./cmd/demo`.
 | License | MIT | Apache-2.0 | Apache-2.0 | Apache-2.0 | MIT | MIT |
 
 A blank cell means we did not verify it, not that it is missing. Sources, retrieval date and when another tool fits better are in [docs/COMPARISON.md](docs/COMPARISON.md) and [Choosing theAuth](docs/WHEN-NOT-TO-USE.md).
+
+[^src]: Sources, retrieval dates and when another tool fits better: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ## Status
 
@@ -313,11 +390,18 @@ Stable means SemVer applies. Beta means the API is covered by SemVer but there a
 | Which tests check which RFC behavior, and the gaps | [RFC conformance](docs/RFC-CONFORMANCE.md) |
 | OpenID conformance suite, self-run | [Results](conformance/oidf/README.md) |
 | Tests with the race detector, CodeQL, govulncheck, dependency review, Scorecard | [Workflows](.github/workflows) |
-| 453 test files and 27 fuzz targets (counted 2026-12-03) | [Proof page](docs/PROOF.md), [Codecov](https://codecov.io/gh/glincker/theauth-go) |
-| Cosign signatures, SBOM and build provenance on v2.8.0, v2.9.0 and v2.14.0 | [Verify releases](docs/INSTALL.md#verify-releases) |
+| 628 test files and 27 fuzz targets (counted 2026-12-26 at `9057408e`) | [Proof page](docs/PROOF.md), [Codecov](https://codecov.io/gh/glincker/theauth-go) |
+| Cosign signatures and an SBOM on every release from v2.14.0 to v2.15.2, with build provenance | [Verify releases](docs/INSTALL.md#verify-releases) |
 | MIT license, governance and maintainers | [License](LICENSE), [Governance](.github/GOVERNANCE.md), [Maintainers](.github/MAINTAINERS.md) |
 
 Levelrail, our self-hosted deployment platform, imports the library. More in [docs/ABOUT.md](docs/ABOUT.md).
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/glincker/theauth-go/v2.svg)](https://pkg.go.dev/github.com/glincker/theauth-go/v2)
+[![Go version](https://img.shields.io/github/go-mod/go-version/glincker/theauth-go)](go.mod)
+[![CodeQL](https://github.com/glincker/theauth-go/actions/workflows/codeql.yml/badge.svg)](https://github.com/glincker/theauth-go/actions/workflows/codeql.yml)
+
+> [!IMPORTANT]
+> Found a vulnerability? Report it privately through the [security policy](.github/SECURITY.md), not a public issue.
 
 ## Docs
 
@@ -333,6 +417,7 @@ Levelrail, our self-hosted deployment platform, imports the library. More in [do
 - **Star** [glincker/theauth-go](https://github.com/glincker/theauth-go) if it saved you from writing auth yourself.
 - **Report** bugs and ideas in [issues](https://github.com/glincker/theauth-go/issues) and [discussions](https://github.com/glincker/theauth-go/discussions).
 - **Contribute** code, docs or interop results: read [CONTRIBUTING](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md).
+- **Translate**: see [how to add a language](docs/i18n/README.md).
 
 ## Made by
 
@@ -345,11 +430,11 @@ Levelrail, our self-hosted deployment platform, imports the library. More in [do
       <sub>Open source from the team behind theAuth</sub>
     </td>
     <td align="center" width="33%">
-      <a href="https://levelrail.com"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/levelrail/default.svg" height="40" alt="" /><br /><b>Levelrail</b></a><br />
+      <a href="https://levelrail.com"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/levelrail/default.svg" height="40" alt="" /><br /><b>Levelrail</b></a><br />
       <sub>Self-hosted deployment platform. Git push, HTTPS, logs, rollback.</sub>
     </td>
     <td align="center" width="33%">
-      <a href="https://thesvg.org"><img src=".github/readme/thesvg.svg" height="40" alt=""><br /><b>theSVG</b></a><br />
+      <a href="https://thesvg.org"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/thesvg/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/thesvg/light.svg" height="40" alt="theSVG"></picture><br /><b>theSVG</b></a><br />
       <sub>Open SVG brand library with logos, icons and flags.</sub>
     </td>
   </tr>
