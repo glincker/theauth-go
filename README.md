@@ -17,7 +17,7 @@ theauth-go signs people in to your Go service and lets their AI apps connect wit
 [![License: MIT](https://img.shields.io/github/license/glincker/theauth-go)](LICENSE)
 
 <p align="center">
-  <a href="#quickstart"><b>Quickstart</b></a> · <a href="#use-theauth-go-when">When to use it</a> · <a href="#providers-and-frameworks">Providers</a> · <a href="#how-it-compares">Compare</a> · <a href="#-trust-and-security">Security</a> · <a href="https://docs.theauth.dev/go">Docs</a> · <a href="https://discord.gg/Ar5pcaZB99">GLINR Discord</a>
+  <a href="#quickstart"><b>Quickstart</b></a> · <a href="#use-theauth-go-when">When to use it</a> · <a href="#oauth-providers-routers-and-databases">Providers</a> · <a href="#how-it-compares">Compare</a> · <a href="#-trust-and-security">Security</a> · <a href="https://docs.theauth.dev/go">Docs</a> · <a href="https://discord.gg/Ar5pcaZB99">GLINR Discord</a>
 </p>
 
 | | |
@@ -318,7 +318,7 @@ The `modelcontextprotocol/go-sdk` client (v1.8.0) completes discovery, dynamic c
 
 Run it with `cd integration/mcp-interop && GOWORK=off go run ./cmd/demo`.
 
-## Providers and frameworks
+## OAuth providers, routers and databases
 
 12 social login packages, 6 OIDC presets, a catalog of 16 more, and generic OIDC for the rest.
 
