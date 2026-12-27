@@ -9,9 +9,7 @@
 
 # theauth-go: authentication library for Go
 
-Your users. Their AI. Your rules. theauth-go lets people sign in to your Go service, and lets their AI apps connect with only the access you allow.
-
-Sign-in for people and MCP authorization for their AI, inside your Go server: sessions, passkeys, SAML and an OAuth 2.1 authorization server mount as one `http.Handler` on your own database. Agent identity is experimental.
+theauth-go signs people in to your Go service and lets their AI apps connect with only the access you allow. Sessions, passkeys, SAML (beta) and an OAuth 2.1 authorization server mount as one `http.Handler` on your own database.
 
 [![Release](https://img.shields.io/github/v/release/glincker/theauth-go?label=release)](https://github.com/glincker/theauth-go/releases)
 [![CI](https://github.com/glincker/theauth-go/actions/workflows/ci.yml/badge.svg)](https://github.com/glincker/theauth-go/actions/workflows/ci.yml)
@@ -22,7 +20,14 @@ Sign-in for people and MCP authorization for their AI, inside your Go server: se
   <a href="#quickstart"><b>Quickstart</b></a> · <a href="#use-theauth-go-when">When to use it</a> · <a href="#providers-and-frameworks">Providers</a> · <a href="#how-it-compares">Compare</a> · <a href="#-trust-and-security">Security</a> · <a href="https://docs.theauth.dev/go">Docs</a> · <a href="https://discord.gg/Ar5pcaZB99">GLINR Discord</a>
 </p>
 
-<p align="center">Self-hosted · Your database · Cosign-signed releases · MIT</p>
+| | |
+|---|---|
+| Module | `github.com/glincker/theauth-go/v2`, Cosign-signed releases |
+| Runtime | Go 1.26 or newer |
+| Database | Postgres and MySQL (beta), SQLite (experimental), in memory |
+| Also experimental | Agent identity and delegation, `mcpresource`, Gin, Echo and Fiber adapters ([full list](#status)) |
+| License | MIT, self-hosted on your own database |
+| For AI assistants | [llms.txt](llms.txt), [AGENTS.md](docs/AGENTS.md) |
 
 <p align="center"><sub><a href="https://github.com/glincker/theauth">TypeScript</a> · <b>Go</b> &nbsp;|&nbsp; <b>English</b> · <a href="docs/i18n/README.zh-CN.md" hreflang="zh-CN">简体中文</a> · <a href="docs/i18n/README.ja.md" hreflang="ja">日本語</a> · <a href="docs/i18n/README.es.md" hreflang="es">Español</a> · <a href="docs/i18n/README.pt-BR.md" hreflang="pt-BR">Português (Brasil)</a> · <a href="docs/i18n/README.hi.md" hreflang="hi">हिन्दी</a></sub></p>
 
@@ -187,6 +192,68 @@ More setups are in [examples](docs/EXAMPLES.md), and install options in [docs/IN
 
 </details>
 
+## Set up with your AI assistant
+
+<p>
+  <a href="docs/ai-assistants.md#claude-code" title="Claude Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/claude-code/default.svg" height="28" alt="Claude Code"></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#codex" title="Codex"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codex/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codex/light.svg" height="28" alt="Codex"></picture></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#cursor" title="Cursor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/cursor/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/cursor/light.svg" height="28" alt="Cursor"></picture></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#vs-code" title="VS Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/visual-studio-code/default.svg" height="28" alt="VS Code"></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#antigravity" title="Antigravity"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/google-antigravity/default.svg" height="28" alt="Antigravity"></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/ai-assistants.md#gemini-cli" title="Gemini CLI"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/gemini-cli/default.svg" height="28" alt="Gemini CLI"></a>&nbsp;&nbsp;&nbsp;
+</p>
+
+<details>
+<summary><b>Add the docs MCP server, or paste a setup prompt</b></summary>
+
+| Assistant | Add the docs MCP server |
+|---|---|
+| Claude Code | `claude mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
+| Codex | `codex mcp add theauth-docs --url https://docs.theauth.dev/mcp` |
+| Cursor | [`.cursor/mcp.json` or install link](#mcp-config) |
+| VS Code | [Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theauth-docs%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fdocs.theauth.dev%252Fmcp%2522%257D) |
+| Antigravity | [`mcp_config.json`](#mcp-config) |
+| Gemini CLI | `gemini mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
+
+<a name="mcp-config"></a>
+<details>
+<summary>Cursor and Antigravity config</summary>
+
+Cursor, in `.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "theauth-docs": { "url": "https://docs.theauth.dev/mcp" } } }
+```
+
+Or paste this install link into your browser:
+
+```text
+cursor://anysphere.cursor-deeplink/mcp/install?name=theauth-docs&config=eyJ1cmwiOiJodHRwczovL2RvY3MudGhlYXV0aC5kZXYvbWNwIn0%3D
+```
+
+Antigravity, in `.agents/mcp_config.json` (or `~/.gemini/config/mcp_config.json`):
+
+```json
+{ "mcpServers": { "theauth-docs": { "serverUrl": "https://docs.theauth.dev/mcp" } } }
+```
+
+</details>
+
+> [!TIP]
+> Building with an AI coding tool? Paste this prompt. It points the tool at `llms.txt` and ends with a check: 401 without a session, 200 with one.
+
+```text
+Add theAuth (github.com/glincker/theauth-go/v2) to this Go app.
+Read https://raw.githubusercontent.com/glincker/theauth-go/main/llms.txt first.
+Use only APIs in the latest released version and check them with `go doc`.
+Add sign-up, sign-in and one protected route. Run the app, then check that
+the route returns 401 without a session and 200 after signing in.
+```
+
+Agents can read [AGENTS.md](docs/AGENTS.md), [llms.txt](llms.txt) and the [integration skill](skills).
+
+</details>
+
 ## Use theauth-go when
 
 - Your service is in Go and you want sign-in, sessions and passkeys in the same process.
@@ -270,63 +337,6 @@ Run it with `cd integration/mcp-interop && GOWORK=off go run ./cmd/demo`.
   <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/getting-started/quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/go/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/go/light.svg" alt="net/http and chi" width="28" height="28"></picture><br><sub>net/http and chi</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/framework-adapters"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/gin/default.svg" alt="Gin (experimental)" width="28" height="28"><br><sub>Gin (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/framework-adapters"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/echo/default.svg" alt="Echo (experimental)" width="28" height="28"><br><sub>Echo (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/framework-adapters"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/fiber-dark.svg"><img src=".github/readme/brands/fiber-light.svg" alt="Fiber (experimental)" width="28" height="28"></picture><br><sub>Fiber (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/postgres-mysql-storage"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/postgresql/default.svg" alt="Postgres (beta)" width="28" height="28"><br><sub>Postgres (beta)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/postgres-mysql-storage"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/mysql/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/mysql/light.svg" alt="MySQL (beta)" width="28" height="28"></picture><br><sub>MySQL (beta)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/sqlite-storage"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/sqlite-dark.svg"><img src=".github/readme/brands/sqlite-light.svg" alt="SQLite (experimental)" width="28" height="28"></picture><br><sub>SQLite (experimental)</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/protect-mcp-tools"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/model-context-protocol/default.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/model-context-protocol/light.svg" alt="MCP" width="28" height="28"></picture><br><sub>MCP</sub></a></td></tr>
   <tr><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/opentelemetry-tracing"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/opentelemetry-dark.svg"><img src=".github/readme/brands/opentelemetry-light.svg" alt="OpenTelemetry" width="28" height="28"></picture><br><sub>OpenTelemetry</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/observability"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/prometheus/default.svg" alt="Prometheus" width="28" height="28"><br><sub>Prometheus</sub></a></td><td align="center" width="84"><a href="https://docs.theauth.dev/go/guides/audit-log-splunk"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/brands/splunk-dark.svg"><img src=".github/readme/brands/splunk-light.svg" alt="Splunk" width="28" height="28"></picture><br><sub>Splunk</sub></a></td></tr>
 </table>
-
-## Set up with your AI assistant
-
-<p>
-  <a href="docs/ai-assistants.md" title="Claude Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/claude-code/default.svg" height="28" alt="Claude Code"></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Codex"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codex/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/codex/light.svg" height="28" alt="Codex"></picture></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Cursor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/cursor/dark.svg"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/cursor/light.svg" height="28" alt="Cursor"></picture></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="VS Code"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/visual-studio-code/default.svg" height="28" alt="VS Code"></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Antigravity"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/google-antigravity/default.svg" height="28" alt="Antigravity"></a>&nbsp;&nbsp;&nbsp;
-  <a href="docs/ai-assistants.md" title="Gemini CLI"><img src="https://cdn.jsdelivr.net/gh/glincker/thesvg@a4e9cc744f32215093e3f35daaa58ddf02330e24/public/icons/gemini-cli/default.svg" height="28" alt="Gemini CLI"></a>&nbsp;&nbsp;&nbsp;
-</p>
-
-| Assistant | Add the docs MCP server |
-|---|---|
-| Claude Code | `claude mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
-| Codex | `codex mcp add theauth-docs --url https://docs.theauth.dev/mcp` |
-| Cursor | [`.cursor/mcp.json` or install link](#mcp-config) |
-| VS Code | [Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522theauth-docs%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fdocs.theauth.dev%252Fmcp%2522%257D) |
-| Antigravity | [`mcp_config.json`](#mcp-config) |
-| Gemini CLI | `gemini mcp add --transport http theauth-docs https://docs.theauth.dev/mcp` |
-
-<a name="mcp-config"></a>
-<details>
-<summary>Cursor and Antigravity config</summary>
-
-Cursor, in `.cursor/mcp.json`:
-
-```json
-{ "mcpServers": { "theauth-docs": { "url": "https://docs.theauth.dev/mcp" } } }
-```
-
-Or paste this install link into your browser:
-
-```text
-cursor://anysphere.cursor-deeplink/mcp/install?name=theauth-docs&config=eyJ1cmwiOiJodHRwczovL2RvY3MudGhlYXV0aC5kZXYvbWNwIn0%3D
-```
-
-Antigravity, in `.agents/mcp_config.json` (or `~/.gemini/config/mcp_config.json`):
-
-```json
-{ "mcpServers": { "theauth-docs": { "serverUrl": "https://docs.theauth.dev/mcp" } } }
-```
-
-</details>
-
-> [!TIP]
-> Building with an AI coding tool? Paste this prompt. It points the tool at `llms.txt` and ends with a check: 401 without a session, 200 with one.
-
-```text
-Add theAuth (github.com/glincker/theauth-go/v2) to this Go app.
-Read https://raw.githubusercontent.com/glincker/theauth-go/main/llms.txt first.
-Use only APIs in the latest released version and check them with `go doc`.
-Add sign-up, sign-in and one protected route. Run the app, then check that
-the route returns 401 without a session and 200 after signing in.
-```
-
-Agents can read [AGENTS.md](docs/AGENTS.md), [llms.txt](llms.txt) and the [integration skill](skills).
 
 ## How it compares
 
