@@ -1,12 +1,14 @@
 name: lint-pr
 
 # release-please computes the next version from squash merge commit titles, which are the PR titles.
+# pull_request_target does not start in this repository. The title check needs only a read token.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited
       - synchronize
+      - reopened
 
 permissions:
   pull-requests: read
@@ -28,6 +30,7 @@ jobs:
             docs
             test
             chore
+            ci
           requireScope: false
           subjectPattern: ^(?![A-Z]).+$
           subjectPatternError: |
